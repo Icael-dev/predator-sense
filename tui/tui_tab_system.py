@@ -136,8 +136,8 @@ class SystemTabMixin:
         ps = diagnostics["sources"]["predatorsense"]
         compatibility = diagnostics.get("compatibility", {})
         component_lines = [
-            f"Model policy: {compatibility.get('status', 'unknown')}",
-            f"Probe eligible: {'yes' if compatibility.get('probe_allowed') else 'no'}",
+            f"Model: {compatibility.get('product_name') or 'unknown'}",
+            f"Model detection: {compatibility.get('status', 'unknown')}",
             f"Feature validation: {compatibility.get('validation', 'not_assessed')}",
             f"Interfaces: {ps['status']}",
         ]

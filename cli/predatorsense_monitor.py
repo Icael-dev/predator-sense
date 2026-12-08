@@ -14,31 +14,19 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-TARGET_DMI_PRODUCT = "Predator PH16-71"
-
 
 def assess_model(product_name: str | None) -> dict[str, Any]:
-    """Describe probe eligibility separately from per-feature validation."""
+    """Report the detected model without gating controls by DMI identity."""
     product_name = product_name.strip() if product_name else None
-    if not product_name:
-        status = "unknown"
-        allowed = False
-        detail = "DMI product name is unavailable; hardware controls are not eligible."
-    elif product_name == TARGET_DMI_PRODUCT:
-        status = "target"
-        allowed = True
-        detail = "DMI matches the configured target; feature validation remains unassessed."
-    else:
-        status = "unsupported"
-        allowed = False
-        detail = f"Only {TARGET_DMI_PRODUCT} is eligible for PredatorSense driver controls."
     return {
         "product_name": product_name,
-        "target_product": TARGET_DMI_PRODUCT,
-        "status": status,
-        "probe_allowed": allowed,
+        "status": "detected" if product_name else "unknown",
         "validation": "not_assessed",
-        "detail": detail,
+        "detail": (
+            "DMI model identity is informational; controls are not gated by model name."
+            if product_name else
+            "DMI product name is unavailable; controls are not gated by model name."
+        ),
     }
 
 
@@ -330,15 +318,15 @@ def collect_doctor(*, proc_root: Path = Path("/proc"),
             check["action"] = action
         checks.append(check)
 
-    if compatibility["probe_allowed"]:
+    if product_name:
         add_check(
             "model", "pass",
-            f"{product_name} is the configured probe target; feature validation is not assessed.",
+            f"{product_name} detected; controls are not gated by model name. "
+            "Feature validation is not assessed.",
         )
     else:
         add_check(
-            "model", "fail", compatibility["detail"],
-            "Do not use hardware controls; validate this exact model before adding it to the kernel allowlist.",
+            "model", "warn", compatibility["detail"],
         )
 
     try:
@@ -381,7 +369,7 @@ def collect_doctor(*, proc_root: Path = Path("/proc"),
     else:
         add_check(
             "permissions", "warn", "No writable PredatorSense control attributes were found.",
-            "Check model eligibility and whether the corresponding hardware interface was detected.",
+            "Check whether the corresponding hardware interface was detected and permissions are configured.",
         )
 
     services = (
@@ -482,12 +470,10 @@ def format_diagnostics(report: dict[str, Any]) -> str:
     hardware = " ".join(value for value in
                         (system.get("vendor"), system.get("product_name")) if value)
     lines = [f"System: {hardware or system.get('os', 'unknown')}"]
-    compatibility = report["compatibility"]
+    model = report["compatibility"]
     lines.append(
-        f"Model probe policy: {compatibility['status']} "
-        f"(probe {'allowed' if compatibility['probe_allowed'] else 'blocked'}; "
-        f"target {compatibility['target_product']}; "
-        f"feature validation {compatibility['validation']})"
+        f"Model: {model['product_name'] or 'unknown'} "
+        f"({model['status']}; feature validation {model['validation']})"
     )
     predator = sources["predatorsense"]
     lines.append(f"PredatorSense interfaces: {predator['status']} "

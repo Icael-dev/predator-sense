@@ -525,15 +525,6 @@ static int predatorsense_probe(struct hid_device *hdev,
 		return ret;
 	}
 
-	/* Keep non-target keyboards operational as generic HID devices, but
-	 * do not expose PredatorSense controls for an unvalidated DMI model.
-	 */
-	if (!predatorsense_model_probe_allowed()) {
-		if (intf->cur_altsetting->desc.bInterfaceNumber == PREDATORSENSE_LED_IFACE)
-			hid_info(hdev, "DMI model is not allowlisted; controls disabled\n");
-		return 0;
-	}
-
 	/* For non-LED interfaces, we're a transparent stand-in for
 	 * hid-generic. No driver state, no sysfs.
 	 */

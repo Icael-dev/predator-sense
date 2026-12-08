@@ -12,12 +12,12 @@ The report distinguishes detected interfaces from tested compatibility:
 detected interface is not proof that its hardware controls work on the
 current laptop model.
 
-`predatorsense doctor` checks the DMI probe policy, module and sysfs presence,
-write permissions, and the system/user systemd services. It is read-only and
-returns a non-zero exit status when a blocking check fails. The kernel currently
-exposes PredatorSense controls only for the exact DMI product name
-`Predator PH16-71`; other models are not implicitly considered compatible.
-The HID keyboard is left as a transparent input device on non-target models.
+`predatorsense doctor` checks the detected DMI model, module and sysfs
+presence, write permissions, and the system/user systemd services. It is
+read-only and returns a non-zero exit status when a blocking check fails. DMI
+is informational only: the kernel does not use a model allowlist to gate
+controls. Feature validation remains separate and may be unassessed for a
+detected model; consult `docs/MODELS.md` before relying on untested controls.
 
 The TUI's **SYSTEM** tab samples CPU use, memory, root-filesystem use,
 network throughput, DRM GPU utilization/VRAM/frequency/power when exposed by the GPU driver,

@@ -192,21 +192,18 @@ class SystemMonitorTests(unittest.TestCase):
         self.assertIn("Memory:", human_report)
         self.assertIn("Root filesystem:", human_report)
 
-    def test_model_policy_distinguishes_probe_target_from_validation(self):
-        target = assess_model("Predator PH16-71")
-        other = assess_model("Predator PH18-71")
+    def test_model_assessment_is_informational_and_never_gates_controls(self):
+        detected = assess_model("Predator PH18-71")
         missing = assess_model(None)
 
-        self.assertEqual(target["status"], "target")
-        self.assertTrue(target["probe_allowed"])
-        self.assertEqual(target["validation"], "not_assessed")
-        self.assertEqual(other["status"], "unsupported")
-        self.assertFalse(other["probe_allowed"])
-        self.assertEqual(other["validation"], "not_assessed")
+        self.assertEqual(detected["status"], "detected")
+        self.assertEqual(detected["product_name"], "Predator PH18-71")
+        self.assertEqual(detected["validation"], "not_assessed")
+        self.assertNotIn("probe_allowed", detected)
         self.assertEqual(missing["status"], "unknown")
-        self.assertFalse(missing["probe_allowed"])
+        self.assertEqual(missing["validation"], "not_assessed")
 
-    def test_diagnostics_include_dmi_model_policy(self):
+    def test_diagnostics_report_model_without_probe_policy(self):
         dmi = self.sys / "class/dmi/id"
         dmi.mkdir(parents=True)
         (dmi / "product_name").write_text("Predator PH18-71\n")
@@ -215,14 +212,15 @@ class SystemMonitorTests(unittest.TestCase):
             proc_root=self.proc, sys_root=self.sys, root_path=self.root,
         )
 
-        self.assertEqual(report["compatibility"]["status"], "unsupported")
-        self.assertFalse(report["compatibility"]["probe_allowed"])
-        self.assertIn("PH16-71", format_diagnostics(report))
+        self.assertEqual(report["compatibility"]["status"], "detected")
+        self.assertEqual(report["compatibility"]["product_name"], "Predator PH18-71")
+        self.assertIn("Model: Predator PH18-71", format_diagnostics(report))
+        self.assertNotIn("probe blocked", format_diagnostics(report))
 
-    def test_doctor_checks_model_module_sysfs_permissions_and_services(self):
+    def test_doctor_does_not_block_ph18_model(self):
         dmi = self.sys / "class/dmi/id"
         dmi.mkdir(parents=True)
-        (dmi / "product_name").write_text("Predator PH16-71\n")
+        (dmi / "product_name").write_text("Predator PH18-71\n")
         (self.sys / "module/predatorsense").mkdir(parents=True)
         apply = self.sys / "class/predatorsense/keyboard0/apply"
         apply.parent.mkdir(parents=True)
@@ -236,27 +234,29 @@ class SystemMonitorTests(unittest.TestCase):
 
         self.assertTrue(report["ok"])
         self.assertEqual(checks["model"]["status"], "pass")
+        self.assertIn("not gated by model name", checks["model"]["details"])
         self.assertEqual(checks["module"]["status"], "pass")
         self.assertEqual(checks["sysfs"]["status"], "pass")
         self.assertEqual(checks["permissions"]["status"], "pass")
         self.assertEqual(checks["service:predatorsense-restore.service"]["status"], "pass")
-        self.assertIn("Predator PH16-71", format_doctor(report))
+        self.assertIn("Predator PH18-71", format_doctor(report))
 
-    def test_doctor_fails_closed_for_unsupported_dmi_and_explains_action(self):
+    def test_doctor_warns_when_dmi_model_is_unavailable_without_blocking(self):
         dmi = self.sys / "class/dmi/id"
         dmi.mkdir(parents=True)
-        (dmi / "product_name").write_text("Predator PH18-71\n")
+        (self.sys / "module/predatorsense").mkdir(parents=True)
+        (self.sys / "class/predatorsense/keyboard0").mkdir(parents=True)
 
         report = collect_doctor(
             proc_root=self.proc, sys_root=self.sys,
-            systemd_query=lambda _unit, _user: "inactive",
+            systemd_query=lambda _unit, _user: "active",
         )
         model_check = next(check for check in report["checks"] if check["name"] == "model")
 
-        self.assertFalse(report["ok"])
-        self.assertEqual(model_check["status"], "fail")
-        self.assertIn("Do not use hardware controls", model_check["action"])
-        self.assertIn("FAIL", format_doctor(report))
+        self.assertTrue(report["ok"])
+        self.assertEqual(model_check["status"], "warn")
+        self.assertIn("not gated by model name", model_check["details"])
+        self.assertNotIn("FAIL", format_doctor(report))
 
     def test_diagnostics_can_sample_cpu_for_one_shot_reports(self):
         stat = self.proc / "stat"

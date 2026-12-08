@@ -257,12 +257,6 @@ static int predatorsense_battery_probe(struct wmi_device *wdev, const void *ctx)
 	struct predatorsense_battery *bat;
 	int err;
 
-	if (!predatorsense_model_probe_allowed()) {
-		dev_info(&wdev->dev,
-			 "DMI model is not allowlisted; battery controls disabled\n");
-		return -ENODEV;
-	}
-
 	if (the_battery) {
 		dev_warn(&wdev->dev,
 			 "predatorsense: WMBE already claimed; ignoring\n");
