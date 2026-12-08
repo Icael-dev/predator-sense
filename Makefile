@@ -156,7 +156,7 @@ install:
 	@if [ -z "$$PREDATORSENSE_FROM_INSTALLER" ]; then \
 	    printf '\n$(B)Userspace installed.$(N) '; \
 	    printf 'For the kernel module + group setup, run:\n'; \
-	    printf '  $(G)sudo make module-install$(N)   $(D)# detects Fedora vs Arch/CachyOS$(N)\n'; \
+	    printf '  $(G)sudo make module-install$(N)\n'; \
 	fi
 
 uninstall:
