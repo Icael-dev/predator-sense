@@ -6,6 +6,9 @@
 #
 #     systemctl --user enable --now predatorsense-restore
 #
+# The Makefile replaces @PREDATORSENSE_BIN@ with the configured PREFIX/bin
+# when installing this unit.
+#
 # The "default" profile is auto-saved on every `predatorsense rgb ...`
 # command -- whatever was last applied (static, design, perkey, OR a
 # running animation) gets snapshotted. profile load resumes it,
@@ -23,7 +26,7 @@ After=graphical-session-pre.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/predatorsense profile load default
+ExecStart=@PREDATORSENSE_BIN@/predatorsense profile load default
 # Don't fail the unit if the user hasn't saved a default profile yet.
 SuccessExitStatus=1
 RemainAfterExit=no

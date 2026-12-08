@@ -9,6 +9,9 @@
 #
 #     systemctl --user enable --now predatorsense-powerwatch
 #
+# The Makefile replaces @PREDATORSENSE_BIN@ with the configured PREFIX/bin
+# when installing this unit.
+#
 # It's a user service for the same reason restore is: the AC/battery
 # policy lives in the user's ~/.config/predatorsense/power-policy.json.
 # Writing /sys/firmware/acpi/platform_profile needs the `predatorsense` group
@@ -21,7 +24,7 @@ After=graphical-session-pre.target predatorsense-restore.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/predatorsense power-watch
+ExecStart=@PREDATORSENSE_BIN@/predatorsense power-watch
 # It polls a sysfs file every couple of seconds; if it ever crashes,
 # bring it back so plug/unplug keeps working.
 Restart=on-failure
