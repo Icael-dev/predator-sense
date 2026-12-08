@@ -174,8 +174,10 @@ reload forces the rule to run.
 
 ## 4. Restore-at-login + live power switching
 
-`make install` enables two **user** services for the invoking user (so
-you usually don't need to do anything):
+`make install` copies the service files but does not enable these **user**
+services. The full manual `make module-install` installer attempts to enable
+them for the invoking user when a user session is available. You can manage
+them explicitly:
 
 ```bash
 # Restore the last keyboard + lightbar scheme AND the power profile for

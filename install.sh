@@ -649,7 +649,7 @@ enable_restore_unit() {
     # cleanly instead of throwing a "does not exist" failure.
     if ! ls /etc/systemd/user/predatorsense-restore.service >/dev/null 2>&1; then
         info "Userspace not installed yet (predatorsense-restore.service absent)."
-        info "Run 'sudo make install' for the CLI + user services, or"
+        info "Run 'sudo make install' for the CLI + user service files, or"
         info "'sudo make module-install' to do both in one shot."
         return
     fi
