@@ -6,8 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from predatorsense_monitor import (
-    SystemMonitor, ThermalAlert, collect_diagnostics, format_bytes,
-    format_diagnostics, sparkline,
+    SystemMonitor, ThermalAlert, assess_model, collect_diagnostics,
+    collect_doctor, format_bytes, format_diagnostics, format_doctor, sparkline,
 )
 
 
@@ -60,6 +60,10 @@ class SystemMonitorTests(unittest.TestCase):
         (device / "gpu_busy_percent").write_text("37\n")
         (device / "mem_info_vram_used").write_text("1073741824\n")
         (device / "mem_info_vram_total").write_text("8589934592\n")
+        hwmon = device / "hwmon/hwmon0"
+        hwmon.mkdir(parents=True)
+        (hwmon / "freq1_input").write_text("1500000000\n")
+        (hwmon / "power1_average").write_text("125000000\n")
 
         metrics = SystemMonitor(proc_root=self.proc, sys_root=self.sys,
                                 root_path=self.root).snapshot()
@@ -71,7 +75,31 @@ class SystemMonitorTests(unittest.TestCase):
             "utilization_percent": 37,
             "vram_used_bytes": 1_073_741_824,
             "vram_total_bytes": 8_589_934_592,
+            "frequency_mhz": 1500.0,
+            "power_watts": 125.0,
         }])
+
+    def test_gpu_frequency_and_power_are_optional_and_validated(self):
+        device = self.sys / "class/drm/card0/device"
+        device.mkdir(parents=True)
+        (device / "vendor").write_text("0x1002\n")
+        (device / "gt_cur_freq_mhz").write_text("1800\n")
+        hwmon = device / "hwmon/hwmon0"
+        hwmon.mkdir(parents=True)
+        (hwmon / "power1_input").write_text("210000000\n")
+
+        gpu = SystemMonitor(proc_root=self.proc, sys_root=self.sys,
+                            root_path=self.root)._gpus()[0]
+
+        self.assertEqual(gpu["frequency_mhz"], 1800.0)
+        self.assertEqual(gpu["power_watts"], 210.0)
+
+        (device / "gt_cur_freq_mhz").write_text("-1\n")
+        (hwmon / "power1_input").write_text("invalid\n")
+        gpu = SystemMonitor(proc_root=self.proc, sys_root=self.sys,
+                            root_path=self.root)._gpus()[0]
+        self.assertIsNone(gpu["frequency_mhz"])
+        self.assertIsNone(gpu["power_watts"])
 
     def test_network_rates_ignore_loopback_traffic(self):
         net = self.proc / "net"
@@ -162,6 +190,72 @@ class SystemMonitorTests(unittest.TestCase):
         self.assertIn("hardware validation not assessed", human_report)
         self.assertIn("Memory:", human_report)
         self.assertIn("Root filesystem:", human_report)
+
+    def test_model_policy_distinguishes_probe_target_from_validation(self):
+        target = assess_model("Predator PH16-71")
+        other = assess_model("Predator PH18-71")
+        missing = assess_model(None)
+
+        self.assertEqual(target["status"], "target")
+        self.assertTrue(target["probe_allowed"])
+        self.assertEqual(target["validation"], "not_assessed")
+        self.assertEqual(other["status"], "unsupported")
+        self.assertFalse(other["probe_allowed"])
+        self.assertEqual(other["validation"], "not_assessed")
+        self.assertEqual(missing["status"], "unknown")
+        self.assertFalse(missing["probe_allowed"])
+
+    def test_diagnostics_include_dmi_model_policy(self):
+        dmi = self.sys / "class/dmi/id"
+        dmi.mkdir(parents=True)
+        (dmi / "product_name").write_text("Predator PH18-71\n")
+
+        report = collect_diagnostics(
+            proc_root=self.proc, sys_root=self.sys, root_path=self.root,
+        )
+
+        self.assertEqual(report["compatibility"]["status"], "unsupported")
+        self.assertFalse(report["compatibility"]["probe_allowed"])
+        self.assertIn("PH16-71", format_diagnostics(report))
+
+    def test_doctor_checks_model_module_sysfs_permissions_and_services(self):
+        dmi = self.sys / "class/dmi/id"
+        dmi.mkdir(parents=True)
+        (dmi / "product_name").write_text("Predator PH16-71\n")
+        (self.sys / "module/predatorsense").mkdir(parents=True)
+        apply = self.sys / "class/predatorsense/keyboard0/apply"
+        apply.parent.mkdir(parents=True)
+        apply.write_text("0\n")
+
+        report = collect_doctor(
+            proc_root=self.proc, sys_root=self.sys,
+            systemd_query=lambda _unit, _user: "active",
+        )
+        checks = {check["name"]: check for check in report["checks"]}
+
+        self.assertTrue(report["ok"])
+        self.assertEqual(checks["model"]["status"], "pass")
+        self.assertEqual(checks["module"]["status"], "pass")
+        self.assertEqual(checks["sysfs"]["status"], "pass")
+        self.assertEqual(checks["permissions"]["status"], "pass")
+        self.assertEqual(checks["service:predatorsense-restore.service"]["status"], "pass")
+        self.assertIn("Predator PH16-71", format_doctor(report))
+
+    def test_doctor_fails_closed_for_unsupported_dmi_and_explains_action(self):
+        dmi = self.sys / "class/dmi/id"
+        dmi.mkdir(parents=True)
+        (dmi / "product_name").write_text("Predator PH18-71\n")
+
+        report = collect_doctor(
+            proc_root=self.proc, sys_root=self.sys,
+            systemd_query=lambda _unit, _user: "inactive",
+        )
+        model_check = next(check for check in report["checks"] if check["name"] == "model")
+
+        self.assertFalse(report["ok"])
+        self.assertEqual(model_check["status"], "fail")
+        self.assertIn("Do not use hardware controls", model_check["action"])
+        self.assertIn("FAIL", format_doctor(report))
 
     def test_diagnostics_can_sample_cpu_for_one_shot_reports(self):
         stat = self.proc / "stat"
