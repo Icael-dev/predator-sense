@@ -3005,6 +3005,25 @@ def cmd_tui(args: argparse.Namespace) -> None:
         die(f"failed to exec TUI: {e}")
 
 
+def cmd_gui(args: argparse.Namespace) -> None:
+    """Launch the optional GTK desktop interface."""
+    candidates = [
+        Path("/usr/local/share/predatorsense/tui/desktop.py"),
+        Path("/usr/share/predatorsense/tui/desktop.py"),
+        Path(__file__).resolve().parent.parent / "tui" / "desktop.py",
+        Path(sys.argv[0]).resolve().parent.parent / "share" / "predatorsense" / "tui" / "desktop.py",
+    ]
+    gui_path = next((path for path in candidates if path.is_file()), None)
+    if gui_path is None:
+        die("can't find desktop.py — install via `sudo make install` "
+            "or run from a source checkout (cli/ + tui/ as siblings)")
+    extra = getattr(args, "gui_args", []) or []
+    try:
+        os.execvp(sys.executable, [sys.executable, str(gui_path), *extra])
+    except OSError as error:
+        die(f"failed to exec desktop interface: {error}")
+
+
 def cmd_battery_behaviour(args: argparse.Namespace) -> None:
     bat = _find_battery()
     if bat is None:
@@ -3690,6 +3709,14 @@ def build_parser() -> argparse.ArgumentParser:
     tp.add_argument("tui_args", nargs=argparse.REMAINDER,
                     help="extra args passed through to tui.py")
     tp.set_defaults(func=cmd_tui)
+
+    gp = sub.add_parser(
+        "gui",
+        help="launch the GTK desktop interface (dashboard, monitoring and controls)",
+    )
+    gp.add_argument("gui_args", nargs=argparse.REMAINDER,
+                    help="extra args passed through to desktop.py")
+    gp.set_defaults(func=cmd_gui)
 
     sub.add_parser(
         "thermal",

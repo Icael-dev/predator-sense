@@ -7,6 +7,12 @@ don't duplicate its logic.
 
 Currently shipping:
 
+- **`predatorsense gui`** — optional GTK 4 desktop application with a
+  PredatorSense-style sidebar, dashboard cards, read-only monitoring,
+  keyboard/lightbar controls, power profiles, battery status and diagnostics.
+  Hardware changes are sent through the existing CLI and require an explicit
+  button press. Install GTK support with `sudo dnf install gtk4 python3-gobject`
+  on Fedora or `sudo pacman -S gtk4 python-gobject` on Arch/CachyOS.
 - **`predatorsense tui`** — Textual terminal UI with a live keyboard
   preview, controls, effects, designs, animations, profiles, per-key
   painting, plus system/power/battery/thermal/lightbar/unified tabs. The
@@ -29,6 +35,10 @@ sudo make module-install
 predatorsense tui
 ```
 
+For the GTK desktop interface, install the GTK 4 Python bindings and launch
+`predatorsense gui`. The desktop interface is optional; the CLI and Textual TUI
+do not require GTK.
+
 ## Module layout
 
 The TUI is split into focused modules (all flat `.py` files in `tui/`
@@ -37,6 +47,8 @@ so the install glob picks them up):
 ```
 tui.py             entry + assembly: PredatorSenseApp(mixins…, App),
                    central event dispatch, shared helpers, main()
+desktop.py         optional GTK 4 desktop application; shares client.py and
+                   routes hardware changes through the PredatorSense CLI
 tui_common.py      colour parsing, theme list, Home taglines
 tui.tcss           the App-level CSS (loaded via PredatorSenseApp.CSS_PATH)
 tui_widgets.py     ColorPopup, KeyboardView, StatusBar, ButtonGrid, FanSpinner
