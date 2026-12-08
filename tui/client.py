@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Iterable
@@ -33,6 +34,14 @@ SHARE_DIRS = [
     Path("/usr/local/share/predatorsense"),
     Path("/usr/share/predatorsense"),
 ]
+
+_SHARE_DIR = Path(__file__).resolve().parent.parent
+_MONITOR_DIRS = (_SHARE_DIR / "cli", _SHARE_DIR, *SHARE_DIRS)
+for _monitor_dir in _MONITOR_DIRS:
+    if _monitor_dir.is_dir() and str(_monitor_dir) not in sys.path:
+        sys.path.insert(0, str(_monitor_dir))
+
+from predatorsense_monitor import SystemMonitor, ThermalAlert, collect_diagnostics
 
 
 def _real_home() -> Path:
@@ -89,6 +98,7 @@ class PredatorSenseClient:
                     break
         self.cli_path = cli_path or "predatorsense"
         self._lock = threading.Lock()
+        self._system_monitor = SystemMonitor()
 
     # ---- sysfs reads (always available, no privilege required)
 
@@ -117,6 +127,14 @@ class PredatorSenseClient:
                     except OSError:
                         pass
         return out
+
+    def get_system_metrics(self) -> dict:
+        """Return a read-only snapshot of standard Linux system metrics."""
+        return self._system_monitor.snapshot()
+
+    def get_diagnostics(self) -> dict:
+        """Return detected interfaces and their unvalidated hardware status."""
+        return collect_diagnostics()
 
     def get_mode(self) -> str:        return self._read_text("mode")
     def get_color(self) -> str:       return self._read_text("color")

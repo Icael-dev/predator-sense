@@ -9,8 +9,10 @@ Currently shipping:
 
 - **`predatorsense tui`** — Textual terminal UI with a live keyboard
   preview, controls, effects, designs, animations, profiles, per-key
-  painting, plus power/battery/thermal/lightbar/unified tabs. Works over
-  SSH. Invoked as a subcommand of the main CLI (no separate binary).
+  painting, plus system/power/battery/thermal/lightbar/unified tabs. The
+  system view is read-only and shows available CPU, memory, GPU, storage,
+  network and thermal data. Works over SSH. Invoked as a subcommand of the
+  main CLI (no separate binary).
 
 ## Install
 
@@ -39,12 +41,14 @@ tui_common.py      colour parsing, theme list, Home taglines
 tui.tcss           the App-level CSS (loaded via PredatorSenseApp.CSS_PATH)
 tui_widgets.py     ColorPopup, KeyboardView, StatusBar, ButtonGrid, FanSpinner
 tui_tab_home.py        HomeTabMixin
+tui_tab_system.py      SystemTabMixin  (read-only system monitor + thermal alert)
 tui_tab_keyboard.py    KeyboardTabMixin  (preview + effects/designs/anim/profiles/paint)
 tui_tab_power.py       PowerTabMixin     (profile + AC/battery policy + fans/temps)
 tui_tab_battery.py     BatteryTabMixin
 tui_tab_lightbar.py    LightbarTabMixin
 tui_tab_unified.py     UnifiedTabMixin
 client.py          shared CLI/sysfs library (also used by future frontends)
+../cli/predatorsense_monitor.py   shared read-only metrics/capability collector
 ```
 
 Each tab is a **mixin** carrying its own `_compose_*`, `_refresh_*`, and

@@ -17,6 +17,7 @@ focused modules in the same directory:
     tui.tcss           the App-level CSS (loaded via CSS_PATH)
     tui_widgets.py     ColorPopup / KeyboardView / StatusBar / ButtonGrid / FanSpinner
     tui_tab_home.py    Home tab
+    tui_tab_system.py  Read-only system monitoring / thermal alert tab
     tui_tab_keyboard.py    Keyboard tab (preview + effects/designs/anim/profiles/paint)
     tui_tab_power.py   Power tab (profile + AC/battery policy + fans/temps)
     tui_tab_battery.py Battery tab
@@ -61,6 +62,7 @@ from client import PredatorSenseClient, KeyboardLayout, frame_to_rgb
 from tui_common import THEMES, parse_color, _norm_hex
 from tui_widgets import ColorPopup, KeyboardView
 from tui_tab_home import HomeTabMixin
+from tui_tab_system import SystemTabMixin
 from tui_tab_keyboard import KeyboardTabMixin
 from tui_tab_power import PowerTabMixin
 from tui_tab_battery import BatteryTabMixin
@@ -99,6 +101,7 @@ NEON_PREDATOR = Theme(
 
 class PredatorSenseApp(
     HomeTabMixin,
+    SystemTabMixin,
     KeyboardTabMixin,
     PowerTabMixin,
     BatteryTabMixin,
@@ -151,6 +154,8 @@ class PredatorSenseApp(
         with TabbedContent(initial="home"):
             with TabPane("HOME",     id="home"):
                 yield from self._compose_home()
+            with TabPane("SYSTEM",   id="system"):
+                yield from self._compose_system()
             with TabPane("KEYBOARD", id="keyboard"):
                 yield from self._compose_keyboard()
             with TabPane("POWER",    id="power"):
@@ -179,6 +184,7 @@ class PredatorSenseApp(
         # platform profile read). FanSpinner runs its own 20Hz visual
         # loop on the rpm value we set here.
         self._refresh_home()
+        self._refresh_system()
         self._refresh_power()
         self._refresh_thermal()
         self._refresh_battery()
@@ -196,6 +202,7 @@ class PredatorSenseApp(
         self.set_interval(1.0, self._gated("power",   self._refresh_thermal))
         self.set_interval(2.0, self._gated("battery", self._refresh_battery))
         self.set_interval(2.0, self._gated("home",    self._refresh_home))
+        self.set_interval(2.0, self._gated("system",  self._refresh_system))
         self.set_interval(3.0, self._gated("power",   self._refresh_power))
         self.set_interval(5.0, self._gated("lightbar", self._refresh_lightbar))
         # Refresh the home tagline at the next local midnight so the
@@ -228,6 +235,8 @@ class PredatorSenseApp(
         try:
             if tab == "home":
                 self._refresh_home()
+            elif tab == "system":
+                self._refresh_system()
             elif tab == "power":
                 self._refresh_thermal()
                 self._refresh_power()

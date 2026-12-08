@@ -1,0 +1,328 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""Read-only system metrics and capability diagnostics for PredatorSense."""
+from __future__ import annotations
+
+import datetime
+import glob
+import platform
+import re
+import shutil
+import time
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+
+class SystemMonitor:
+    """Collect a lightweight snapshot from standard Linux interfaces."""
+
+    def __init__(self, *, proc_root: Path = Path("/proc"),
+                 sys_root: Path = Path("/sys"), root_path: Path = Path("/")):
+        self.proc_root = Path(proc_root)
+        self.sys_root = Path(sys_root)
+        self.root_path = Path(root_path)
+        self._cpu_previous: tuple[int, int] | None = None
+        self._network_previous: tuple[float, int, int] | None = None
+
+    @staticmethod
+    def _read_int(path: Path) -> int | None:
+        try:
+            return int(path.read_text().strip())
+        except (OSError, ValueError):
+            return None
+
+    def _cpu_percent(self) -> float | None:
+        try:
+            fields = (self.proc_root / "stat").read_text().splitlines()[0].split()
+            if fields[0] != "cpu" or len(fields) < 5:
+                return None
+            counters = [int(value) for value in fields[1:9]]
+        except (OSError, ValueError, IndexError):
+            return None
+
+        total = sum(counters)
+        idle = counters[3] + (counters[4] if len(counters) > 4 else 0)
+        previous = self._cpu_previous
+        self._cpu_previous = (total, idle)
+        if previous is None:
+            return None
+        total_delta = total - previous[0]
+        idle_delta = idle - previous[1]
+        if total_delta <= 0 or idle_delta < 0:
+            return None
+        return round(max(0.0, min(100.0,
+                                 100.0 * (total_delta - idle_delta) / total_delta)), 1)
+
+    def _memory(self) -> dict[str, int | float | None]:
+        values: dict[str, int] = {}
+        try:
+            for line in (self.proc_root / "meminfo").read_text().splitlines():
+                key, _, remainder = line.partition(":")
+                if key not in ("MemTotal", "MemAvailable"):
+                    continue
+                fields = remainder.split()
+                if fields:
+                    values[key] = int(fields[0]) * 1024
+        except (OSError, ValueError):
+            pass
+
+        total = values.get("MemTotal")
+        available = values.get("MemAvailable")
+        used_percent = None
+        if total and total > 0 and available is not None:
+            available = max(0, min(total, available))
+            used_percent = round(100.0 * (total - available) / total, 1)
+        return {
+            "total_bytes": total,
+            "available_bytes": available,
+            "used_percent": used_percent,
+        }
+
+    def _uptime(self) -> float | None:
+        try:
+            return round(float((self.proc_root / "uptime").read_text().split()[0]), 1)
+        except (OSError, ValueError, IndexError):
+            return None
+
+    def _disk(self) -> dict[str, int | float | None]:
+        try:
+            usage = shutil.disk_usage(self.root_path)
+        except OSError:
+            return {"total_bytes": None, "used_bytes": None, "used_percent": None}
+        return {
+            "total_bytes": usage.total,
+            "used_bytes": usage.used,
+            "used_percent": round(100.0 * usage.used / usage.total, 1)
+            if usage.total else None,
+        }
+
+    def _network(self) -> dict[str, int | float | None]:
+        rx_bytes = 0
+        tx_bytes = 0
+        try:
+            lines = (self.proc_root / "net/dev").read_text().splitlines()[2:]
+            for line in lines:
+                interface, separator, counters = line.partition(":")
+                if not separator or interface.strip() == "lo":
+                    continue
+                fields = counters.split()
+                if len(fields) >= 9:
+                    rx_bytes += int(fields[0])
+                    tx_bytes += int(fields[8])
+        except (OSError, ValueError):
+            return {"rx_bytes_per_second": None, "tx_bytes_per_second": None}
+
+        now = time.monotonic()
+        previous = self._network_previous
+        self._network_previous = (now, rx_bytes, tx_bytes)
+        rx_rate = tx_rate = None
+        if previous is not None:
+            elapsed = now - previous[0]
+            rx_delta = rx_bytes - previous[1]
+            tx_delta = tx_bytes - previous[2]
+            if elapsed > 0 and rx_delta >= 0 and tx_delta >= 0:
+                rx_rate = round(rx_delta / elapsed, 1)
+                tx_rate = round(tx_delta / elapsed, 1)
+        return {"rx_bytes_per_second": rx_rate, "tx_bytes_per_second": tx_rate}
+
+    def _process_count(self) -> int | None:
+        try:
+            return sum(path.name.isdecimal() for path in self.proc_root.iterdir())
+        except OSError:
+            return None
+
+    def _gpus(self) -> list[dict[str, Any]]:
+        cards: list[dict[str, Any]] = []
+        pattern = str(self.sys_root / "class/drm/card[0-9]*")
+        for card_path in sorted(Path(path) for path in glob.glob(pattern)):
+            if not re.fullmatch(r"card\d+", card_path.name):
+                continue
+            device_path = card_path / "device"
+            vendor = self._read_text(device_path / "vendor")
+            if vendor is None:
+                continue
+            utilization = self._read_int(device_path / "gpu_busy_percent")
+            if utilization is not None and not 0 <= utilization <= 100:
+                utilization = None
+            vram_used = self._read_int(device_path / "mem_info_vram_used")
+            vram_total = self._read_int(device_path / "mem_info_vram_total")
+            cards.append({
+                "card": card_path.name,
+                "vendor": vendor,
+                "device": self._read_text(device_path / "device"),
+                "utilization_percent": utilization,
+                "vram_used_bytes": vram_used if vram_used is not None and vram_used >= 0 else None,
+                "vram_total_bytes": vram_total if vram_total is not None and vram_total > 0 else None,
+            })
+        return cards
+
+    @staticmethod
+    def _read_text(path: Path) -> str | None:
+        try:
+            return path.read_text().strip() or None
+        except OSError:
+            return None
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "timestamp": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "cpu_percent": self._cpu_percent(),
+            "memory": self._memory(),
+            "disk": self._disk(),
+            "network": self._network(),
+            "uptime_seconds": self._uptime(),
+            "process_count": self._process_count(),
+            "gpus": self._gpus(),
+        }
+
+
+class ThermalAlert:
+    """In-memory high-temperature state with hysteresis; never changes hardware."""
+
+    def __init__(self, threshold_c: int = 85, hysteresis_c: int = 5):
+        if threshold_c <= 0 or hysteresis_c < 0 or hysteresis_c >= threshold_c:
+            raise ValueError("threshold must be positive and hysteresis below threshold")
+        self.threshold_c = threshold_c
+        self.hysteresis_c = hysteresis_c
+        self.active = False
+
+    def update(self, temperature_c: int | float | None) -> bool:
+        if temperature_c is None:
+            return self.active
+        if self.active:
+            if temperature_c <= self.threshold_c - self.hysteresis_c:
+                self.active = False
+        elif temperature_c >= self.threshold_c:
+            self.active = True
+        return self.active
+
+
+def format_bytes(value: int | None) -> str:
+    if value is None:
+        return "unavailable"
+    amount = float(value)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if amount < 1024 or unit == "TiB":
+            return f"{amount:.1f} {unit}"
+        amount /= 1024
+    return "unavailable"
+
+
+def sparkline(values: Iterable[float]) -> str:
+    points = list(values)
+    if not points:
+        return "—"
+    levels = "▁▂▃▄▅▆▇█"
+    low, high = min(points), max(points)
+    if high == low:
+        return levels[len(levels) // 2] * len(points)
+    span = high - low
+    return "".join(levels[min(7, int((value - low) / span * 7))]
+                   for value in points)
+
+
+def _read_optional(path: Path) -> str | None:
+    try:
+        return path.read_text().strip() or None
+    except OSError:
+        return None
+
+
+def collect_diagnostics(*, proc_root: Path = Path("/proc"),
+                        sys_root: Path = Path("/sys"),
+                        root_path: Path = Path("/"),
+                        sample_interval: float = 0.0) -> dict[str, Any]:
+    """Report detected interfaces, not an assertion of model validation."""
+    proc_root = Path(proc_root)
+    sys_root = Path(sys_root)
+    ps_root = sys_root / "class/predatorsense"
+    component_prefixes = {
+        "keyboard": "keyboard",
+        "battery": "battery",
+        "gaming": "gaming",
+        "lightbar": "lightbar",
+    }
+    components = {}
+    for name, prefix in component_prefixes.items():
+        try:
+            detected = ps_root.is_dir() and any(
+                path.is_dir() and path.name.startswith(prefix)
+                for path in ps_root.iterdir()
+            )
+        except OSError:
+            detected = False
+        components[name] = "detected" if detected else "not_detected"
+    # Keep a null result for missing files and a string status for every source.
+    monitor = SystemMonitor(proc_root=proc_root, sys_root=sys_root, root_path=root_path)
+    metrics = monitor.snapshot()
+    if sample_interval > 0:
+        time.sleep(sample_interval)
+        metrics = monitor.snapshot()
+    dmi = sys_root / "class/dmi/id"
+    return {
+        "generated_at": metrics["timestamp"],
+        "system": {
+            "os": platform.platform(),
+            "vendor": _read_optional(dmi / "sys_vendor"),
+            "product_name": _read_optional(dmi / "product_name"),
+            "product_version": _read_optional(dmi / "product_version"),
+        },
+        "sources": {
+            "cpu": "detected" if (proc_root / "stat").is_file() else "not_detected",
+            "memory": "detected" if (proc_root / "meminfo").is_file() else "not_detected",
+            "gpu": "detected" if metrics["gpus"] else "not_detected",
+            "predatorsense": {
+                "status": "detected" if ps_root.is_dir() else "not_detected",
+                "validation": "not_assessed",
+                "components": components,
+            },
+        },
+        "metrics": metrics,
+    }
+
+
+def format_diagnostics(report: dict[str, Any]) -> str:
+    system = report["system"]
+    sources = report["sources"]
+    metrics = report["metrics"]
+    hardware = " ".join(value for value in
+                        (system.get("vendor"), system.get("product_name")) if value)
+    lines = [f"System: {hardware or system.get('os', 'unknown')}"]
+    predator = sources["predatorsense"]
+    lines.append(f"PredatorSense interfaces: {predator['status']} "
+                 "(hardware validation not assessed)")
+    for component, status in predator["components"].items():
+        lines.append(f"  {component}: {status}")
+    for source in ("cpu", "memory", "gpu"):
+        lines.append(f"{source.upper()} source: {sources[source]}")
+    cpu_percent = metrics.get("cpu_percent")
+    lines.append(f"CPU usage: {cpu_percent:.1f}%" if cpu_percent is not None
+                 else "CPU usage: unavailable")
+    memory = metrics.get("memory", {})
+    mem_total = memory.get("total_bytes")
+    mem_available = memory.get("available_bytes")
+    mem_used = mem_total - mem_available if mem_total is not None and mem_available is not None else None
+    mem_percent = memory.get("used_percent")
+    lines.append(
+        f"Memory: {mem_percent:.1f}% used ({format_bytes(mem_used)} / {format_bytes(mem_total)})"
+        if mem_percent is not None else "Memory: unavailable"
+    )
+    disk = metrics.get("disk", {})
+    disk_percent = disk.get("used_percent")
+    lines.append(
+        f"Root filesystem: {disk_percent:.1f}% used "
+        f"({format_bytes(disk.get('used_bytes'))} / {format_bytes(disk.get('total_bytes'))})"
+        if disk_percent is not None else "Root filesystem: unavailable"
+    )
+    network = metrics.get("network", {})
+    rx = network.get("rx_bytes_per_second")
+    tx = network.get("tx_bytes_per_second")
+    lines.append(
+        f"Network: RX {format_bytes(int(rx))}/s, TX {format_bytes(int(tx))}/s"
+        if rx is not None and tx is not None else "Network throughput: unavailable"
+    )
+    for gpu in metrics.get("gpus", []):
+        utilization = gpu.get("utilization_percent")
+        lines.append(f"{gpu['card']} GPU usage: {utilization}%"
+                     if utilization is not None else f"{gpu['card']} GPU usage: unavailable")
+    return "\n".join(lines)

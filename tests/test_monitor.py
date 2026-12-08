@@ -1,9 +1,14 @@
 import json
 import tempfile
 import unittest
+from collections import deque
 from pathlib import Path
+from unittest.mock import patch
 
-from predatorsense_monitor import SystemMonitor, ThermalAlert, collect_diagnostics
+from predatorsense_monitor import (
+    SystemMonitor, ThermalAlert, collect_diagnostics, format_bytes,
+    format_diagnostics, sparkline,
+)
 
 
 class SystemMonitorTests(unittest.TestCase):
@@ -68,6 +73,73 @@ class SystemMonitorTests(unittest.TestCase):
             "vram_total_bytes": 8_589_934_592,
         }])
 
+    def test_network_rates_ignore_loopback_traffic(self):
+        net = self.proc / "net"
+        net.mkdir()
+        net_dev = net / "dev"
+        monitor = SystemMonitor(proc_root=self.proc, sys_root=self.sys,
+                                root_path=self.root)
+        with patch("predatorsense_monitor.time.monotonic", side_effect=[10.0, 12.0]):
+            net_dev.write_text(
+                "Inter-| Receive | Transmit\n"
+                " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n"
+                " lo: 9000 0 0 0 0 0 0 0 9000 0 0 0 0 0 0 0\n"
+                "eth0: 100 0 0 0 0 0 0 0 200 0 0 0 0 0 0 0\n"
+            )
+            self.assertIsNone(monitor._network()["rx_bytes_per_second"])
+            net_dev.write_text(
+                "Inter-| Receive | Transmit\n"
+                " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n"
+                " lo: 19000 0 0 0 0 0 0 0 19000 0 0 0 0 0 0 0\n"
+                "eth0: 200 0 0 0 0 0 0 0 250 0 0 0 0 0 0 0\n"
+            )
+            self.assertEqual(monitor._network(), {
+                "rx_bytes_per_second": 50.0,
+                "tx_bytes_per_second": 25.0,
+            })
+
+    def test_malformed_sources_and_missing_disk_are_unavailable(self):
+        (self.proc / "stat").write_text("not cpu data\n")
+        (self.proc / "meminfo").write_text("MemTotal: invalid kB\n")
+        (self.proc / "uptime").write_text("unknown\n")
+        monitor = SystemMonitor(proc_root=self.proc, sys_root=self.sys,
+                                root_path=self.root / "missing")
+
+        metrics = monitor.snapshot()
+
+        self.assertIsNone(metrics["cpu_percent"])
+        self.assertIsNone(metrics["memory"]["used_percent"])
+        self.assertIsNone(metrics["uptime_seconds"])
+        self.assertIsNone(metrics["disk"]["used_percent"])
+        self.assertIsNone(metrics["network"]["rx_bytes_per_second"])
+
+    def test_gpu_ignores_connector_nodes_and_invalid_counters(self):
+        device = self.sys / "class/drm/card0/device"
+        device.mkdir(parents=True)
+        (device / "vendor").write_text("0x1002\n")
+        (device / "gpu_busy_percent").write_text("101\n")
+        (device / "mem_info_vram_used").write_text("bad\n")
+        connector = self.sys / "class/drm/card0-HDMI-A-1"
+        connector.mkdir(parents=True)
+
+        gpus = SystemMonitor(proc_root=self.proc, sys_root=self.sys,
+                             root_path=self.root)._gpus()
+
+        self.assertEqual(len(gpus), 1)
+        self.assertIsNone(gpus[0]["utilization_percent"])
+        self.assertIsNone(gpus[0]["vram_used_bytes"])
+
+    def test_process_count_counts_only_numeric_proc_directories(self):
+        (self.proc / "123").mkdir()
+        (self.proc / "456").mkdir()
+        (self.proc / "cpuinfo").write_text("processor\n")
+
+        self.assertEqual(
+            SystemMonitor(proc_root=self.proc, sys_root=self.sys,
+                          root_path=self.root)._process_count(),
+            2,
+        )
+
     def test_capabilities_only_report_interfaces_that_exist(self):
         ps = self.sys / "class/predatorsense"
         (ps / "keyboard0").mkdir(parents=True)
@@ -77,13 +149,34 @@ class SystemMonitorTests(unittest.TestCase):
             proc_root=self.proc, sys_root=self.sys, root_path=self.root,
         )
 
-        self.assertEqual(diagnostics["predatorsense"]["status"], "available")
+        predator = diagnostics["sources"]["predatorsense"]
+        self.assertEqual(predator["status"], "detected")
+        self.assertEqual(predator["validation"], "not_assessed")
         self.assertEqual(
-            diagnostics["predatorsense"]["components"],
-            {"keyboard": "available", "battery": "available",
+            predator["components"],
+            {"keyboard": "detected", "battery": "detected",
              "gaming": "not_detected", "lightbar": "not_detected"},
         )
         json.dumps(diagnostics)
+        human_report = format_diagnostics(diagnostics)
+        self.assertIn("hardware validation not assessed", human_report)
+        self.assertIn("Memory:", human_report)
+        self.assertIn("Root filesystem:", human_report)
+
+    def test_diagnostics_can_sample_cpu_for_one_shot_reports(self):
+        stat = self.proc / "stat"
+        stat.write_text("cpu 100 0 50 850 0 0 0 0\n")
+
+        def advance_cpu_sample(_interval):
+            stat.write_text("cpu 150 0 70 870 0 5 5 0\n")
+
+        with patch("predatorsense_monitor.time.sleep", side_effect=advance_cpu_sample):
+            diagnostics = collect_diagnostics(
+                proc_root=self.proc, sys_root=self.sys, root_path=self.root,
+                sample_interval=0.1,
+            )
+
+        self.assertEqual(diagnostics["metrics"]["cpu_percent"], 80.0)
 
 
 class ThermalAlertTests(unittest.TestCase):
@@ -99,6 +192,23 @@ class ThermalAlertTests(unittest.TestCase):
         alert = ThermalAlert(threshold_c=85, hysteresis_c=5)
         self.assertTrue(alert.update(90))
         self.assertTrue(alert.update(None))
+
+    def test_rejects_invalid_thresholds(self):
+        with self.assertRaises(ValueError):
+            ThermalAlert(threshold_c=0)
+        with self.assertRaises(ValueError):
+            ThermalAlert(threshold_c=80, hysteresis_c=80)
+
+
+class MonitorFormattingTests(unittest.TestCase):
+    def test_formats_bytes_and_sparklines(self):
+        self.assertEqual(format_bytes(None), "unavailable")
+        self.assertEqual(format_bytes(1024), "1.0 KiB")
+        self.assertEqual(sparkline(deque()), "—")
+        line = sparkline(deque([0.0, 5.0, 10.0]))
+        self.assertEqual(len(line), 3)
+        self.assertEqual(line[0], "▁")
+        self.assertEqual(line[-1], "█")
 
 
 if __name__ == "__main__":

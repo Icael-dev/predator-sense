@@ -135,6 +135,7 @@ That installs:
 | File                                                | From repo                            |
 |-----------------------------------------------------|--------------------------------------|
 | `$PREFIX/bin/predatorsense`                        | `cli/predatorsense`                 |
+| `$PREFIX/share/predatorsense/predatorsense_monitor.py` | `cli/predatorsense_monitor.py`   |
 | `$PREFIX/share/predatorsense/animations/*`         | `cli/animations/`                    |
 | `$PREFIX/share/predatorsense/designs/*`            | `cli/designs/`                       |
 | `$PREFIX/share/predatorsense/keymaps/*`            | `cli/keymaps/`                       |

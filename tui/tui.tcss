@@ -114,6 +114,21 @@ ButtonGrid Button { margin-bottom: 0; }
     height: auto;
     padding: 0 2 1 2;
 }
+#system_cards {
+    grid-size: 2 4;
+    grid-gutter: 1 2;
+    grid-rows: auto;
+    height: auto;
+    padding: 0 1 1 1;
+}
+.system-card { min-height: 5; }
+.system-alert {
+    height: auto;
+    padding: 1 2;
+    margin: 0 1 1 1;
+    background: $surface;
+}
+#system_history { height: auto; }
 .neon-card {
     height: auto;
     min-height: 6;

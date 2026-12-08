@@ -91,6 +91,7 @@ help:
 install:
 	@printf '$(G)==>$(N) Installing CLI to $(DESTDIR)$(BINDIR)/predatorsense\n'
 	@install -Dm755 $(CLI_SRC) $(DESTDIR)$(BINDIR)/predatorsense
+	@install -Dm644 cli/predatorsense_monitor.py $(DESTDIR)$(SHAREDIR)/predatorsense_monitor.py
 	@for d in $(ASSET_DIRS); do \
 	    if [ -d cli/$$d ]; then \
 	        printf '$(G)==>$(N) Installing %s/ to %s/\n' "$$d" "$(DESTDIR)$(SHAREDIR)/$$d"; \
