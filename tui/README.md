@@ -116,9 +116,8 @@ Subprocess calls happen in a worker thread so the UI doesn't block.
 
 ## TUI keymap
 
-The preview renders the 128-cell matrix as a 22-column × 6-row grid.
-Cell positions are derived from `cell = col * 6 + row_from_bottom`
-(regular matrix, no keymap lookup needed). Key *names* on each cell
-come from `cli/keymaps/ph16-71.json` (or your
-`~/.config/predatorsense/keymap.json` if it exists). Matrix gaps where
-wide keys span multiple cells render as blank — that's expected.
+The preview uses the detected controller's reported cell count. If a matching
+controller keymap is installed, its geometry and key names are used; otherwise
+the TUI displays a generic cell grid without claiming a physical keyboard
+layout. Custom key mappings can be saved in
+`~/.config/predatorsense/keymap.json`.

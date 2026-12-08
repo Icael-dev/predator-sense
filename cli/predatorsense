@@ -51,6 +51,9 @@ if _monitor_dir is not None:
 from predatorsense_monitor import (
     collect_diagnostics, collect_doctor, format_diagnostics, format_doctor,
 )
+from predatorsense_devices import (
+    device_num_cells, device_profile_path, device_usb_id,
+)
 
 
 def _real_home() -> Path:
@@ -130,10 +133,6 @@ MODES = ("off", "static", "breathing", "rainbow", "snake", "ripple",
 # Modes that use the `color` attribute. Mirrors docs/sysfs.md.
 COLOUR_MODES = {"static", "breathing", "snake", "ripple", "rain",
                 "explosion", "pulse", "stars", "meteor", "aura"}
-
-# Bytes the kernel's `frame` attribute expects: 128 cells x 3 bytes RGB.
-PERKEY_BYTES = 128 * 3
-
 
 # --------------------------------------------------------------- helpers
 
@@ -220,47 +219,56 @@ def commit(dev: Path) -> None:
     write_text_attr(dev, "apply", "1")
 
 
+def keyboard_num_cells(dev: Path) -> int:
+    num_cells = device_num_cells(dev)
+    if num_cells is None:
+        die(f"{dev}/info/num_cells is missing or invalid; per-key control is unavailable")
+    return num_cells
+
+
 # --------------------------------------------------------------- frame helpers
 
-def frame_from_solid(r: int, g: int, b: int) -> bytes:
-    return bytes([r, g, b]) * 128
+def frame_from_solid(r: int, g: int, b: int, num_cells: int) -> bytes:
+    return bytes([r, g, b]) * num_cells
 
 
-def frame_from_hex(h: str) -> bytes:
+def frame_from_hex(h: str, num_cells: int) -> bytes:
     h = h.replace(" ", "").replace(":", "").replace("\n", "")
     try:
         data = binascii.unhexlify(h)
     except binascii.Error as e:
         die(f"bad hex: {e}")
-    if len(data) != PERKEY_BYTES:
-        die(f"hex decodes to {len(data)} bytes, need {PERKEY_BYTES}")
+    expected_bytes = num_cells * 3
+    if len(data) != expected_bytes:
+        die(f"hex decodes to {len(data)} bytes, need {expected_bytes} for {num_cells} cells")
     return data
 
 
-def frame_from_file(path: Path) -> bytes:
+def frame_from_file(path: Path, num_cells: int) -> bytes:
     try:
         data = path.read_bytes()
     except OSError as e:
         die(f"cannot read {path}: {e}")
-    if len(data) == PERKEY_BYTES:
+    expected_bytes = num_cells * 3
+    if len(data) == expected_bytes:
         return data
     # Allow hex-encoded files too.
     try:
         text = data.decode("ascii")
     except UnicodeDecodeError:
-        die(f"{path}: {len(data)} bytes raw, expected {PERKEY_BYTES} "
+        die(f"{path}: {len(data)} bytes raw, expected {expected_bytes} "
             f"(or a hex-encoded text file)")
-    return frame_from_hex(text)
+    return frame_from_hex(text, num_cells)
 
 
-def parse_frame_arg(arg: str) -> bytes:
+def parse_frame_arg(arg: str, num_cells: int) -> bytes:
     # "@filename" -> read from file. Otherwise, treat as hex string.
     if arg.startswith("@"):
-        return frame_from_file(Path(arg[1:]))
+        return frame_from_file(Path(arg[1:]), num_cells)
     p = Path(arg)
     if p.exists() and p.is_file():
-        return frame_from_file(p)
-    return frame_from_hex(arg)
+        return frame_from_file(p, num_cells)
+    return frame_from_hex(arg, num_cells)
 
 
 # --------------------------------------------------- background process
@@ -412,6 +420,8 @@ def save_default(dev: Path, *, animation_name: str | None = None,
                  timeout: int = 0) -> None:
     snap: dict[str, object] = {
         "_autosaved": True,
+        "device_id": device_usb_id(dev),
+        "num_cells": device_num_cells(dev),
         "mode":       read_text_attr(dev, "mode"),
         "color":      read_text_attr(dev, "color"),
         "brightness": read_text_attr(dev, "brightness"),
@@ -423,7 +433,8 @@ def save_default(dev: Path, *, animation_name: str | None = None,
     # Capture the per-key frame too so designs/perkey paint restores 1:1.
     try:
         frame = (dev / "frame").read_bytes()
-        if len(frame) == PERKEY_BYTES:
+        num_cells = device_num_cells(dev)
+        if num_cells is not None and len(frame) == num_cells * 3:
             snap["frame_hex"] = frame.hex()
     except OSError:
         pass
@@ -452,31 +463,49 @@ def save_default(dev: Path, *, animation_name: str | None = None,
 KEYMAP_DEFAULT = _real_home() / ".config" / "predatorsense" / "keymap.json"
 
 
-def _shipped_keymap() -> Path:
-    """The bundled PH16-71 keymap. `make install` copies this into the
-    user's config, but fall back to it directly so per-key painting by
-    name works out of the box even on a fresh checkout / partial install.
-    """
-    return _find_shipped_dir("keymaps") / "ph16-71.json"
+def _shipped_keymap(dev: Path) -> Path | None:
+    """Return the bundled keymap matching this keyboard's USB identity."""
+    return device_profile_path(dev, _find_shipped_dir("keymaps"))
 
 
-def load_keymap(path: Path | None = None) -> dict:
+def load_keymap(path: Path | None = None, *, dev: Path | None = None) -> dict:
     explicit = path is not None
     path = path or KEYMAP_DEFAULT
-    # No user keymap yet: fall back to the shipped PH16-71 one (read-only)
-    # so `rgb key`/`rgb keys` work before the user runs `map discover`.
-    if not explicit and not path.exists():
-        shipped = _shipped_keymap()
-        if shipped.exists():
+    current_id = device_usb_id(dev) if dev is not None else None
+    if not explicit and dev is not None and path.is_file():
+        try:
+            saved = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            saved = {}
+        if not isinstance(saved, dict):
+            saved = {}
+        if saved.get("device_id") != current_id:
+            path = _shipped_keymap(dev)
+    # A bundled layout is used only when its USB identity matches.
+    if not explicit and (path is None or not path.exists()):
+        shipped = _shipped_keymap(dev) if dev is not None else None
+        if shipped is not None:
             path = shipped
-    if not path.exists():
-        return {"model": "Predator PH16-71", "num_cells": 128, "keys": {}}
+    if path is None or not path.exists():
+        return {
+            "device_id": current_id,
+            "num_cells": device_num_cells(dev) if dev is not None else None,
+            "keys": {},
+        }
     try:
         m = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError) as e:
         die(f"bad keymap {path}: {e}")
+    if not isinstance(m, dict):
+        die(f"bad keymap {path}: expected a JSON object")
     m.setdefault("keys", {})
-    m.setdefault("num_cells", 128)
+    if dev is not None:
+        m.setdefault("device_id", current_id)
+        detected_cells = device_num_cells(dev)
+        if detected_cells is not None:
+            m["num_cells"] = detected_cells
+        else:
+            m.setdefault("num_cells", None)
     return m
 
 
@@ -497,27 +526,30 @@ def save_keymap(m: dict, path: Path | None = None) -> Path:
 
 
 def base_frame_from_state(dev: Path) -> bytearray:
-    """Return a 384-byte buffer reflecting the keyboard's current visual
+    """Return a frame reflecting the keyboard's current visual
     state, suitable for layering per-key edits onto.
 
     - mode=perkey: use the current frame attr.
     - mode in COLOUR_MODES with a colour set: fill with that colour.
     - else: all off.
     """
+    num_cells = keyboard_num_cells(dev)
+    frame_bytes = num_cells * 3
     mode = read_text_attr(dev, "mode")
     if mode == "perkey":
         try:
-            return bytearray((dev / "frame").read_bytes()[:PERKEY_BYTES])
+            frame = (dev / "frame").read_bytes()[:frame_bytes]
+            return bytearray(frame.ljust(frame_bytes, b"\x00"))
         except OSError:
-            return bytearray(PERKEY_BYTES)
+            return bytearray(frame_bytes)
     if mode in COLOUR_MODES:
         col = read_text_attr(dev, "color")
         m_ = re.fullmatch(r"#?([0-9a-fA-F]{6})", col or "")
         if m_:
             h = m_.group(1)
             r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-            return bytearray([r, g, b] * 128)
-    return bytearray(PERKEY_BYTES)
+            return bytearray([r, g, b] * num_cells)
+    return bytearray(frame_bytes)
 
 
 def apply_cell_edits(dev: Path, edits: list[tuple[int, int, int, int]],
@@ -530,8 +562,9 @@ def apply_cell_edits(dev: Path, edits: list[tuple[int, int, int, int]],
         print(f"note: current mode is {cur_mode!r} (no solid colour to inherit); "
               f"per-key edit starts from an off keyboard.", file=sys.stderr)
     frame = base_frame_from_state(dev)
+    num_cells = keyboard_num_cells(dev)
     for cell, r, g, b in edits:
-        if 0 <= cell < 128:
+        if 0 <= cell < num_cells:
             frame[cell * 3 + 0] = r
             frame[cell * 3 + 1] = g
             frame[cell * 3 + 2] = b
@@ -790,8 +823,9 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
     if fps < 1:
         fps = 1
     interval = 1.0 / fps
-    keymap = load_keymap()
     dev = find_device()
+    num_cells = keyboard_num_cells(dev)
+    keymap = load_keymap(dev=dev)
     write_text_attr(dev, "mode", "perkey")
 
     # Brightness the per-frame apply sends. The MCU ignores its own Fn
@@ -858,11 +892,11 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
                 continue
 
             try:
-                frame = mod.render(elapsed, 128, keymap)
+                frame = mod.render(elapsed, num_cells, keymap)
             except Exception:
                 time.sleep(1.0)
                 continue
-            if not isinstance(frame, (bytes, bytearray)) or len(frame) != PERKEY_BYTES:
+            if not isinstance(frame, (bytes, bytearray)) or len(frame) != num_cells * 3:
                 time.sleep(1.0)
                 continue
             try:
@@ -953,19 +987,28 @@ def resolve_key_names(names: Iterable[str], keymap: dict) -> list[int]:
     Dies if any are unknown.
     """
     keys = keymap.get("keys", {})
+    num_cells = keymap.get("num_cells")
     ci_index = {k.lower(): k for k in keys}
     out, unknown = [], []
     for n in names:
         if n in keys:
-            out.append(int(keys[n]))
+            cell = int(keys[n])
+            if num_cells is not None and not 0 <= cell < num_cells:
+                unknown.append(n)
+            else:
+                out.append(cell)
         elif n.lower() in ci_index:
-            out.append(int(keys[ci_index[n.lower()]]))
+            cell = int(keys[ci_index[n.lower()]])
+            if num_cells is not None and not 0 <= cell < num_cells:
+                unknown.append(n)
+            else:
+                out.append(cell)
         else:
             unknown.append(n)
     if unknown:
         die(f"unknown key{'s' if len(unknown) > 1 else ''}: {', '.join(unknown)}\n"
             f"  Run `predatorsense map discover` to teach the CLI which physical key\n"
-            f"  corresponds to each of the 128 cells. Run `predatorsense map show`\n"
+            f"  corresponds to each cell. Run `predatorsense map show`\n"
             f"  to see what's mapped so far.")
     return out
 
@@ -1087,7 +1130,7 @@ def cmd_rgb_fill(args: argparse.Namespace) -> None:
     stop_background()
     r, g, b = parse_rgb(args.color)
     dev = find_device()
-    write_bin_attr(dev, "frame", frame_from_solid(r, g, b))
+    write_bin_attr(dev, "frame", frame_from_solid(r, g, b, keyboard_num_cells(dev)))
     write_text_attr(dev, "mode", "perkey")
     if args.brightness is not None:
         write_text_attr(dev, "brightness", str(args.brightness))
@@ -1098,8 +1141,8 @@ def cmd_rgb_fill(args: argparse.Namespace) -> None:
 
 def cmd_rgb_perkey(args: argparse.Namespace) -> None:
     stop_background()
-    data = parse_frame_arg(args.data)
     dev = find_device()
+    data = parse_frame_arg(args.data, keyboard_num_cells(dev))
     write_bin_attr(dev, "frame", data)
     write_text_attr(dev, "mode", "perkey")
     if args.brightness is not None:
@@ -1110,6 +1153,8 @@ def cmd_rgb_perkey(args: argparse.Namespace) -> None:
 
 
 def cmd_rgb_image(args: argparse.Namespace) -> None:
+    dev = find_device()
+    num_cells = keyboard_num_cells(dev)
     try:
         from PIL import Image
     except ImportError:
@@ -1121,18 +1166,13 @@ def cmd_rgb_image(args: argparse.Namespace) -> None:
         img = Image.open(args.path).convert("RGB")
     except (FileNotFoundError, OSError) as e:
         die(f"cannot open {args.path}: {e}")
-    # Scale to 128x1 -- one pixel per cell. The 128 cells don't map
-    # spatially to physical keys (yet -- that needs an extension to
-    # keymap.json), so the image renders as a 1D scan across the cell
-    # array. Once a spatial layout file exists, this becomes a 2D
-    # resize + per-cell pick.
-    img = img.resize((128, 1), Image.LANCZOS)
+    # Each horizontal pixel maps to one cell in the detected device's frame.
+    img = img.resize((num_cells, 1), Image.LANCZOS)
     buf = bytearray()
-    for x in range(128):
+    for x in range(num_cells):
         r, g, b = img.getpixel((x, 0))
         buf.extend([r, g, b])
     stop_background()
-    dev = find_device()
     write_bin_attr(dev, "frame", bytes(buf))
     write_text_attr(dev, "mode", "perkey")
     if args.brightness is not None:
@@ -1176,7 +1216,7 @@ def find_design(arg: str) -> Path:
 
 
 def design_from_json(path: Path, keymap: dict, num_cells: int) -> bytes:
-    """Render a declarative JSON design into a 128*3 byte buffer.
+    """Render a declarative JSON design into the detected device's RGB buffer.
 
     Schema:
       {
@@ -1256,26 +1296,27 @@ def cmd_rgb_design(args: argparse.Namespace) -> None:
         die("usage: predatorsense rgb design <name> | rgb design --list")
 
     path = find_design(args.name)
-    keymap = load_keymap()
+    dev = find_device()
+    num_cells = keyboard_num_cells(dev)
+    keymap = load_keymap(dev=dev)
 
     if path.suffix == ".json":
-        buf = design_from_json(path, keymap, 128)
+        buf = design_from_json(path, keymap, num_cells)
         spec = json.loads(path.read_text())
         name = spec.get("name", args.name)
     elif path.suffix == ".py":
         mod = load_animation(path)   # same loader; designs reuse the render() contract
         try:
-            buf = mod.render(0, 128, keymap)
+            buf = mod.render(0, num_cells, keymap)
         except Exception as e:
             die(f"{path}: render() crashed: {e!r}")
-        if not isinstance(buf, (bytes, bytearray)) or len(buf) != PERKEY_BYTES:
-            die(f"{path}: render() must return {PERKEY_BYTES} bytes")
+        if not isinstance(buf, (bytes, bytearray)) or len(buf) != num_cells * 3:
+            die(f"{path}: render() must return {num_cells * 3} bytes")
         name = getattr(mod, "NAME", args.name)
     else:
         die(f"unsupported design type: {path.suffix}")
 
     stop_background()
-    dev = find_device()
     write_bin_attr(dev, "frame", bytes(buf))
     write_text_attr(dev, "mode", "perkey")
     if args.brightness is not None:
@@ -1289,9 +1330,9 @@ def cmd_rgb_design(args: argparse.Namespace) -> None:
 def cmd_rgb_key(args: argparse.Namespace) -> None:
     stop_background()
     r, g, b = parse_rgb(args.color)
-    km = load_keymap()
-    cells = resolve_key_names([args.name], km)
     dev = find_device()
+    km = load_keymap(dev=dev)
+    cells = resolve_key_names([args.name], km)
     if args.brightness is not None:
         write_text_attr(dev, "brightness", str(args.brightness))
     apply_cell_edits(dev, [(cells[0], r, g, b)])
@@ -1305,9 +1346,9 @@ def cmd_rgb_keys(args: argparse.Namespace) -> None:
     if not names:
         die("no key names given")
     r, g, b = parse_rgb(args.color)
-    km = load_keymap()
-    cells = resolve_key_names(names, km)
     dev = find_device()
+    km = load_keymap(dev=dev)
+    cells = resolve_key_names(names, km)
     if args.brightness is not None:
         write_text_attr(dev, "brightness", str(args.brightness))
     apply_cell_edits(dev, [(c, r, g, b) for c in cells])
@@ -1318,25 +1359,30 @@ def cmd_rgb_keys(args: argparse.Namespace) -> None:
 # ------------------------------------------------------------------- map
 
 def cmd_map_show(args: argparse.Namespace) -> None:
-    km = load_keymap(Path(args.path) if args.path else None)
+    devices = sorted(p for p in SYSFS_ROOT.glob("keyboard*") if p.is_dir())
+    dev = devices[0] if devices else None
+    km = load_keymap(Path(args.path) if args.path else None, dev=dev)
     keys = km.get("keys", {})
     if not keys:
         print(f"(no mappings; run `predatorsense map discover`)")
         print(f"keymap path: {Path(args.path) if args.path else KEYMAP_DEFAULT}")
         return
-    print(f"model:       {km.get('model', '?')}")
-    print(f"num_cells:   {km.get('num_cells', 128)}")
-    print(f"mappings:    {len(keys)} of {km.get('num_cells', 128)}")
+    print(f"device:      {km.get('device_id', 'unspecified')}")
+    print(f"num_cells:   {km.get('num_cells', 'unknown')}")
+    print(f"mappings:    {len(keys)} of {km.get('num_cells', 'unknown')}")
     print()
     for name, cell in sorted(keys.items(), key=lambda kv: int(kv[1])):
         print(f"  cell {int(cell):3d}  ->  {name}")
 
 
 def cmd_map_unset(args: argparse.Namespace) -> None:
-    km = load_keymap()
+    dev = find_device()
+    km = load_keymap(dev=dev)
     if args.name not in km.get("keys", {}):
         die(f"no mapping for {args.name!r}")
     del km["keys"][args.name]
+    km.setdefault("device_id", device_usb_id(dev))
+    km.setdefault("num_cells", device_num_cells(dev))
     p = save_keymap(km)
     print(f"removed {args.name!r}; saved {p}")
 
@@ -1359,13 +1405,15 @@ def cmd_map_discover(args: argparse.Namespace) -> None:
     except OSError:
         backup_frame = None
 
-    km = load_keymap()
-    km.setdefault("model", "Predator PH16-71")
-    km.setdefault("num_cells", 128)
+    num_cells = keyboard_num_cells(dev)
+    km = load_keymap(dev=dev)
+    km.setdefault("device_id", device_usb_id(dev))
+    km["num_cells"] = num_cells
     km.setdefault("keys", {})
 
     start = max(0, args.start)
-    end   = min(km["num_cells"], args.end if args.end > 0 else km["num_cells"])
+    requested_end = args.end if args.end is not None else num_cells
+    end = min(num_cells, requested_end if requested_end > 0 else num_cells)
     cur   = start
     history: list[int] = []
 
@@ -1393,7 +1441,7 @@ def cmd_map_discover(args: argparse.Namespace) -> None:
     try:
         while cur < end:
             # Light only this cell, in white.
-            frame = bytearray(PERKEY_BYTES)
+            frame = bytearray(num_cells * 3)
             frame[cur * 3 + 0] = 0xff
             frame[cur * 3 + 1] = 0xff
             frame[cur * 3 + 2] = 0xff
@@ -1465,7 +1513,7 @@ def cmd_map_discover(args: argparse.Namespace) -> None:
         # Restore prior visual state.
         if backup_frame is not None:
             try:
-                write_bin_attr(dev, "frame", backup_frame[:PERKEY_BYTES])
+                write_bin_attr(dev, "frame", backup_frame[:num_cells * 3])
             except SystemExit:
                 pass
         if backup_brightness:
@@ -2155,11 +2203,9 @@ PREDATORSENSE_LIGHTBAR_DIR = Path("/sys/class/predatorsense/lightbar0")
 def _end_threshold_path() -> Path | None:
     """Find a writable charge-limit sysfs path.
 
-    Prefer our own kernel module's /sys/class/predatorsense/battery0/
-    (PH16-71 isn't in mainline acer_wmi_battery's quirk list). Fall
-    back to /sys/class/power_supply/BAT*/charge_control_end_threshold
-    for boards that ARE in the mainline quirk list (so the same CLI
-    works on other Acers).
+    Prefer our kernel module's /sys/class/predatorsense/battery0/.
+    Fall back to the standard power-supply attribute when another kernel
+    driver exposes it.
     """
     p = PREDATORSENSE_BATTERY_DIR / "charge_control_end_threshold"
     if p.exists():
@@ -2213,7 +2259,7 @@ def cmd_battery_limit(args: argparse.Namespace) -> None:
         die("no charge-control sysfs present; reload predatorsense and retry")
     v = args.value.strip().lower()
     if v in ("on", "enable", "enabled"):
-        target = 80         # PH16-71 firmware-fixed cap
+        target = 80         # firmware health-mode limit exposed by this driver
     elif v in ("off", "none", "disable", "disabled", "100"):
         target = 100
     else:
@@ -2230,14 +2276,14 @@ def cmd_battery_limit(args: argparse.Namespace) -> None:
             "predatorsense group + udev rule)")
     except OSError as e:
         if e.errno in (22, 34):  # EINVAL or ERANGE
-            die(f"kernel rejected {target}; PH16-71 only supports 80 (cap) "
+            die(f"kernel rejected {target}; this firmware interface may only support 80 (cap) "
                 "or 100 (off)")
         die(f"failed to set charge limit: {e}")
     actual = _read_first_line(end_p)
     print(f"battery charge limit: {actual}%")
     if str(target) != actual:
         print(f"  (requested {target}%; firmware applied {actual}% — "
-              "PH16-71 only offers fixed 80% cap)", file=sys.stderr)
+              "this interface may only offer a fixed 80% cap)", file=sys.stderr)
 
 
 # ---------------------------------------------------- misc (LCD overdrive, etc)
@@ -2914,9 +2960,8 @@ def _apply_lb_step(state: dict) -> None:
                            stderr=subprocess.DEVNULL, timeout=2)
         except Exception:
             pass
-    # Note: `zone_colors` dict in animation step output is silently
-    # ignored — per-zone WMBH access doesn't work on PH16-71 firmware.
-    # Animations should set the global `color` for visible effect.
+    # Note: `zone_colors` is ignored because per-zone WMBH access is not
+    # implemented by this backend. Animations should set the global color.
 
 
 def cmd_lightbar_anim(args: argparse.Namespace) -> None:
@@ -3043,34 +3088,19 @@ def cmd_battery_behaviour(args: argparse.Namespace) -> None:
     print(f"charge_behaviour: {_read_first_line(p)}")
 
 
-# The `name=acer` hwmon device that the mainline acer-wmi driver
-# creates doesn't label its inputs (no fan*_label / temp*_label files),
-# so the kernel exposes them as opaque fan1/fan2/temp1/temp2/temp3.
-# These mappings are derived from cross-checking against PredatorSense
-# V3 source maps and from running fan stress tests on a PH16-71:
-#
-#   fan1  = left  blower  (intakes cool air over the CPU heatsink)
-#   fan2  = right blower  (intakes over the GPU heatsink)
-#   temp1 = CPU  package sensor (matches coretemp's Package id 0)
-#   temp2 = GPU  sensor — reads 0 when the dGPU is in D3cold / power
-#           saving; populated when the dGPU is active
-#   temp3 = chassis / system ambient (palmrest / motherboard area)
-#
-# Codenames in firmware (so power users can grep DSDT):
-#   fan1 -> CPUF / EFAN  (Embedded Controller fan tach 0x00..0x07)
-#   fan2 -> GPUF         (EC fan tach 0x10..0x17)
-#   temp1 -> CTMP        (EC byte 0x20)
-#   temp2 -> GTMP        (EC byte 0x21)
-#   temp3 -> STMP        (EC byte 0x22)
-ACER_HWMON_FANS = {
-    1: ("fan1", "left  / CPU blower"),
-    2: ("fan2", "right / GPU blower"),
-}
-ACER_HWMON_TEMPS = {
-    1: ("CPU      (acer/temp1, EC CTMP)",  "cpu"),
-    2: ("GPU      (acer/temp2, EC GTMP)",  "gpu"),
-    3: ("chassis  (acer/temp3, EC STMP)",  "sys"),
-}
+def _acer_hwmon_channels(hwm: Path, prefix: str):
+    """Yield (index, label, value) for channels exposed by hwmon."""
+    paths = []
+    for path in hwm.glob(f"{prefix}[0-9]*_input"):
+        match = re.fullmatch(rf"{prefix}(\d+)_input", path.name)
+        if match:
+            paths.append((int(match.group(1)), path))
+    for index, path in sorted(paths):
+        value = _read_first_line(path)
+        if value is None:
+            continue
+        label = _read_first_line(hwm / f"{prefix}{index}_label") or f"{prefix}{index}"
+        yield index, label, value
 
 
 def cmd_thermal(_: argparse.Namespace) -> None:
@@ -3078,19 +3108,11 @@ def cmd_thermal(_: argparse.Namespace) -> None:
     if hwm is None:
         print("acer hwmon: (not found; is acer-wmi loaded?)")
     else:
-        print(f"chassis sensors  ({hwm}, name=acer):")
-        for i, (_short, descr) in ACER_HWMON_FANS.items():
-            v = _read_first_line(hwm / f"fan{i}_input")
-            if v:
-                print(f"  fan{i}  {descr:30s}  {int(v):>5} rpm")
-        for i, (label, _short) in ACER_HWMON_TEMPS.items():
-            v = _read_first_line(hwm / f"temp{i}_input")
-            if not v:
-                continue
-            if v == "0":
-                print(f"  temp{i} {label:38s}     —   (idle / D3cold)")
-            else:
-                print(f"  temp{i} {label:38s}  {int(v)//1000:>3} °C")
+        print(f"sensors  ({hwm}, name=acer):")
+        for i, label, value in _acer_hwmon_channels(hwm, "fan"):
+            print(f"  fan{i}  {label:24s}  {int(value):>5} rpm")
+        for i, label, value in _acer_hwmon_channels(hwm, "temp"):
+            print(f"  temp{i} {label:24s}  {int(value)//1000:>3} °C")
     # CPU package temp from coretemp / k10temp — same physical sensor
     # as acer/temp1 but read directly off the CPU instead of via EC.
     print()
@@ -3114,11 +3136,9 @@ def cmd_fan(_: argparse.Namespace) -> None:
     if hwm is None:
         die("acer hwmon not found; is acer-wmi loaded?")
     found = False
-    for i, (_short, descr) in ACER_HWMON_FANS.items():
-        v = _read_first_line(hwm / f"fan{i}_input")
-        if v:
-            print(f"fan{i}  {descr:30s}  {int(v):>5} rpm")
-            found = True
+    for i, label, value in _acer_hwmon_channels(hwm, "fan"):
+        print(f"fan{i}  {label:24s}  {int(value):>5} rpm")
+        found = True
     if not found:
         die(f"no fan*_input under {hwm}")
 
@@ -3132,10 +3152,13 @@ def cmd_profile_save(args: argparse.Namespace) -> None:
     if frame_path.exists():
         try:
             frame = frame_path.read_bytes()
-            if len(frame) == PERKEY_BYTES:
+            num_cells = device_num_cells(dev)
+            if num_cells is not None and len(frame) == num_cells * 3:
                 snapshot["frame_hex"] = frame.hex()
         except OSError:
             pass
+    snapshot["device_id"] = device_usb_id(dev)
+    snapshot["num_cells"] = device_num_cells(dev)
     # Create + chown the directory tree to the invoking user (handles sudo).
     parts = []
     p = PROFILE_DIR
@@ -3188,6 +3211,14 @@ def cmd_profile_load(args: argparse.Namespace) -> None:
         return
     stop_background()
 
+    profile_device_id = snap.get("device_id")
+    current_device_id = device_usb_id(dev)
+    if profile_device_id and profile_device_id != current_device_id:
+        sys.stderr.write(
+            "profile load: skipping keyboard settings for a different controller\n"
+        )
+        return
+
     try:
         timeout = int(snap.get("timeout", DEFAULT_TIMEOUT_S))
     except (TypeError, ValueError):
@@ -3214,7 +3245,13 @@ def cmd_profile_load(args: argparse.Namespace) -> None:
     # Static-typed profile: restore the frame + mode + brightness.
     if "frame_hex" in snap:
         try:
-            write_bin_attr(dev, "frame", bytes.fromhex(snap["frame_hex"]))
+            frame = bytes.fromhex(snap["frame_hex"])
+            num_cells = device_num_cells(dev)
+            if (snap.get("device_id") == device_usb_id(dev)
+                    and num_cells is not None and len(frame) == num_cells * 3):
+                write_bin_attr(dev, "frame", frame)
+            else:
+                sys.stderr.write("profile load: skipping frame for a different or unknown keyboard controller\n")
         except ValueError:
             pass
     for k in PROFILE_KEYS:
@@ -3329,7 +3366,7 @@ def build_parser() -> argparse.ArgumentParser:
     diagnostics.set_defaults(func=cmd_diagnostics)
 
     doctor = sub.add_parser(
-        "doctor", help="check model compatibility, module, permissions and services"
+        "doctor", help="check detected model, module, permissions and services"
     )
     doctor.add_argument("--json", action="store_true",
                         help="print a machine-readable JSON report")
@@ -3357,14 +3394,14 @@ def build_parser() -> argparse.ArgumentParser:
     _add_timeout_arg(rfill)
     rfill.set_defaults(func=cmd_rgb_fill)
 
-    rpk = rgb.add_parser("perkey", help="per-key buffer from hex or file (384 bytes RGB)")
+    rpk = rgb.add_parser("perkey", help="per-key buffer from hex or a device-sized RGB file")
     rpk.add_argument("data",
-                     help="384-byte raw file, hex string of 768 chars, or @path/to/file")
+                     help="raw RGB file, hex string, or @path/to/file; length must match the detected cell count")
     rpk.add_argument("--brightness", type=int)
     _add_timeout_arg(rpk)
     rpk.set_defaults(func=cmd_rgb_perkey)
 
-    ri = rgb.add_parser("image", help="paint a PNG / JPG / etc. across the 128 cells (needs Pillow)")
+    ri = rgb.add_parser("image", help="paint a PNG / JPG / etc. across the detected cells (needs Pillow)")
     ri.add_argument("path", help="path to image file")
     ri.add_argument("--brightness", type=int)
     _add_timeout_arg(ri)
@@ -3427,9 +3464,9 @@ def build_parser() -> argparse.ArgumentParser:
     mp = sub.add_parser("map", help="manage the cell -> physical-key map").add_subparsers(dest="map_cmd", required=True)
 
     md = mp.add_parser("discover",
-                       help="walk the 128 cells one by one; record the physical key for each")
+                       help="walk the detected cells one by one; record the physical key for each")
     md.add_argument("--start", type=int, default=0, help="first cell to discover")
-    md.add_argument("--end",   type=int, default=128, help="one past the last cell")
+    md.add_argument("--end", type=int, help="one past the last cell (default: detected cell count)")
     md.set_defaults(func=cmd_map_discover)
 
     ms = mp.add_parser("show", help="show the current keymap")
@@ -3558,8 +3595,7 @@ def build_parser() -> argparse.ArgumentParser:
     bat.add_parser("info", help="dump battery state").set_defaults(func=cmd_battery_info)
 
     bl = bat.add_parser("limit",
-                        help="get/set the charge-stop limit (PH16-71 firmware "
-                        "supports 80%% cap on/off; other boards may take any percent)")
+                        help="get/set the charge-stop limit (firmware capabilities vary)")
     bl.add_argument("value", nargs="?",
                     help="'on' / 'off' / 1..100 (omit to read the current limit)")
     bl.set_defaults(func=cmd_battery_limit)
@@ -3580,7 +3616,7 @@ def build_parser() -> argparse.ArgumentParser:
                       help="on/off (omit to read current state of one feature)")
     misc.set_defaults(func=cmd_misc)
 
-    # ---- lightbar (rear 3-zone EC RGB strip on PH16-71) ------------
+    # ---- lightbar (firmware-exposed EC RGB strip) ------------------
     lb = sub.add_parser(
         "lightbar",
         help="rear lightbar control (needs /sys/class/predatorsense/lightbar0 "
@@ -3649,10 +3685,9 @@ def build_parser() -> argparse.ArgumentParser:
                        help="0..255 animation speed")
     lbset.set_defaults(func=cmd_lightbar_set)
 
-    # Per-zone colour was attempted via WMBH method 6 (SetGamingRgbKb)
-    # but the firmware on PH16-71 rejects every input combination we
-    # tested, so it is not exposed. If a future chassis turns out to
-    # support it, a `zone-color` subcommand can be added here.
+    # Per-zone colour via WMBH method 6 (SetGamingRgbKb) is not exposed
+    # because the tested firmware rejected every input combination. Add
+    # this only after validating firmware that supports the operation.
 
     lba = lbs.add_parser(
         "anim",
@@ -3720,19 +3755,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser(
         "thermal",
-        help="dump fan RPMs + CPU/GPU/chassis/nvme temps",
+        help="dump available fan RPM and thermal readings",
         description=(
-            "Dumps the acer-wmi hwmon device (mainline doesn't label its "
-            "inputs, so we relabel them):\n"
-            "  fan1   = left  blower (CPU side)         (EC codename CPUF/EFAN)\n"
-            "  fan2   = right blower (GPU side)         (EC codename GPUF)\n"
-            "  temp1  = CPU package sensor              (EC codename CTMP)\n"
-            "  temp2  = GPU sensor — 0 when dGPU sleeps (EC codename GTMP)\n"
-            "  temp3  = chassis / palmrest ambient       (EC codename STMP)\n"
-            "\n"
-            "Also pulls coretemp's CPU package and the nvme composite for "
-            "cross-checking (acer/temp1 reads via EC; coretemp reads MSRs "
-            "directly off the die, so they should agree within ~2 °C)."),
+            "Reports the channels exposed by acer-wmi hwmon and preserves "
+            "the labels provided by the kernel. Also includes CPU package "
+            "and NVMe readings when available."),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     ).set_defaults(func=cmd_thermal)
 
@@ -3740,9 +3767,8 @@ def build_parser() -> argparse.ArgumentParser:
         "fan",
         help="dump fan RPMs only",
         description=(
-            "Fan RPMs from the acer-wmi hwmon device:\n"
-            "  fan1 = left  blower (CPU side, EC fan tach 0x00..0x07)\n"
-            "  fan2 = right blower (GPU side, EC fan tach 0x10..0x17)"),
+            "Fan RPM channels reported by the acer-wmi hwmon device. "
+            "Channel meaning depends on firmware and is not inferred."),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     ).set_defaults(func=cmd_fan)
 

@@ -23,8 +23,8 @@ class BatteryTabMixin:
 
     def _compose_battery(self) -> ComposeResult:
         yield InfoButton(
-            "Battery health control. The PH16-71 firmware supports an "
-            "80% charge cap (extends pack lifespan) + a one-shot "
+            "Battery health controls are available when the firmware "
+            "exposes the matching WMI interface: an 80% charge cap and a one-shot "
             "calibration cycle. Cap & calibration go through our kernel "
             "module; the rest reads /sys/class/power_supply/BAT1/."
         )

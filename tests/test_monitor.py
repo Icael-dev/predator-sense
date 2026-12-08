@@ -193,11 +193,11 @@ class SystemMonitorTests(unittest.TestCase):
         self.assertIn("Root filesystem:", human_report)
 
     def test_model_assessment_is_informational_and_never_gates_controls(self):
-        detected = assess_model("Predator PH18-71")
+        detected = assess_model("Acer Predator Example")
         missing = assess_model(None)
 
         self.assertEqual(detected["status"], "detected")
-        self.assertEqual(detected["product_name"], "Predator PH18-71")
+        self.assertEqual(detected["product_name"], "Acer Predator Example")
         self.assertEqual(detected["validation"], "not_assessed")
         self.assertNotIn("probe_allowed", detected)
         self.assertEqual(missing["status"], "unknown")
@@ -206,21 +206,21 @@ class SystemMonitorTests(unittest.TestCase):
     def test_diagnostics_report_model_without_probe_policy(self):
         dmi = self.sys / "class/dmi/id"
         dmi.mkdir(parents=True)
-        (dmi / "product_name").write_text("Predator PH18-71\n")
+        (dmi / "product_name").write_text("Acer Predator Example\n")
 
         report = collect_diagnostics(
             proc_root=self.proc, sys_root=self.sys, root_path=self.root,
         )
 
         self.assertEqual(report["compatibility"]["status"], "detected")
-        self.assertEqual(report["compatibility"]["product_name"], "Predator PH18-71")
-        self.assertIn("Model: Predator PH18-71", format_diagnostics(report))
+        self.assertEqual(report["compatibility"]["product_name"], "Acer Predator Example")
+        self.assertIn("Model: Acer Predator Example", format_diagnostics(report))
         self.assertNotIn("probe blocked", format_diagnostics(report))
 
-    def test_doctor_does_not_block_ph18_model(self):
+    def test_doctor_does_not_gate_by_model_name(self):
         dmi = self.sys / "class/dmi/id"
         dmi.mkdir(parents=True)
-        (dmi / "product_name").write_text("Predator PH18-71\n")
+        (dmi / "product_name").write_text("Acer Predator Example\n")
         (self.sys / "module/predatorsense").mkdir(parents=True)
         apply = self.sys / "class/predatorsense/keyboard0/apply"
         apply.parent.mkdir(parents=True)
@@ -239,7 +239,7 @@ class SystemMonitorTests(unittest.TestCase):
         self.assertEqual(checks["sysfs"]["status"], "pass")
         self.assertEqual(checks["permissions"]["status"], "pass")
         self.assertEqual(checks["service:predatorsense-restore.service"]["status"], "pass")
-        self.assertIn("Predator PH18-71", format_doctor(report))
+        self.assertIn("Acer Predator Example", format_doctor(report))
 
     def test_doctor_warns_when_dmi_model_is_unavailable_without_blocking(self):
         dmi = self.sys / "class/dmi/id"

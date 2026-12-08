@@ -92,6 +92,7 @@ install:
 	@printf '$(G)==>$(N) Installing CLI to $(DESTDIR)$(BINDIR)/predatorsense\n'
 	@install -Dm755 $(CLI_SRC) $(DESTDIR)$(BINDIR)/predatorsense
 	@install -Dm644 cli/predatorsense_monitor.py $(DESTDIR)$(SHAREDIR)/predatorsense_monitor.py
+	@install -Dm644 cli/predatorsense_devices.py $(DESTDIR)$(SHAREDIR)/predatorsense_devices.py
 	@for d in $(ASSET_DIRS); do \
 	    if [ -d cli/$$d ]; then \
 	        printf '$(G)==>$(N) Installing %s/ to %s/\n' "$$d" "$(DESTDIR)$(SHAREDIR)/$$d"; \
@@ -131,24 +132,6 @@ install:
 	fi
 	@# Clean up any old standalone launcher from previous installs.
 	@rm -f $(DESTDIR)$(BINDIR)/predatorsense-tui
-	@# Seed the per-user keymap so per-key painting works out of the box.
-	@# Non-destructive (skip if one already exists) and only on a real,
-	@# non-staged install. Resolves the invoking user even under sudo.
-	@if [ -z "$(DESTDIR)" ] && [ -f cli/keymaps/ph16-71.json ]; then \
-	    U="$${SUDO_USER:-$$USER}"; \
-	    H="$$(getent passwd "$$U" | cut -d: -f6)"; \
-	    if [ -n "$$H" ]; then \
-	        KM="$$H/.config/predatorsense/keymap.json"; \
-	        if [ -f "$$KM" ]; then \
-	            printf '$(G)==>$(N) Keymap already present at %s (left as-is)\n' "$$KM"; \
-	        else \
-	            printf '$(G)==>$(N) Installing default PH16-71 keymap to %s\n' "$$KM"; \
-	            install -d -m755 "$$H/.config/predatorsense" && \
-	            install -m644 cli/keymaps/ph16-71.json "$$KM" && \
-	            chown -R "$$U" "$$H/.config/predatorsense" 2>/dev/null || true; \
-	        fi; \
-	    fi; \
-	fi
 	@# Brief; the comprehensive "Done -- here's what to do next" summary
 	@# is printed by ./install.sh at the very end so the
 	@# *-install targets give the user a single block of instructions at

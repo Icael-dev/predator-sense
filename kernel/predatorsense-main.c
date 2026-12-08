@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * predatorsense.c -- Acer Predator Helios 16 PH16-71 RGB keyboard driver
+ * predatorsense-main.c -- PredatorSense USB RGB keyboard controller driver
  *
  * Binds the FF02 vendor HID interface of the Chicony keyboard MCU
  * (04F2:0117) and exposes a sysfs surface for colour, brightness, mode,
- * and a 384-byte per-key RGB framebuffer. Writes are staged; userspace
+ * and a per-key RGB framebuffer. Writes are staged; userspace
  * commits them by writing 1 to `apply`. This lets a GUI / CLI mutate
  * several sliders without flooding the USB bus with intermediate states.
  *
@@ -439,7 +439,8 @@ static DEVICE_ATTR_RO(dev_product);
 static ssize_t dev_name_show(struct device *dev,
 			     struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "AcerUSBKeyboard PH16-71\n");
+	return sysfs_emit(buf, "USB RGB keyboard %04x:%04x\n",
+			  ACER_USB_VID, ACER_KBD_PID);
 }
 static DEVICE_ATTR_RO(dev_name);
 
@@ -665,5 +666,5 @@ module_exit(predatorsense_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Predator-Sense Linux contributors");
-MODULE_DESCRIPTION("Acer Predator Helios 16 PH16-71 RGB keyboard driver");
+MODULE_DESCRIPTION("PredatorSense USB RGB keyboard controller driver");
 MODULE_VERSION("0.1.0");

@@ -21,7 +21,7 @@ Optional module-level attributes (all have defaults):
 Arguments to `render`:
 
 - `t` — seconds since the animation started (float).
-- `num_cells` — 128 on PH16-71.
+- `num_cells` — the number of cells reported by the detected keyboard driver.
 - `keymap` — the loaded `~/.config/predatorsense/keymap.json`.
   `keymap["keys"]` maps key-name strings to cell indices; use it to
   highlight specific physical keys, e.g. `keymap["keys"].get("Esc")`.

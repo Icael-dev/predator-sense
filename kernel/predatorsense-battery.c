@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * predatorsense-battery.c — Acer Predator PH16-71 battery health control
+ * predatorsense-battery.c — Acer firmware battery health control
  *
- * The PH16-71 firmware exposes WMBE (WMI GUID WMID_GUID5 in Linuwu-
- * Sense's naming) with two methods:
+ * Firmware exposing WMBE (WMI GUID WMID_GUID5 in Linuwu-Sense's naming)
+ * provides two methods:
  *
  *   0x14 (GET)  in: 4 bytes  [bat_no=1, query=1, 0, 0]
  *               out: 8 bytes [func_list, ret[2], status[5]]
@@ -16,8 +16,8 @@
  *   func_mask = 1 -> HEALTH_MODE     (firmware-fixed 80% charge cap)
  *   func_mask = 2 -> CALIBRATION_MODE (one-shot full discharge/charge)
  *
- * Wire format reverse-engineered from the WMBE method on a real
- * PH16-71 + cross-checked against Linuwu-Sense's struct layout.
+ * Wire format reverse-engineered from a WMBE implementation and
+ * cross-checked against Linuwu-Sense's struct layout.
  *
  * Sysfs surface:
  *   /sys/class/predatorsense/battery0/health_mode               (RW, 0/1)

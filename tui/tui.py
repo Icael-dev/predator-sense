@@ -131,7 +131,10 @@ class PredatorSenseApp(
         except RuntimeError as e:
             sys.stderr.write(f"predatorsense tui: {e}\n")
             sys.exit(1)
-        self.kbd_layout = KeyboardLayout()
+        self.kbd_layout = KeyboardLayout(
+            device=self.client.dev,
+            num_cells=self.client.num_cells(),
+        )
         self._paint_buf: list[tuple[int, int, int]] = (
             frame_to_rgb(self.client.get_frame(), self.kbd_layout.num_cells)
         )

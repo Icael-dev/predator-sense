@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Six-stripe pride flag across the 128 cells."""
+"""Six-stripe pride flag across the detected RGB cell array."""
 
 NAME = "pride"
 DESCRIPTION = "Six-stripe pride flag across the cell array"

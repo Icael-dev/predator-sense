@@ -20,9 +20,9 @@ def step(t: float) -> dict:
     """
 ```
 
-Note: PH16-71's firmware doesn't expose per-zone colour control via
-the WMBH WMI interface we have access to. Animations can only set ONE
-colour at a time for the whole strip.
+The current WMBH backend exposes one shared colour for the whole strip;
+per-zone writes are not implemented. Firmware with different capabilities
+requires a separately validated backend.
 
 Run them with:
 

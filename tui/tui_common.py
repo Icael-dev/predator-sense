@@ -66,7 +66,7 @@ TAGLINES = [
     "Stay frosty.",
     "Don't blink.",
     "Boot it. Own it.",
-    "Helios mode: engaged.",
+    "Predator mode: engaged.",
     "Heat is hesitation.",
     "Set fans to legend.",
     "Some games deserve light.",

@@ -15,8 +15,9 @@ Architecture (decided in Phase 5 planning):
   defined here so they stay in sync.
 
 KeyboardLayout encapsulates the (col, row) -> cell-index mapping plus
-the optional name-from-keymap-json lookup. Cell arithmetic on PH16-71 is
-regular: `cell = col * 6 + row_from_bottom`, 22 logical columns.
+the optional name-from-keymap-json lookup. Device geometry is provided by
+the matching keymap when one is available; otherwise the preview uses a
+generic grid of the detected cell count.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ if _monitor_dir is not None:
     sys.path.insert(0, str(_monitor_dir))
 
 from predatorsense_monitor import SystemMonitor, ThermalAlert, collect_diagnostics
+from predatorsense_devices import device_num_cells, device_profile_path, device_usb_id
 
 
 def _real_home() -> Path:
@@ -151,18 +153,16 @@ class PredatorSenseClient:
         try:    return int(s)
         except: return 0
     def get_frame(self) -> bytes:
-        # Driver returns 384 bytes (128 * 3 RGB).
         return self._read_bin("frame")
 
     def available_modes(self) -> list[str]:
         return self.info().get("available_modes", "").split()
 
     def num_cells(self) -> int:
-        try:    return int(self.info().get("num_cells", "128"))
-        except: return 128
+        return device_num_cells(self.dev) or 0
 
     def device_name(self) -> str:
-        return self.info().get("dev_name", "PH16-71")
+        return self.info().get("dev_name", "Keyboard device")
 
     # ---- CLI shell-outs (state mutations)
 
@@ -233,7 +233,7 @@ class PredatorSenseClient:
 
     def rgb_perkey(self, frame: bytes, *, brightness: int | None = None,
                    timeout: int = 0) -> subprocess.CompletedProcess:
-        """Push a 384-byte (128 cells * RGB) per-key frame buffer."""
+        """Push an RGB frame whose size matches the detected cell count."""
         import tempfile
         with tempfile.NamedTemporaryFile(
                 delete=False, dir="/tmp", prefix="ps-frame-") as f:
@@ -560,35 +560,51 @@ def _list_share_dir(kind: str) -> dict[str, Path]:
 # ---------------------------------------------------------------- KeyboardLayout
 
 class KeyboardLayout:
-    """Spatial layout of the 128-cell keyboard matrix.
-
-    The matrix is regular: `cell = col * ROWS + row_from_bottom` with
-    ROWS = 6 (function-row at the top is row index 0 here for ease of
-    rendering; the underlying cell-index encoding has row 5 at the
-    top -- we flip).
-    """
-    ROWS = 6
-
-    def __init__(self, keymap_path: Path | None = None):
+    """Device-aware cell grid with an optional physical keyboard layout."""
+    def __init__(self, keymap_path: Path | None = None, *,
+                 device: Path | None = None, num_cells: int | None = None):
         if keymap_path is None:
-            keymap_path = _find_default_keymap()
+            keymap_path = _find_default_keymap(device)
         if keymap_path and keymap_path.exists():
             data = json.loads(keymap_path.read_text())
         else:
-            data = {"num_cells": 128, "keys": {}}
-        self.num_cells: int = int(data.get("num_cells", 128))
-        self.keys: dict[str, int] = dict(data.get("keys", {}))
+            data = {"keys": {}}
+        if not isinstance(data, dict):
+            data = {"keys": {}}
+        detected_cells = num_cells or (device_num_cells(device) if device else None)
+        try:
+            self.num_cells = max(0, int(detected_cells or data.get("num_cells") or 0))
+        except (TypeError, ValueError):
+            self.num_cells = 0
+        raw_keys = data.get("keys", {})
+        self.keys: dict[str, int] = raw_keys if isinstance(raw_keys, dict) else {}
         # cell_idx -> human-readable key name
-        self.cell_to_name: dict[int, str] = {int(v): k for k, v in self.keys.items()}
-        self.num_cols: int = (self.num_cells + self.ROWS - 1) // self.ROWS
+        self.cell_to_name = {}
+        for key_name, cell in self.keys.items():
+            try:
+                cell_index = int(cell)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= cell_index < self.num_cells:
+                self.cell_to_name[cell_index] = key_name
+        try:
+            rows = int(data.get("rows", min(8, self.num_cells or 1)))
+        except (TypeError, ValueError):
+            rows = min(8, self.num_cells or 1)
+        self.rows = max(1, min(rows, self.num_cells or 1))
+        self.cell_order = data.get("cell_order", "row-major")
+        if self.cell_order != "column-major-bottom-up":
+            self.cell_order = "row-major"
+        self.num_cols: int = (self.num_cells + self.rows - 1) // self.rows
 
     def cell_of(self, col: int, row: int) -> int | None:
-        """row 0 = top of keyboard (Esc, F-keys), row ROWS-1 = bottom
-        (Ctrl, Fn, …). Returns None for out-of-range positions."""
-        if not (0 <= col < self.num_cols and 0 <= row < self.ROWS):
+        """Return the cell at a grid position, honoring known layout metadata."""
+        if not (0 <= col < self.num_cols and 0 <= row < self.rows):
             return None
-        row_from_bottom = (self.ROWS - 1) - row
-        cell = col * self.ROWS + row_from_bottom
+        if self.cell_order == "column-major-bottom-up":
+            cell = col * self.rows + (self.rows - 1 - row)
+        else:
+            cell = row * self.num_cols + col
         if 0 <= cell < self.num_cells:
             return cell
         return None
@@ -602,30 +618,43 @@ class KeyboardLayout:
     def grid(self):
         """Yield (col, row, cell_idx, name|None) for every grid position."""
         for col in range(self.num_cols):
-            for row in range(self.ROWS):
+            for row in range(self.rows):
                 cell = self.cell_of(col, row)
                 name = self.cell_to_name.get(cell) if cell is not None else None
                 yield (col, row, cell, name)
 
 
-def _find_default_keymap() -> Path | None:
-    candidates = [
-        USER_CONFIG / "keymap.json",
-        *(d / "keymaps" / "ph16-71.json" for d in SHARE_DIRS),
-        Path(__file__).resolve().parent.parent / "cli" / "keymaps" / "ph16-71.json",
-    ]
-    for c in candidates:
-        if c.exists():
-            return c
+def _find_default_keymap(device: Path | None = None) -> Path | None:
+    user_keymap = USER_CONFIG / "keymap.json"
+    if user_keymap.is_file():
+        try:
+            data = json.loads(user_keymap.read_text())
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        configured_id = data.get("device_id")
+        detected_id = device_usb_id(device) if device is not None else None
+        if (configured_id and configured_id == detected_id) or (
+            not configured_id and device is None
+        ):
+            return user_keymap
+    if device is not None:
+        root = Path(__file__).resolve().parent.parent
+        for keymaps_dir in (
+            root / "cli" / "keymaps",
+            *(directory / "keymaps" for directory in SHARE_DIRS),
+        ):
+            match = device_profile_path(device, keymaps_dir)
+            if match is not None:
+                return match
     return None
 
 
 # ------------------------------------------------------------------ Frame helper
 
-def frame_to_rgb(frame: bytes, num_cells: int = 128) -> list[tuple[int, int, int]]:
-    """Decode a 384-byte frame into a list of (R, G, B) tuples, one per cell.
-    Missing / short input is zero-padded.
-    """
+def frame_to_rgb(frame: bytes, num_cells: int) -> list[tuple[int, int, int]]:
+    """Decode the detected RGB frame into one (R, G, B) tuple per cell."""
     out: list[tuple[int, int, int]] = []
     for i in range(num_cells):
         r = frame[i * 3 + 0] if i * 3 + 0 < len(frame) else 0
@@ -635,7 +664,7 @@ def frame_to_rgb(frame: bytes, num_cells: int = 128) -> list[tuple[int, int, int
     return out
 
 
-def rgb_to_frame(rgb: list[tuple[int, int, int]], num_cells: int = 128) -> bytes:
+def rgb_to_frame(rgb: list[tuple[int, int, int]], num_cells: int) -> bytes:
     buf = bytearray(num_cells * 3)
     for i, (r, g, b) in enumerate(rgb[:num_cells]):
         buf[i * 3 + 0] = r & 0xff

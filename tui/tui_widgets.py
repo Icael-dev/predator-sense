@@ -530,7 +530,7 @@ class ColorPopup(ModalScreen[str | None]):
 # ---------------------------------------------------------------- KeyboardView
 
 class KeyboardView(Static):
-    """Renders the 22x6 matrix of keyboard cells with live LED colours.
+    """Renders the detected keyboard cell layout with live LED colours.
 
     Each cell is one Rich span tagged with `@click` meta — Textual
     dispatches the click to `App.action_cell_clicked(cell)` with the
@@ -571,7 +571,7 @@ class KeyboardView(Static):
             return
         raw = self.client.get_frame()
         bright = max(0, min(255, self.client.get_brightness()))
-        # Nothing changed since the last paint? Then the 132-cell rebuild +
+        # Nothing changed since the last paint? Then the cell-grid rebuild +
         # refresh() would be wasted work — the common idle case (static
         # keyboard, no animation running). Bail before touching anything.
         key = (raw, bright)
@@ -588,17 +588,20 @@ class KeyboardView(Static):
         text = Text()
         cw = self.CELL_WIDTH
         content_w = cw - 1
-        for row in range(self.kbd_layout.ROWS):
+        for row in range(self.kbd_layout.rows):
             for col in range(self.kbd_layout.num_cols):
                 cell = self.kbd_layout.cell_of(col, row)
                 name = (
                     self.kbd_layout.cell_to_name.get(cell)
                     if cell is not None else None
                 )
-                if not name:
+                if cell is None:
                     text.append(" " * cw)
                     continue
-                label = name[:content_w].center(content_w)
+                if not name and self.kbd_layout.keys:
+                    text.append(" " * cw)
+                    continue
+                label = (name if name else str(cell + 1))[:content_w].center(content_w)
                 r, g, b = (
                     self.frame_rgb[cell]
                     if cell < len(self.frame_rgb) else (0, 0, 0)
@@ -634,7 +637,7 @@ class KeyboardView(Static):
         if cell is None:
             return
         name = self.kbd_layout.cell_to_name.get(cell)
-        if not name:
+        if not name and self.kbd_layout.keys:
             return
         self.selected = cell
         # Hand off to the App so it can update the Paint tab UI.

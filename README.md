@@ -22,16 +22,14 @@ settings.
 
 ## Hardware status and safety
 
-The driver matches USB IDs and WMI GUIDs; it does **not** restrict binding by
-DMI model name. A detected interface is not proof that every operation is
-compatible with the laptop. Consult [the model matrix](docs/MODELS.md) and
-verify each feature independently before relying on it.
-
-The PH16-71 is the protocol development target. The PH18-71 has user-reported
-visual confirmation of keyboard RGB/lightbar and AC/battery profile switching;
-other controls and models remain unassessed. Battery calibration may initiate
-a full discharge/recharge cycle. Avoid unvalidated firmware controls and do
-not use the project as a substitute for thermal safety mechanisms.
+The driver matches hardware interfaces, not DMI model names. The current
+keyboard RGB backend implements USB HID `04f2:0117`; WMI and standard Linux
+features are exposed only when the corresponding interfaces exist. Detection
+is not proof that every operation is compatible or validated. Consult
+[the hardware support guide](docs/MODELS.md) and verify each feature before
+relying on it. Battery calibration may initiate a full discharge/recharge
+cycle. Avoid unvalidated firmware controls and do not use the project as a
+substitute for thermal safety mechanisms.
 
 ## Requirements
 

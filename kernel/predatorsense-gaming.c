@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * predatorsense-gaming.c — Acer Predator PH16-71 "gaming misc" settings.
+ * predatorsense-gaming.c — Acer firmware "gaming misc" settings.
  *
  * On Windows, PredatorSense routes toggles like LCD_OVERDRIVE,
  * BOOT_SOUND, STICKY_KEY, WIN_KEY and CUSTOM_BOOT_LOGO through a named
@@ -294,8 +294,8 @@ static const struct attribute_group *predatorsense_gaming_groups[] = {
 
 /* ---------------------------------------------------- lightbar control */
 /*
- * The PH16-71 lightbar is driven by WMBH method 20 (SetGamingKBBacklight)
- * with a 16-byte input buffer. Reverse-engineered from
+ * The lightbar backend uses WMBH method 20 (SetGamingKBBacklight) with a
+ * 16-byte input buffer. The protocol was reverse-engineered from
  * AcerECLightbarController.dll's AcerECLightBarController::SetMode +
  * confirmed on real hardware.
  *
@@ -356,7 +356,7 @@ done:
 }
 
 /*
- * Mode catalog. PH16-71's firmware exposes a non-contiguous set:
+ * Mode catalog. The tested firmware exposes a non-contiguous set:
  * 0x00..0x07 are the eight effects we cataloged via interactive
  * sweep; 0x08..0xFE silently no-op; 0xFF is the "Direct" / Static
  * mode we found via the OpenRGB SDK Wireshark capture. So the
@@ -607,13 +607,13 @@ static DEVICE_ATTR(modes, 0444, lb_modes_show, NULL);
 
 /*
  * Per-zone colour (WMBH method 6 SetGamingRgbKb) WAS implemented here
- * but the firmware on PH16-71 rejects every call with FAIL_TO_GET_DATA
+ * but the tested firmware rejects every call with FAIL_TO_GET_DATA
  * regardless of lightbar_id (1..4) or zone (1..8). Confirmed via
  * hardware probe + Wireshark of the OpenRGB SDK traffic from
  * PredatorSense — the Windows side sends the bytes too and the result
  * is the same (single colour applied to all three zones). Per-zone is
- * therefore not implemented; if a future chassis turns out to support
- * it, the path can be added here.
+ * therefore not implemented. Add it only after validating firmware that
+ * supports per-zone writes.
  */
 
 static struct attribute *predatorsense_lightbar_attrs[] = {

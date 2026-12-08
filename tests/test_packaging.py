@@ -30,7 +30,9 @@ class StagedInstallTests(unittest.TestCase):
             )
 
             self.assertTrue((stage / "usr/bin/predatorsense").is_file())
+            self.assertTrue((stage / "usr/share/predatorsense/predatorsense_devices.py").is_file())
             self.assertTrue((stage / "usr/share/predatorsense/tui/desktop.py").is_file())
+            self.assertTrue((stage / "usr/share/predatorsense/keymaps/04f2-0117.json").is_file())
             for unit in (
                 "predatorsense-restore.service",
                 "predatorsense-powerwatch.service",

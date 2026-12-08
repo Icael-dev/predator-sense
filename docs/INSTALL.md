@@ -1,7 +1,7 @@
 # Install
 
-End-to-end setup for the Predator Helios 16 (PH16-71). Tested on
-Fedora 43 + CachyOS 7.0.5 with Secure Boot **enabled**. The kernel-module
+End-to-end setup for PredatorSense-compatible Acer hardware interfaces.
+Tested on Fedora 43 + CachyOS 7.0.5 with Secure Boot **enabled**. The kernel-module
 step is **OS-aware**: it detects Fedora vs Arch/CachyOS and runs the right
 build + signing routine.
 

@@ -1,21 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Matrix-style green rain that *actually* falls down the keyboard columns.
-
-The PH16-71 keyboard MCU addresses its 128 cells as a (col, row) matrix
-with `cell = col * 6 + row_from_bottom`. So col_index = cell // 6 and
-row_from_top = 5 - (cell % 6). With ROWS=6 and 22 logical columns this
-matches the physical layout: row 5 is the function-key strip at the top,
-row 0 is the modifier strip at the bottom.
+"""Matrix-style green rain falling down columns in the detected cell grid.
 
 Each column has its own drop. The drop's head is the bright white-green
 leading edge; a fading green trail follows behind it. When the head
 passes the bottom row by TRAIL_LENGTH cells, the drop is retired and a
 new one spawns on that column after a short delay.
 
-Independent of the keymap.json (which we don't strictly need here -- the
-matrix structure is purely cell-arithmetic). Empty positions inside a
-column (the gaps where wide keys span multiple cells) just stay dark
-when the drop passes through them.
+Grid dimensions and cell order come from the matching keymap when available.
+Without layout metadata, the effect uses a generic grid and does not imply a
+physical key arrangement.
 """
 
 import random
@@ -24,7 +17,6 @@ NAME = "matrix_rain"
 DESCRIPTION = "Green rain pouring top-to-bottom along keyboard columns"
 FPS = 20
 
-ROWS = 6
 DROP_SPEED   = 5.5    # rows per second
 TRAIL_LENGTH = 4      # cells of trail behind the head
 SPAWN_PROB   = 0.05   # per empty column per frame
@@ -35,26 +27,29 @@ _drops: dict[int, float] = {}   # col_idx -> head position (0 = top row, increas
 _last_t: list[float | None] = [None]
 
 
-def _column_layout(num_cells: int) -> list[list[int | None]]:
-    """Group cell indices into columns, ordered top-to-bottom.
-
-    cols[col][0] = cell at the TOP of that column (function-key row),
-    cols[col][ROWS-1] = cell at the BOTTOM (modifier row). Empty slots
-    are None when the cell index falls outside num_cells.
-    """
-    n_cols = (num_cells + ROWS - 1) // ROWS
-    out: list[list[int | None]] = [[None] * ROWS for _ in range(n_cols)]
-    for c in range(num_cells):
-        col = c // ROWS
-        row_from_bottom = c % ROWS
-        row_from_top = (ROWS - 1) - row_from_bottom
-        out[col][row_from_top] = c
-    return out
+def _column_layout(num_cells: int, keymap: dict
+                   ) -> tuple[list[list[int | None]], int]:
+    """Group cells into columns using optional layout metadata."""
+    if num_cells <= 0:
+        return [], 1
+    rows = max(1, min(int(keymap.get("rows", min(8, num_cells))), num_cells))
+    n_cols = (num_cells + rows - 1) // rows
+    out: list[list[int | None]] = [[None] * rows for _ in range(n_cols)]
+    if keymap.get("cell_order") == "column-major-bottom-up":
+        for cell in range(num_cells):
+            col = cell // rows
+            row = rows - 1 - (cell % rows)
+            out[col][row] = cell
+    else:
+        for cell in range(num_cells):
+            row, col = divmod(cell, n_cols)
+            out[col][row] = cell
+    return out, rows
 
 
 def render(t, num_cells, keymap):
     buf = bytearray(num_cells * 3)
-    cols = _column_layout(num_cells)
+    cols, rows = _column_layout(num_cells, keymap)
     n_cols = len(cols)
 
     # Frame delta. Reset cleanly if the animator was paused
@@ -81,7 +76,7 @@ def render(t, num_cells, keymap):
         head_row = int(pos)
         for i in range(TRAIL_LENGTH + 1):     # 0 = head, 1..N = trail
             row = head_row - i
-            if not (0 <= row < ROWS):
+            if not (0 <= row < rows):
                 continue
             cell = cols[col_idx][row]
             if cell is None or not (0 <= cell < num_cells):
@@ -98,7 +93,7 @@ def render(t, num_cells, keymap):
             buf[cell * 3 + 2] = b
 
         # Retire once head + trail are entirely off the bottom edge.
-        if pos - TRAIL_LENGTH > ROWS:
+        if pos - TRAIL_LENGTH > rows:
             retired.append(col_idx)
     for col_idx in retired:
         del _drops[col_idx]

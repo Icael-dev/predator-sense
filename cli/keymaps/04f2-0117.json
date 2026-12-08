@@ -1,7 +1,10 @@
 {
-  "_comment": "Cell -> physical-key map for the Acer Predator Helios 16 PH16-71 keyboard MCU (04F2:0117 mi_03). Captured by `predatorsense map discover` and contributed back. Spatial layout: cell = col * 6 + row, with row 0 at the bottom (modifier row) and row 5 at the top (function-key row). Columns 0-21.",
-  "model": "Predator PH16-71",
+  "_comment": "Cell-to-key layout for the 04F2:0117 keyboard controller, interface 3. Layout captured with `predatorsense map discover`; it applies to this controller identity, not to a laptop model. Cell order is column-major, bottom-to-top, with six rows and 22 columns.",
+  "device_id": "04f2:0117",
   "num_cells": 128,
+  "rows": 6,
+  "columns": 22,
+  "cell_order": "column-major-bottom-up",
   "keys": {
     "'": 80,
     "*": 124,

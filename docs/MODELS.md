@@ -1,36 +1,28 @@
-# Model support matrix
+# Hardware and feature support
 
-This matrix is informational: the kernel driver does not gate controls by DMI
-product name. It binds to matching USB IDs and WMI GUIDs, which does not prove
-that every command is compatible with every laptop using those interfaces.
-Use the per-feature status below to distinguish reported or tested behavior
-from functions that remain untested; a detected interface is not a guarantee.
+PredatorSense is model-name agnostic: it detects the interfaces exposed by the
+kernel and firmware rather than allowing or blocking a laptop by DMI name.
+Interface detection does not prove that every operation is supported. Feature
+availability and behavior depend on the controller, firmware, kernel drivers,
+and the interfaces present on a particular system.
 
-## Status legend
+## Current backend coverage
 
-- ✅ working — feature confirmed by the maintainer or a reproducible report
-- 🟡 partial — loads, hardware responds, but not all sub-features
-- ❌ broken — known not to work, do not enable
-- ⬜ untested — no data either way; do not enable
+| Feature | Interface | Current behavior |
+|---|---|---|
+| Keyboard RGB | USB HID `04f2:0117`, interface 3 | Driver currently implements this controller protocol; other keyboards need their own validated protocol and mapping. |
+| Battery health and calibration | Acer WMI `WMBE` | Exposed when the firmware publishes the matching WMI interface; charge limits may be firmware-fixed. |
+| Gaming settings and lightbar | Acer WMI `WMBH` | Exposed when the matching interface is present; available operations and effects are firmware-dependent. |
+| Power profiles | Linux `platform_profile` | Read and set through the standard kernel interface when available. |
+| System monitoring | Linux `/proc`, `sysfs`, DRM and `hwmon` | Read-only and best-effort; each metric may be unavailable depending on drivers. |
 
-## Matrix
+## Adding hardware support
 
-| `system-product-name` | BIOS range | RGB | Turbo | Fans | Battery | Notes |
-|-----------------------|------------|-----|-------|------|---------|-------|
-| Predator PH16-71      | INSYDE V1.16 (2023-11-02) | ⬜ HID-PERKEY path planned | ⬜ | ⬜ | ⬜ | **primary target** — `04F2:0117` USB HID, codename `Helios_16_Discovery_RTX` |
-| Predator PH18-71      |            | 🟡 | ⬜ | ⬜ | ⬜ | User-reported visual test of keyboard RGB/lightbar and AC/battery profile switching; other controls untested |
-| Predator PHN16-71     |            | (Linuwu-Sense) | ⬜ | ⬜ | ⬜ | Helios Neo — different chassis, EC/WMI 4-zone keyboard |
-| Predator PHN16-72     |            | ⬜  | ⬜    | ⬜   | ⬜      |       |
-| _add as reports come in_ |         |     |       |      |         |       |
-
-## Adding a model
-
-1. Collect the machine's identity: `cat /sys/class/dmi/id/product_name`
-   and the keyboard's USB id from `lsusb` (the PH16-71 is `04F2:0117`).
-2. Open an issue with those identifiers and relevant kernel logs. Include
-   `/sys/class/predatorsense/` when the relevant interface is present.
-3. Record observations per feature in this table. A matching USB ID or WMI
-   GUID is not itself evidence that its protocol is safe or functional on a
-   particular model.
-4. If identifiers or behavior differ, treat the model as untested and verify
-   individual controls before relying on them.
+1. Record the USB IDs, interface number, WMI GUIDs, kernel version, and
+   relevant driver logs. Do not rely on the laptop's marketing name alone.
+2. Confirm protocol behavior on the exact controller and firmware before
+   exposing a write operation.
+3. Add a controller-specific keymap only for the matching USB identity; the
+   generic UI can display detected cells without claiming a physical layout.
+4. Document each feature as detected, tested, or unavailable. A matching USB
+   ID or WMI GUID alone is not evidence that a command is safe or functional.

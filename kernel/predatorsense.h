@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * predatorsense.h -- protocol constants for the Acer Predator Helios 16
- * PH16-71 RGB keyboard MCU (04F2:0117 Chicony, vendor interface 3, FF02).
+ * predatorsense.h -- protocol constants for the Acer USB RGB keyboard
+ * controller (04F2:0117, vendor interface 3, FF02).
  *
  * Every value here is verified against an authoritative source: a
  * USBPcap capture of PredatorSense V3 5.0.1463.0 (79 cmds + 9 frames),
@@ -20,7 +20,7 @@
 
 /* Wire sizes. */
 #define PREDATORSENSE_CMD_LEN        8       /* 8-byte HID feature reports */
-#define PREDATORSENSE_NUM_CELLS      128     /* 128 logical key cells in per-key mode */
+#define PREDATORSENSE_NUM_CELLS      128     /* this USB controller's logical cells */
 #define PREDATORSENSE_FRAME_LEN      (PREDATORSENSE_NUM_CELLS * 4)        /* 512 bytes on EP4 */
 #define PREDATORSENSE_FRAME_RGB_LEN  (PREDATORSENSE_NUM_CELLS * 3)        /* 384 bytes seen by userspace */
 
@@ -45,7 +45,7 @@
 #define MODE_TAG                0x05    /* unknown semantic, always 0x05 in capture */
 #define FLAG_DEFAULT            0x01    /* probably "save to flash" -- always 0x01 */
 
-/* EFF byte (byte 2 of APPLY). Verified by EFF-fuzzing on PH16-71 against
+/* EFF byte (byte 2 of APPLY). Verified by EFF-fuzzing against
  * the keyboard MCU itself. Many EFF bytes are aliases of these canonical
  * effects; we expose the canonical one as a named mode and let userspace
  * reach the rest via the `effect_id` sysfs knob.
@@ -62,7 +62,7 @@
 #define EFF_STARS               0x26    /* twinkling random keys */
 #define EFF_METEOR              0x27    /* directional reactive fireball on keypress */
 #define EFF_AURA                0x28    /* reactive area around keypress, sticky while held */
-#define EFF_PERKEY              0x33    /* uses the 128-cell per-key buffer sent on EP4 */
+#define EFF_PERKEY              0x33    /* uses this controller's per-key buffer on EP4 */
 
 /* SCOPE byte (byte 5 of APPLY). */
 #define SCOPE_ZONE              0x01
@@ -88,9 +88,9 @@ enum predatorsense_mode {
 
 /* --------------- battery / power-management bits --------------- */
 
-/* WMI GUID for Acer's "WMID_GUID5" -- Battery Extension. Confirmed
- * present on PH16-71 firmware (object-id "BE"). Used for the 80%
- * charge cap (HEALTH_MODE) and calibration trigger (CALIBRATION_MODE).
+/* WMI GUID for Acer's "WMID_GUID5" -- Battery Extension (object-id "BE").
+ * Used for the 80% charge cap (HEALTH_MODE) and calibration trigger
+ * (CALIBRATION_MODE) when exposed by firmware.
  * Wire format reverse-engineered from the WMBE method and matches
  * Linuwu-Sense's struct layout 1:1.
  */
@@ -122,27 +122,27 @@ enum predatorsense_mode {
 #define WMBH_GET_PROFILE_SETTING 0x09   /* in u32 out u64 */
 #define WMBH_SET_KB_BACKLIGHT    0x14   /* in UInt8Array (16B) out u32  --
                                          * despite the name, this method
-                                         * drives the EC-attached lightbar
-                                         * on PH16-71. Decoded from
+                                         * drives an EC-attached lightbar
+                                         * when exposed by firmware. Decoded from
                                          * AcerECLightbarController.dll.
                                          */
 #define WMBH_SET_MISC_SETTING    0x16   /* in u64 out u32 */
 #define WMBH_GET_MISC_SETTING    0x17   /* in u32 out u64 */
 
 /* WMBH method 6 (SetGamingRgbKb) WAS the documented per-zone path but
- * the firmware on PH16-71 returns FAIL_TO_GET_DATA for every input
+ * the tested firmware returns FAIL_TO_GET_DATA for every input
  * combination we've tested (verified vs. PredatorSense's actual
- * Wireshark traffic). Per-zone is not exposed on this chassis.
+ * Wireshark traffic). Per-zone is not exposed by this backend.
  */
 
 /* Feature indexes (byte 0 of the SET u64; byte 0 of the GET u32). */
 #define GP_INDEX_LCD_OVERDRIVE   0x10   /* via method 8/9 */
 #define GM_INDEX_BOOT_SOUND      0x02   /* via method 22/23 */
 
-/* PH16-71 lightbar effect IDs (byte 0 of the 16-byte SetGamingKBBacklight
+/* Lightbar effect IDs (byte 0 of the 16-byte SetGamingKBBacklight
  * buffer). Cataloged from an interactive hardware sweep.
  *
- * Note the gap: mode IDs 0x08..0xFE silently no-op on this chassis.
+ * Note the gap: mode IDs 0x08..0xFE silently no-op on tested firmware.
  * Mode 0xFF is "Direct"/Static — confirmed via Wireshark of the
  * OpenRGB SDK UpdateMode packets PredatorSense sends. It's a single
  * solid colour with no animation.
