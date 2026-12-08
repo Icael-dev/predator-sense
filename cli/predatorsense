@@ -40,11 +40,17 @@ _MONITOR_DIRS = (
     Path("/usr/local/share/predatorsense"),
     Path("/usr/share/predatorsense"),
 )
-for _monitor_dir in _MONITOR_DIRS:
-    if _monitor_dir.is_dir() and str(_monitor_dir) not in sys.path:
-        sys.path.insert(0, str(_monitor_dir))
+_monitor_dir = next(
+    (directory for directory in _MONITOR_DIRS
+     if (directory / "predatorsense_monitor.py").is_file()),
+    None,
+)
+if _monitor_dir is not None:
+    sys.path.insert(0, str(_monitor_dir))
 
-from predatorsense_monitor import collect_diagnostics, format_diagnostics
+from predatorsense_monitor import (
+    collect_diagnostics, collect_doctor, format_diagnostics, format_doctor,
+)
 
 
 def _real_home() -> Path:
@@ -989,6 +995,15 @@ def cmd_diagnostics(args: argparse.Namespace) -> None:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         print(format_diagnostics(report))
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    report = collect_doctor()
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(format_doctor(report))
+    return 0 if report["ok"] else 1
 
 
 def cmd_mode(args: argparse.Namespace) -> None:
@@ -3294,6 +3309,13 @@ def build_parser() -> argparse.ArgumentParser:
                              help="print a machine-readable JSON report")
     diagnostics.set_defaults(func=cmd_diagnostics)
 
+    doctor = sub.add_parser(
+        "doctor", help="check model compatibility, module, permissions and services"
+    )
+    doctor.add_argument("--json", action="store_true",
+                        help="print a machine-readable JSON report")
+    doctor.set_defaults(func=cmd_doctor)
+
     # ---- rgb high-level (all auto-apply)
     rgb = sub.add_parser("rgb", help="LED control").add_subparsers(dest="rgb_cmd", required=True)
 
@@ -3712,8 +3734,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    args.func(args)
-    return 0
+    result = args.func(args)
+    return result if isinstance(result, int) else 0
 
 
 if __name__ == "__main__":

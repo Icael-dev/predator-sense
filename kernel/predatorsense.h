@@ -10,6 +10,19 @@
 #ifndef _PREDATORSENSE_H_
 #define _PREDATORSENSE_H_
 
+#include <linux/dmi.h>
+#include <linux/string.h>
+#include <linux/types.h>
+
+#define PREDATORSENSE_TARGET_DMI_PRODUCT "Predator PH16-71"
+
+static inline bool predatorsense_model_probe_allowed(void)
+{
+	const char *product = dmi_get_system_info(DMI_PRODUCT_NAME);
+
+	return product && !strcmp(product, PREDATORSENSE_TARGET_DMI_PRODUCT);
+}
+
 #define ACER_USB_VID            0x04F2
 #define ACER_KBD_PID            0x0117
 

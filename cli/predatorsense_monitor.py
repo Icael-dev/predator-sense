@@ -4,13 +4,42 @@ from __future__ import annotations
 
 import datetime
 import glob
+import os
 import platform
 import re
 import shutil
+import subprocess
 import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+
+TARGET_DMI_PRODUCT = "Predator PH16-71"
+
+
+def assess_model(product_name: str | None) -> dict[str, Any]:
+    """Describe probe eligibility separately from per-feature validation."""
+    product_name = product_name.strip() if product_name else None
+    if not product_name:
+        status = "unknown"
+        allowed = False
+        detail = "DMI product name is unavailable; hardware controls are not eligible."
+    elif product_name == TARGET_DMI_PRODUCT:
+        status = "target"
+        allowed = True
+        detail = "DMI matches the configured target; feature validation remains unassessed."
+    else:
+        status = "unsupported"
+        allowed = False
+        detail = f"Only {TARGET_DMI_PRODUCT} is eligible for PredatorSense driver controls."
+    return {
+        "product_name": product_name,
+        "target_product": TARGET_DMI_PRODUCT,
+        "status": status,
+        "probe_allowed": allowed,
+        "validation": "not_assessed",
+        "detail": detail,
+    }
 
 
 class SystemMonitor:
@@ -146,15 +175,54 @@ class SystemMonitor:
                 utilization = None
             vram_used = self._read_int(device_path / "mem_info_vram_used")
             vram_total = self._read_int(device_path / "mem_info_vram_total")
+            frequency_mhz = self._gpu_frequency_mhz(device_path)
+            power_watts = self._gpu_power_watts(device_path)
+            try:
+                driver = (device_path / "driver").resolve(strict=True).name
+            except (OSError, RuntimeError):
+                driver = None
             cards.append({
                 "card": card_path.name,
                 "vendor": vendor,
                 "device": self._read_text(device_path / "device"),
+                "driver": driver,
                 "utilization_percent": utilization,
                 "vram_used_bytes": vram_used if vram_used is not None and vram_used >= 0 else None,
                 "vram_total_bytes": vram_total if vram_total is not None and vram_total > 0 else None,
+                "frequency_mhz": frequency_mhz,
+                "power_watts": power_watts,
             })
         return cards
+
+    def _gpu_frequency_mhz(self, device_path: Path) -> float | None:
+        current_mhz = self._read_int(device_path / "gt_cur_freq_mhz")
+        if current_mhz is not None and current_mhz > 0:
+            return float(current_mhz)
+
+        for hwmon in sorted((device_path / "hwmon").glob("hwmon*")):
+            frequency_hz = self._read_int(hwmon / "freq1_input")
+            if frequency_hz is not None and frequency_hz > 0:
+                return round(frequency_hz / 1_000_000, 1)
+
+        try:
+            dpm_states = (device_path / "pp_dpm_sclk").read_text().splitlines()
+        except OSError:
+            return None
+        for line in dpm_states:
+            if "*" not in line:
+                continue
+            match = re.search(r"(\d+(?:\.\d+)?)\s*MHz", line, re.IGNORECASE)
+            if match:
+                return float(match.group(1))
+        return None
+
+    def _gpu_power_watts(self, device_path: Path) -> float | None:
+        for hwmon in sorted((device_path / "hwmon").glob("hwmon*")):
+            for name in ("power1_average", "power1_input"):
+                power_microwatts = self._read_int(hwmon / name)
+                if power_microwatts is not None and power_microwatts >= 0:
+                    return round(power_microwatts / 1_000_000, 1)
+        return None
 
     @staticmethod
     def _read_text(path: Path) -> str | None:
@@ -228,6 +296,130 @@ def _read_optional(path: Path) -> str | None:
         return None
 
 
+def _systemd_unit_status(unit: str, user: bool = False) -> str:
+    command = ["systemctl"]
+    if user:
+        command.append("--user")
+    command.extend(("is-active", "--quiet", unit))
+    try:
+        result = subprocess.run(
+            command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            check=False, timeout=2,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return "active" if result.returncode == 0 else "inactive"
+
+
+def collect_doctor(*, proc_root: Path = Path("/proc"),
+                   sys_root: Path = Path("/sys"),
+                   systemd_query=None) -> dict[str, Any]:
+    """Check PredatorSense readiness without changing system or hardware state."""
+    proc_root = Path(proc_root)
+    sys_root = Path(sys_root)
+    product_name = _read_optional(sys_root / "class/dmi/id/product_name")
+    compatibility = assess_model(product_name)
+    ps_root = sys_root / "class/predatorsense"
+    query = systemd_query or _systemd_unit_status
+
+    checks: list[dict[str, str]] = []
+
+    def add_check(name: str, status: str, details: str, action: str = "") -> None:
+        check = {"name": name, "status": status, "details": details}
+        if action:
+            check["action"] = action
+        checks.append(check)
+
+    if compatibility["probe_allowed"]:
+        add_check(
+            "model", "pass",
+            f"{product_name} is the configured probe target; feature validation is not assessed.",
+        )
+    else:
+        add_check(
+            "model", "fail", compatibility["detail"],
+            "Do not use hardware controls; validate this exact model before adding it to the kernel allowlist.",
+        )
+
+    try:
+        loaded_from_proc = any(
+            line.split(maxsplit=1)[0] == "predatorsense"
+            for line in (proc_root / "modules").read_text().splitlines()
+            if line.split()
+        )
+    except OSError:
+        loaded_from_proc = False
+    module_loaded = (sys_root / "module/predatorsense").is_dir() or loaded_from_proc
+    add_check(
+        "module", "pass" if module_loaded else "fail",
+        "Kernel module is loaded." if module_loaded else "Kernel module is not loaded.",
+        "Run `sudo modprobe predatorsense` after installing the module." if not module_loaded else "",
+    )
+
+    sysfs_present = ps_root.is_dir()
+    add_check(
+        "sysfs", "pass" if sysfs_present else "fail",
+        "PredatorSense sysfs class is present." if sysfs_present else "PredatorSense sysfs class is missing.",
+        "Check `sudo modprobe predatorsense` and `journalctl -k` for probe errors."
+        if not sysfs_present else "",
+    )
+
+    write_paths = [
+        *ps_root.glob("keyboard*/apply"),
+        *ps_root.glob("battery*/health_mode"),
+        *ps_root.glob("lightbar*/apply"),
+        *ps_root.glob("gaming*/lcd_overdrive"),
+    ] if sysfs_present else []
+    writable = [path for path in write_paths if os.access(path, os.W_OK)]
+    if writable:
+        add_check("permissions", "pass", f"Write access is available for {len(writable)} control attribute(s).")
+    elif write_paths:
+        add_check(
+            "permissions", "warn", "Control attributes exist but are not writable by this user.",
+            "Check membership in the `predatorsense` group and the installed udev/systemd permission rules.",
+        )
+    else:
+        add_check(
+            "permissions", "warn", "No writable PredatorSense control attributes were found.",
+            "Check model eligibility and whether the corresponding hardware interface was detected.",
+        )
+
+    services = (
+        ("predatorsense-perms.service", False,
+         "Enable the system permissions service with `sudo systemctl enable --now predatorsense-perms.service`."),
+        ("predatorsense-restore.service", True,
+         "Enable with `systemctl --user enable --now predatorsense-restore.service` if login restoration is desired."),
+        ("predatorsense-powerwatch.service", True,
+         "Enable with `systemctl --user enable --now predatorsense-powerwatch.service` if AC/battery switching is desired."),
+    )
+    for unit, user_service, action in services:
+        state = query(unit, user_service)
+        if state == "active":
+            add_check(f"service:{unit}", "pass", f"{unit} is active.")
+        elif state == "inactive":
+            add_check(f"service:{unit}", "warn", f"{unit} is inactive.", action)
+        else:
+            add_check(f"service:{unit}", "warn", f"Could not determine whether {unit} is active.")
+
+    return {
+        "system": {"product_name": product_name},
+        "compatibility": compatibility,
+        "ok": not any(check["status"] == "fail" for check in checks),
+        "checks": checks,
+    }
+
+
+def format_doctor(report: dict[str, Any]) -> str:
+    product_name = report["system"].get("product_name") or "unknown model"
+    lines = [f"PredatorSense doctor — {product_name}"]
+    for check in report["checks"]:
+        lines.append(f"[{check['status'].upper()}] {check['name']}: {check['details']}")
+        if check.get("action"):
+            lines.append(f"  Action: {check['action']}")
+    lines.append("Result: " + ("ready with no blocking checks" if report["ok"] else "not ready"))
+    return "\n".join(lines)
+
+
 def collect_diagnostics(*, proc_root: Path = Path("/proc"),
                         sys_root: Path = Path("/sys"),
                         root_path: Path = Path("/"),
@@ -259,6 +451,7 @@ def collect_diagnostics(*, proc_root: Path = Path("/proc"),
         time.sleep(sample_interval)
         metrics = monitor.snapshot()
     dmi = sys_root / "class/dmi/id"
+    product_name = _read_optional(dmi / "product_name")
     return {
         "generated_at": metrics["timestamp"],
         "system": {
@@ -267,6 +460,7 @@ def collect_diagnostics(*, proc_root: Path = Path("/proc"),
             "product_name": _read_optional(dmi / "product_name"),
             "product_version": _read_optional(dmi / "product_version"),
         },
+        "compatibility": assess_model(product_name),
         "sources": {
             "cpu": "detected" if (proc_root / "stat").is_file() else "not_detected",
             "memory": "detected" if (proc_root / "meminfo").is_file() else "not_detected",
@@ -288,6 +482,13 @@ def format_diagnostics(report: dict[str, Any]) -> str:
     hardware = " ".join(value for value in
                         (system.get("vendor"), system.get("product_name")) if value)
     lines = [f"System: {hardware or system.get('os', 'unknown')}"]
+    compatibility = report["compatibility"]
+    lines.append(
+        f"Model probe policy: {compatibility['status']} "
+        f"(probe {'allowed' if compatibility['probe_allowed'] else 'blocked'}; "
+        f"target {compatibility['target_product']}; "
+        f"feature validation {compatibility['validation']})"
+    )
     predator = sources["predatorsense"]
     lines.append(f"PredatorSense interfaces: {predator['status']} "
                  "(hardware validation not assessed)")
@@ -323,6 +524,15 @@ def format_diagnostics(report: dict[str, Any]) -> str:
     )
     for gpu in metrics.get("gpus", []):
         utilization = gpu.get("utilization_percent")
-        lines.append(f"{gpu['card']} GPU usage: {utilization}%"
-                     if utilization is not None else f"{gpu['card']} GPU usage: unavailable")
+        detail = f"{gpu['card']} GPU usage: {utilization}%" if utilization is not None else \
+            f"{gpu['card']} GPU usage: unavailable"
+        frequency = gpu.get("frequency_mhz")
+        power = gpu.get("power_watts")
+        if frequency is not None:
+            detail += f", frequency {frequency:g} MHz"
+        if power is not None:
+            detail += f", power {power:.1f} W"
+        if gpu.get("driver"):
+            detail += f" ({gpu['driver']})"
+        lines.append(detail)
     return "\n".join(lines)

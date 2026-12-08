@@ -89,7 +89,20 @@ class SystemTabMixin:
             utilization_text = f"{utilization}%" if utilization is not None else "usage n/a"
             vram_text = (f"VRAM {format_bytes(used)} / {format_bytes(total)}"
                          if used is not None and total is not None else "VRAM n/a")
-            gpu_lines.append(f"{gpu['card']} ({gpu['vendor']}): {utilization_text}\n{vram_text}")
+            frequency = gpu.get("frequency_mhz")
+            power = gpu.get("power_watts")
+            driver = gpu.get("driver")
+            telemetry = []
+            if frequency is not None:
+                telemetry.append(f"{frequency:g} MHz")
+            if power is not None:
+                telemetry.append(f"{power:.1f} W")
+            if driver:
+                telemetry.append(str(driver))
+            detail = f" · {' · '.join(telemetry)}" if telemetry else ""
+            gpu_lines.append(
+                f"{gpu['card']} ({gpu['vendor']}): {utilization_text}{detail}\n{vram_text}"
+            )
         self.query_one("#system_gpu", Static).border_title = "GPU"
         self.query_one("#system_gpu", Static).update("\n".join(gpu_lines) or "No DRM GPU detected")
 
@@ -121,7 +134,13 @@ class SystemTabMixin:
         )
 
         ps = diagnostics["sources"]["predatorsense"]
-        component_lines = [f"Interfaces: {ps['status']}", "Validation: not assessed"]
+        compatibility = diagnostics.get("compatibility", {})
+        component_lines = [
+            f"Model policy: {compatibility.get('status', 'unknown')}",
+            f"Probe eligible: {'yes' if compatibility.get('probe_allowed') else 'no'}",
+            f"Feature validation: {compatibility.get('validation', 'not_assessed')}",
+            f"Interfaces: {ps['status']}",
+        ]
         component_lines.extend(f"{name}: {status}"
                                for name, status in ps["components"].items())
         self.query_one("#system_capabilities", Static).border_title = "PREDATORSENSE"

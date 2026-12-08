@@ -37,9 +37,13 @@ SHARE_DIRS = [
 
 _SHARE_DIR = Path(__file__).resolve().parent.parent
 _MONITOR_DIRS = (_SHARE_DIR / "cli", _SHARE_DIR, *SHARE_DIRS)
-for _monitor_dir in _MONITOR_DIRS:
-    if _monitor_dir.is_dir() and str(_monitor_dir) not in sys.path:
-        sys.path.insert(0, str(_monitor_dir))
+_monitor_dir = next(
+    (directory for directory in _MONITOR_DIRS
+     if (directory / "predatorsense_monitor.py").is_file()),
+    None,
+)
+if _monitor_dir is not None:
+    sys.path.insert(0, str(_monitor_dir))
 
 from predatorsense_monitor import SystemMonitor, ThermalAlert, collect_diagnostics
 

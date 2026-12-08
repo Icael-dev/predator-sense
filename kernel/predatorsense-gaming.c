@@ -642,6 +642,12 @@ static int predatorsense_gaming_probe(struct wmi_device *wdev, const void *ctx)
 	struct predatorsense_gaming *g;
 	int err;
 
+	if (!predatorsense_model_probe_allowed()) {
+		dev_info(&wdev->dev,
+			 "DMI model is not allowlisted; gaming controls disabled\n");
+		return -ENODEV;
+	}
+
 	if (the_gaming) {
 		dev_warn(&wdev->dev,
 			 "predatorsense: WMBH already claimed; ignoring\n");

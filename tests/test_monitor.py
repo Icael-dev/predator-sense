@@ -72,6 +72,7 @@ class SystemMonitorTests(unittest.TestCase):
             "card": "card0",
             "vendor": "0x10de",
             "device": "0x28e0",
+            "driver": None,
             "utilization_percent": 37,
             "vram_used_bytes": 1_073_741_824,
             "vram_total_bytes": 8_589_934_592,

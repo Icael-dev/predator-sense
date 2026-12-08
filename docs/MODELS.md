@@ -1,7 +1,11 @@
 # Model support matrix
 
-The driver is gated by DMI matching; only models in the "tested" column
-will be probed. Everything else falls through to `acer_wmi`.
+The kernel driver currently allows PredatorSense controls to probe only when
+the exact DMI product name is `Predator PH16-71`. On other models, the HID
+keyboard remains attached as a transparent input device, but PredatorSense
+sysfs controls and WMI controls are not exposed. Being eligible for probing
+does not mean every feature is validated; use the feature status matrix below
+and `predatorsense doctor` to distinguish those states.
 
 ## Status legend
 
@@ -15,6 +19,7 @@ will be probed. Everything else falls through to `acer_wmi`.
 | `system-product-name` | BIOS range | RGB | Turbo | Fans | Battery | Notes |
 |-----------------------|------------|-----|-------|------|---------|-------|
 | Predator PH16-71      | INSYDE V1.16 (2023-11-02) | ⬜ HID-PERKEY path planned | ⬜ | ⬜ | ⬜ | **primary target** — `04F2:0117` USB HID, codename `Helios_16_Discovery_RTX` |
+| Predator PH18-71      |            | ⬜ | ⬜ | ⬜ | ⬜ | Outside the current DMI allowlist; controls disabled until validated |
 | Predator PHN16-71     |            | (Linuwu-Sense) | ⬜ | ⬜ | ⬜ | Helios Neo — different chassis, EC/WMI 4-zone keyboard |
 | Predator PHN16-72     |            | ⬜  | ⬜    | ⬜   | ⬜      |       |
 | _add as reports come in_ |         |     |       |      |         |       |
@@ -23,9 +28,10 @@ will be probed. Everything else falls through to `acer_wmi`.
 
 1. Collect the machine's identity: `cat /sys/class/dmi/id/product_name`
    and the keyboard's USB id from `lsusb` (the PH16-71 is `04F2:0117`).
-2. Open an issue with that info, plus the contents of `/sys/class/predatorsense/`
-   once the module is loaded (or a note that the keyboard stays dark).
-3. If the USB-HID id and WMI GUIDs match the PH16-71, add a DMI match row
-   in `kernel/predatorsense-main.c` and a row to this table.
+2. Open an issue with those identifiers and relevant kernel logs. Include
+   `/sys/class/predatorsense/` only if the model is already allowlisted.
+3. Before enabling a model, verify its USB-HID id, WMI GUIDs and protocol;
+   update the DMI allowlist in `kernel/predatorsense.h` and ensure every HID
+   and WMI probe enforces it. Add a row to this table with per-feature status.
 4. If they differ, treat it as a new target and coordinate in the issue
    before enabling — the wire protocol may not be identical.
