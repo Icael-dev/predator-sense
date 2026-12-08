@@ -7,6 +7,7 @@
 /kernel/modules.order
 /kernel/.*.cmd
 /kernel/.*.o
+/kernel/.*.o.d
 /kernel/.tmp_versions/
 
 # Python bytecode and test/tool caches
