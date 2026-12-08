@@ -32,17 +32,22 @@ from tui_common import parse_color
 NEON_START = "#ff2e97"
 NEON_END   = "#00e5ff"
 
-# Embedded "PREDATORSENSE" wordmark in the ANSI-Shadow figlet style. Shipped
-# as a constant so the banner looks right with zero extra dependency
-# (pyfiglet is optional — see NeonBanner). Box-drawing only, so it
-# renders identically on any UTF-8 terminal.
-BANNER_PREDATORSENSE = (
-    "██╗   ██╗███████╗███╗   ██╗ █████╗ ████████╗ ██████╗ ██████╗ \n"
-    "██║   ██║██╔════╝████╗  ██║██╔══██╗╚══██╔══╝██╔═══██╗██╔══██╗\n"
-    "██║   ██║█████╗  ██╔██╗ ██║███████║   ██║   ██║   ██║██████╔╝\n"
-    "╚██╗ ██╔╝██╔══╝  ██║╚██╗██║██╔══██║   ██║   ██║   ██║██╔══██╗\n"
-    " ╚████╔╝ ███████╗██║ ╚████║██║  ██║   ██║   ╚██████╔╝██║  ██║\n"
-    "  ╚═══╝  ╚══════╝╚═╝  ╚═══╝╚═╝  ╚═╝   ╚═╝    ╚═════╝ ╚═╝  ╚═╝"
+# Embedded block-letter wordmark, kept local so the banner has no required
+# dependency on pyfiglet.
+_BANNER_GLYPHS = {
+    "P": ("████", "█  █", "████", "█   ", "█   "),
+    "R": ("████", "█  █", "███ ", "█ █ ", "█  █"),
+    "E": ("████", "█   ", "███ ", "█   ", "████"),
+    "D": ("███ ", "█  █", "█  █", "█  █", "███ "),
+    "A": (" ██ ", "█  █", "████", "█  █", "█  █"),
+    "T": ("████", " █  ", " █  ", " █  ", " █  "),
+    "O": ("████", "█  █", "█  █", "█  █", "████"),
+    "S": ("████", "█   ", "████", "   █", "████"),
+    "N": ("█  █", "██ █", "█ ██", "█  █", "█  █"),
+}
+BANNER_PREDATORSENSE = "\n".join(
+    "  ".join(_BANNER_GLYPHS[ch][row] for ch in "PREDATORSENSE")
+    for row in range(5)
 )
 
 
