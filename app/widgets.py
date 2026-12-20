@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Sequence
+from pathlib import Path
 
 import cairo
 import gi
@@ -78,6 +79,18 @@ class PredatorTopBanner(Gtk.Overlay):
         super().__init__()
         self._accent = accent
         self._page_label = ""
+        self._logo_surface = None
+        for cand in (
+            Path(__file__).resolve().parent.parent / "assets" / "predatorsense-logo.png",
+            Path("/usr/local/share/predatorsense/assets/predatorsense-logo.png"),
+            Path("/usr/share/predatorsense/assets/predatorsense-logo.png"),
+        ):
+            if cand.is_file():
+                try:
+                    self._logo_surface = cairo.ImageSurface.create_from_png(str(cand))
+                    break
+                except Exception:
+                    pass
         self.set_size_request(-1, 66)
 
         self._bg = Gtk.DrawingArea()
@@ -158,7 +171,28 @@ class PredatorTopBanner(Gtk.Overlay):
         cr.line_to(cx + bot_half - 16.0, trap_h)
         cr.stroke()
 
-        # Centered split-color "PredatorSense"
+        # Centered official PredatorSense 3 logo (fallback to split-color text)
+        if self._logo_surface is not None:
+            lw = float(self._logo_surface.get_width())
+            lh = float(self._logo_surface.get_height())
+            if lw > 0 and lh > 0:
+                target_h = min(32.0, trap_h * 0.56)
+                scale = target_h / lh
+                draw_w = lw * scale
+                draw_h = lh * scale
+                max_w = (bot_half - 20.0) * 2.0
+                if draw_w > max_w:
+                    scale = max_w / lw
+                    draw_w = lw * scale
+                    draw_h = lh * scale
+                cr.save()
+                cr.translate(cx - draw_w / 2.0, (trap_h - draw_h) / 2.0 - 1.0)
+                cr.scale(scale, scale)
+                cr.set_source_surface(self._logo_surface, 0.0, 0.0)
+                cr.paint()
+                cr.restore()
+                return
+
         cr.select_font_face("Sans", 0, 1)
         cr.set_font_size(22.0)
         ext_p = cr.text_extents("Predator")
