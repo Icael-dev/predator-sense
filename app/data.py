@@ -580,8 +580,39 @@ def read_all_gpus(sys_root: Path = Path("/sys"), *, allow_nvidia_smi: bool = Tru
     return gpus
 
 
+def _unescape_mount_path(raw: str) -> str:
+    """Decode Linux /proc/mounts octal escapes such as \\040 (space)."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), raw)
+
+
+def _parent_block_name(source: str, disk_names: set[str]) -> str | None:
+    """Map a /dev/sdX1 or /dev/nvme0n1p2 path to its parent disk name in /sys/block."""
+    dev = Path(source).name
+    if dev in disk_names:
+        return dev
+    for d in sorted(disk_names, key=len, reverse=True):
+        if dev.startswith(d) and len(dev) > len(d):
+            tail = dev[len(d):]
+            if tail.isdigit() or (tail.startswith("p") and tail[1:].isdigit()):
+                return d
+    return None
+
+
+def _is_usb_block(entry: Path) -> bool:
+    try:
+        resolved = str(entry.resolve())
+    except OSError:
+        resolved = ""
+    return "/usb" in resolved.lower()
+
+
 class StorageTracker:
-    """Tracks physical disk read/write rates (/proc/diskstats) and mounted partitions."""
+    """Tracks physical/removable disk I/O (/proc/diskstats) and hot-plugged mounts."""
+
+    _SKIP_FSTYPES = frozenset({
+        "squashfs", "devtmpfs", "tmpfs", "proc", "sysfs",
+        "cgroup", "cgroup2", "overlay", "autofs", "efivarfs",
+    })
 
     def __init__(self, *, proc_root: Path = Path("/proc"), sys_root: Path = Path("/sys")):
         self.proc_root = Path(proc_root)
@@ -596,10 +627,21 @@ class StorageTracker:
                 if entry.name.startswith(("loop", "ram", "zram", "dm-")):
                     continue
                 sz = _read_int(entry / "size")
+                # Skip empty card readers / uninserted removable slots
+                if sz is not None and sz <= 0:
+                    continue
+                vendor = (_read_text(entry / "device/vendor") or "").strip()
+                model_raw = (_read_text(entry / "device/model") or "").strip()
+                model = " ".join(p for p in (vendor, model_raw) if p) or entry.name
+                removable_flag = _read_int(entry / "removable") == 1
+                is_usb = _is_usb_block(entry)
+                is_removable = removable_flag or is_usb
                 disks[entry.name] = {
                     "name": entry.name,
-                    "model": (_read_text(entry / "device/model") or "").strip() or entry.name,
+                    "model": model,
                     "size_bytes": sz * 512 if sz else None,
+                    "removable": is_removable,
+                    "transport": "usb" if is_usb else ("removable" if removable_flag else "internal"),
                     "read_bps": None,
                     "write_bps": None,
                 }
@@ -638,6 +680,7 @@ class StorageTracker:
                             has_rate = True
         self._prev = (now, cur_sectors)
 
+        disk_names = set(disks.keys())
         mounts: list[dict[str, Any]] = []
         seen_src: set[str] = set()
         mnt_text = _read_text(self.proc_root / "mounts")
@@ -646,14 +689,20 @@ class StorageTracker:
                 parts = line.split()
                 if len(parts) < 3:
                     continue
-                src, target, fstype = parts[0], parts[1], parts[2]
-                if not src.startswith("/dev/") or src.startswith("/dev/loop"):
+                src = _unescape_mount_path(parts[0])
+                target = _unescape_mount_path(parts[1])
+                fstype = parts[2]
+                if not src.startswith("/dev/") or src.startswith(("/dev/loop", "/dev/zram", "/dev/ram")):
                     continue
-                if fstype in ("squashfs", "iso9660", "devtmpfs", "tmpfs", "proc", "sysfs"):
+                if fstype in self._SKIP_FSTYPES:
                     continue
-                if target in ("/boot", "/efi") or src in seen_src:
-                    if target != "/":
-                        continue
+                is_user_media = target.startswith(("/run/media/", "/media/", "/mnt/"))
+                if target in ("/boot", "/efi", "/boot/efi"):
+                    continue
+                if src in seen_src and target != "/" and not is_user_media:
+                    continue
+                if src in seen_src:
+                    continue
                 try:
                     u = shutil.disk_usage(target)
                 except OSError:
@@ -661,18 +710,31 @@ class StorageTracker:
                 if u.total <= 0:
                     continue
                 seen_src.add(src)
+                parent = _parent_block_name(src, disk_names)
+                parent_info = disks.get(parent) if parent else None
+                is_rem = bool(
+                    (parent_info and parent_info["removable"])
+                    or is_user_media
+                    or fstype in ("vfat", "exfat", "ntfs", "ntfs3", "fuseblk", "iso9660")
+                )
                 mounts.append({
                     "mount": target,
                     "source": src,
                     "fstype": fstype,
+                    "disk": parent,
+                    "removable": is_rem,
+                    "transport": (parent_info["transport"] if parent_info else ("usb" if is_user_media else "internal")),
                     "total_bytes": u.total,
                     "used_bytes": u.used,
                     "free_bytes": u.free,
                     "used_percent": round(100.0 * u.used / u.total, 1),
                 })
 
+        mounts.sort(key=lambda m: (0 if m["mount"] == "/" else (2 if m["removable"] else 1), m["mount"]))
+        ordered_disks = sorted(disks.values(), key=lambda d: (1 if d["removable"] else 0, d["name"]))
+
         return {
-            "disks": list(disks.values()),
+            "disks": ordered_disks,
             "mounts": mounts,
             "read_bps": total_r if has_rate else None,
             "write_bps": total_w if has_rate else None,
@@ -919,6 +981,184 @@ def read_bg_log(lines: int = 60) -> str:
     return "\n".join(content[-lines:])
 
 
+_LINUWU_FAN_PATHS = (
+    Path("/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/predator_sense/fan_speed"),
+    Path("/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/nitro_sense/fan_speed"),
+)
+
+
+def _write_sysfs_values(
+    pairs: list[tuple[Path, str]],
+    *,
+    runner=None,
+) -> subprocess.CompletedProcess[str]:
+    """Write one or more sysfs files directly when writable, else via pkexec + sh -c."""
+    if not pairs:
+        return subprocess.CompletedProcess([], 1, "", "No sysfs fan targets available")
+    if all(os.access(p, os.W_OK) for p, _ in pairs):
+        for p, val in pairs:
+            try:
+                p.write_text(val + "\n", encoding="utf-8")
+            except OSError as exc:
+                return subprocess.CompletedProcess([], 1, "", str(exc))
+        return subprocess.CompletedProcess([], 0, "ok", "")
+
+    pkexec = shutil.which("pkexec")
+    if not pkexec:
+        return subprocess.CompletedProcess([], 1, "", "Fan sysfs requires root privileges (pkexec not found)")
+    # Strictly validate path & value tokens before invoking pkexec.
+    script_parts: list[str] = []
+    args: list[str] = []
+    for idx, (p, val) in enumerate(pairs, start=1):
+        ps = str(p)
+        if not ps.startswith("/sys/") or ".." in Path(ps).parts:
+            return subprocess.CompletedProcess([], 1, "", f"Refusing unexpected path: {ps}")
+        if not re.fullmatch(r"[0-9,]{1,12}", val):
+            return subprocess.CompletedProcess([], 1, "", f"Invalid fan value: {val!r}")
+        script_parts.append(f'printf "%s\\n" "${{{idx * 2 - 1}}}" > "${{{idx * 2}}}"')
+        args.extend([val, ps])
+    cmd = [pkexec, "/bin/sh", "-euc", "; ".join(script_parts), "--", *args]
+    run_fn = runner or subprocess.run
+    try:
+        return run_fn(cmd, shell=False, capture_output=True, text=True, timeout=15.0, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return subprocess.CompletedProcess(cmd, 1, "", str(exc))
+
+
+def detect_fan_control(
+    *,
+    sys_root: Path = Path("/sys"),
+    linuwu_paths: tuple[Path, ...] = _LINUWU_FAN_PATHS,
+) -> dict[str, Any]:
+    """Detect real, writable manual fan control (hwmon acer PWM or linuwu_sense)."""
+    hwmon_dir = sys_root / "class/hwmon"
+    if hwmon_dir.is_dir():
+        for h in sorted(hwmon_dir.iterdir()):
+            name = (_read_text(h / "name") or "").lower()
+            if name not in ("acer", "facer"):
+                continue
+            p1, e1 = h / "pwm1", h / "pwm1_enable"
+            p2, e2 = h / "pwm2", h / "pwm2_enable"
+            if p1.exists() and e1.exists():
+                raw_e1 = _read_int(e1)
+                raw_p1 = _read_int(p1)
+                raw_p2 = _read_int(p2) if p2.exists() else None
+                mode = (
+                    "auto" if raw_e1 == 2
+                    else "manual" if raw_e1 == 1
+                    else "max" if raw_e1 == 0
+                    else "unknown"
+                )
+                return {
+                    "available": True,
+                    "backend": "hwmon-pwm",
+                    "hwmon_name": name,
+                    "mode": mode,
+                    "cpu_pct": round(raw_p1 * 100.0 / 255.0) if raw_p1 is not None else 50,
+                    "gpu_pct": round(raw_p2 * 100.0 / 255.0) if raw_p2 is not None else (
+                        round(raw_p1 * 100.0 / 255.0) if raw_p1 is not None else 50
+                    ),
+                    "has_gpu_pwm": p2.exists() and e2.exists(),
+                    "paths": {
+                        "pwm1": str(p1),
+                        "pwm1_enable": str(e1),
+                        "pwm2": str(p2) if p2.exists() else None,
+                        "pwm2_enable": str(e2) if e2.exists() else None,
+                    },
+                    "reason": None,
+                }
+
+    for lp in linuwu_paths:
+        if lp.exists():
+            raw = _read_text(lp) or ""
+            cpu_pct = gpu_pct = 0
+            m = re.match(r"^\s*(\d+)\s*,\s*(\d+)\s*$", raw)
+            if m:
+                cpu_pct, gpu_pct = int(m.group(1)), int(m.group(2))
+            mode = "auto" if (cpu_pct == 0 and gpu_pct == 0) else (
+                "max" if (cpu_pct >= 100 and gpu_pct >= 100) else "manual"
+            )
+            return {
+                "available": True,
+                "backend": "linuwu-sense",
+                "hwmon_name": "linuwu-sense",
+                "mode": mode,
+                "cpu_pct": cpu_pct,
+                "gpu_pct": gpu_pct,
+                "has_gpu_pwm": True,
+                "paths": {"fan_speed": str(lp)},
+                "reason": None,
+            }
+
+    return {
+        "available": False,
+        "backend": None,
+        "hwmon_name": None,
+        "mode": "readonly",
+        "cpu_pct": None,
+        "gpu_pct": None,
+        "has_gpu_pwm": False,
+        "paths": {},
+        "reason": (
+            "Stock acer-wmi exposes read-only RPM tachometers on this kernel (no pwm1/pwm2 nodes). "
+            "PH16-71 manual fan control requires acer-wmi predator_v4 .pwm=1 (or linuwu-sense)."
+        ),
+    }
+
+
+def set_fan_control_mode(
+    mode: str,
+    fan_info: dict[str, Any],
+    *,
+    cpu_pct: int = 60,
+    gpu_pct: int = 60,
+    runner=None,
+) -> subprocess.CompletedProcess[str]:
+    """Apply auto / max / manual fan control using a verified sysfs backend."""
+    if not fan_info.get("available"):
+        return subprocess.CompletedProcess([], 1, "", fan_info.get("reason") or "Fan PWM unavailable")
+    backend = fan_info.get("backend")
+    paths = fan_info.get("paths") or {}
+    c = max(0, min(100, int(round(cpu_pct))))
+    g = max(0, min(100, int(round(gpu_pct))))
+
+    if backend == "hwmon-pwm":
+        pairs: list[tuple[Path, str]] = []
+        if mode == "auto":
+            pairs.append((Path(paths["pwm1_enable"]), "2"))
+            if paths.get("pwm2_enable"):
+                pairs.append((Path(paths["pwm2_enable"]), "2"))
+        elif mode == "max":
+            pairs.append((Path(paths["pwm1_enable"]), "0"))
+            if paths.get("pwm2_enable"):
+                pairs.append((Path(paths["pwm2_enable"]), "0"))
+        elif mode == "manual":
+            p1_raw = str(int(round(c * 255.0 / 100.0)))
+            p2_raw = str(int(round(g * 255.0 / 100.0)))
+            pairs.append((Path(paths["pwm1_enable"]), "1"))
+            pairs.append((Path(paths["pwm1"]), p1_raw))
+            if paths.get("pwm2_enable") and paths.get("pwm2"):
+                pairs.append((Path(paths["pwm2_enable"]), "1"))
+                pairs.append((Path(paths["pwm2"]), p2_raw))
+        else:
+            return subprocess.CompletedProcess([], 1, "", f"Unknown fan mode: {mode!r}")
+        return _write_sysfs_values(pairs, runner=runner)
+
+    if backend == "linuwu-sense":
+        lp = Path(paths["fan_speed"])
+        if mode == "auto":
+            val = "0,0"
+        elif mode == "max":
+            val = "100,100"
+        elif mode == "manual":
+            val = f"{c},{g}"
+        else:
+            return subprocess.CompletedProcess([], 1, "", f"Unknown fan mode: {mode!r}")
+        return _write_sysfs_values([(lp, val)], runner=runner)
+
+    return subprocess.CompletedProcess([], 1, "", "Unsupported fan backend")
+
+
 def collect_snapshot(
     client: PredatorSenseClient | None,
     monitor: SystemMonitor,
@@ -965,6 +1205,7 @@ def collect_snapshot(
         "net_detail": net_tracker.read() if net_tracker is not None else [],
         "hwmon_temps": read_all_hwmon_temps(),
         "kb_live": read_kb_live_state(),
+        "fan_control": detect_fan_control(),
     }
 
 
@@ -979,6 +1220,7 @@ __all__ = [
     "collect_capabilities",
     "collect_doctor",
     "collect_snapshot",
+    "detect_fan_control",
     "detect_power_managers",
     "format_battery_capacity",
     "format_bytes",
@@ -998,4 +1240,5 @@ __all__ = [
     "read_loadavg",
     "read_memory_details",
     "set_backlight_percent",
+    "set_fan_control_mode",
 ]

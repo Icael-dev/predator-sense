@@ -14,7 +14,6 @@ from gi.repository import Gtk
 
 from app.data import format_bytes
 from app.widgets import (
-    AeroBladeFan,
     CircularGauge,
     CpuCoreBars,
     FacetedCard,
@@ -58,7 +57,10 @@ class PerformancePage(Gtk.Box):
 
         self._accent = "#00b0c8"
         self._temp_cards: dict[str, tuple[FacetedCard, Gtk.Label, CircularGauge]] = {}
-        self._fan_cards: dict[int, tuple[FacetedCard, AeroBladeFan, Gtk.Label]] = {}
+        self._gpu_gauges: dict[str, tuple[Gtk.Box, CircularGauge]] = {}
+        self._gpu_gauge_order: list[str] = []
+        self._storage_gauges: dict[str, tuple[Gtk.Box, CircularGauge]] = {}
+        self._storage_gauge_order: list[str] = []
 
         self._cpu_hist: deque[float] = deque(maxlen=60)
         self._mem_hist: deque[float] = deque(maxlen=60)
@@ -69,8 +71,6 @@ class PerformancePage(Gtk.Box):
         self._disk_r_hist: deque[float] = deque(maxlen=60)
         self._disk_w_hist: deque[float] = deque(maxlen=60)
         self._temp_hist: deque[float] = deque(maxlen=60)
-        self._fan1_hist: deque[float] = deque(maxlen=60)
-        self._fan2_hist: deque[float] = deque(maxlen=60)
 
         # ---- Left selector list
         list_scroll = Gtk.ScrolledWindow()
@@ -90,7 +90,7 @@ class PerformancePage(Gtk.Box):
             ("gpu", "GPU", "All DRM / NVIDIA GPUs"),
             ("network", "Network", "Interfaces RX / TX"),
             ("storage", "Storage", "I/O & partitions"),
-            ("thermals", "Thermals & Fans", "hwmon & RPM curves"),
+            ("thermals", "Thermals", "Temperatures & hwmon"),
         )
         for key, title, sub in items:
             row = Gtk.ListBoxRow()
@@ -127,9 +127,6 @@ class PerformancePage(Gtk.Box):
         for card, _lbl, gauge in self._temp_cards.values():
             card.set_accent(hex_color)
             gauge.set_accent(hex_color)
-        for card, fan, _lbl in self._fan_cards.values():
-            card.set_accent(hex_color)
-            fan.set_accent(hex_color)
         self.cpu_chart.accent = hex_color
         self.cpu_chart.queue_draw()
         self.net_chart.accent = hex_color
@@ -246,6 +243,10 @@ class PerformancePage(Gtk.Box):
     # -------------------------------------------------------------- All GPUs
     def _build_gpu(self) -> None:
         box = self._pane("gpu", "GPU", "All detected DRM GPUs (Intel iGPU & NVIDIA dGPU — never wakes a suspended dGPU).")
+        self.gpu_gauges_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
+        self.gpu_gauges_grid.set_column_homogeneous(True)
+        box.append(self.gpu_gauges_grid)
+
         card = make_card("ps-card-flat", spacing=6)
         self.gpu_chart = SparkChart("Primary Active GPU", accent="#38bdf8", unit="%", height=195)
         card.append(self.gpu_chart)
@@ -287,7 +288,15 @@ class PerformancePage(Gtk.Box):
 
     # -------------------------------------------------------------- Storage
     def _build_storage(self) -> None:
-        box = self._pane("storage", "Storage", "Physical disk read/write throughput and mounted partitions.")
+        box = self._pane("storage", "Storage", "Physical & removable USB drives, live I/O throughput, and mounted partitions.")
+        self.storage_gauges_flow = Gtk.FlowBox()
+        self.storage_gauges_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.storage_gauges_flow.set_row_spacing(12)
+        self.storage_gauges_flow.set_column_spacing(12)
+        self.storage_gauges_flow.set_max_children_per_line(4)
+        self.storage_gauges_flow.set_homogeneous(True)
+        box.append(self.storage_gauges_flow)
+
         io_card = make_card("ps-card-flat", spacing=6)
         self.disk_io_chart = SparkChart(
             "Disk I/O",
@@ -303,7 +312,7 @@ class PerformancePage(Gtk.Box):
         box.append(io_card)
 
         disks_card = make_card("ps-card-flat", spacing=10)
-        disks_card.append(make_label("PHYSICAL DRIVES", "ps-section-title"))
+        disks_card.append(make_label("PHYSICAL & REMOVABLE DRIVES", "ps-section-title"))
         self.disks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         disks_card.append(self.disks_box)
         box.append(disks_card)
@@ -314,9 +323,9 @@ class PerformancePage(Gtk.Box):
         mnt_card.append(self.mounts_box)
         box.append(mnt_card)
 
-    # -------------------------------------------------------------- Thermals & Fans
+    # -------------------------------------------------------------- Thermals
     def _build_thermals(self) -> None:
-        box = self._pane("thermals", "Thermals & Fans", "Live EC/hwmon sensors, AeroBlade fans, and RPM history.")
+        box = self._pane("thermals", "Thermals", "Live EC and hwmon temperature sensors and peak thermal history.")
         self.alert_card = make_card("ps-card-ok", spacing=4)
         self.alert_label = make_label("Thermal status normal (warning at 85 °C, clears ≤ 80 °C)", "")
         self.alert_card.append(self.alert_label)
@@ -332,36 +341,10 @@ class PerformancePage(Gtk.Box):
         box.append(self.temp_empty)
         box.append(self.temp_grid)
 
-        self.fans_box = Gtk.FlowBox()
-        self.fans_box.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.fans_box.set_row_spacing(12)
-        self.fans_box.set_column_spacing(12)
-        self.fans_box.set_max_children_per_line(3)
-        self.fans_box.set_homogeneous(True)
-        box.append(self.fans_box)
-
-        charts_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
-        charts_grid.set_column_homogeneous(True)
         tc = make_card("ps-card-flat")
-        self.temp_chart = SparkChart("Hottest Sensor", accent="#f43f5e", min_val=20, max_val=105, unit="°C", height=175)
+        self.temp_chart = SparkChart("Hottest Sensor", accent="#f43f5e", min_val=20, max_val=105, unit="°C", height=188)
         tc.append(self.temp_chart)
-        charts_grid.attach(tc, 0, 0, 1, 1)
-
-        fc = make_card("ps-card-flat")
-        self.fan_chart = SparkChart(
-            "Fan Speeds",
-            accent="#00b0c8",
-            secondary_accent="#a78bfa",
-            primary_label="Fan 1",
-            secondary_label="Fan 2",
-            min_val=0,
-            max_val=6500,
-            unit="RPM",
-            height=175,
-        )
-        fc.append(self.fan_chart)
-        charts_grid.attach(fc, 1, 0, 1, 1)
-        box.append(charts_grid)
+        box.append(tc)
 
         hw_card = make_card("ps-card-flat", spacing=10)
         hw_card.append(make_label("ALL HWMON SENSORS", "ps-section-title"))
@@ -393,26 +376,67 @@ class PerformancePage(Gtk.Box):
             self._temp_cards[name] = (card, readout, gauge)
         return self._temp_cards[name]
 
-    def _ensure_fan_card(self, idx: int) -> tuple[FacetedCard, AeroBladeFan, Gtk.Label]:
-        if idx not in self._fan_cards:
-            lbl = "CPU FAN" if idx == 1 else "GPU FAN" if idx == 2 else f"FAN {idx}"
-            card = FacetedCard(
-                f"{lbl} (READ-ONLY)", accent=self._accent, spacing=12,
-                orientation=Gtk.Orientation.HORIZONTAL,
-            )
-            fan = AeroBladeFan(size=106, accent=self._accent)
-            fan.set_valign(Gtk.Align.CENTER)
-            right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            right.set_valign(Gtk.Align.CENTER)
-            right.set_hexpand(True)
-            rpm_lbl = make_label("— RPM", "ps-big-readout")
-            right.append(rpm_lbl)
-            right.append(make_label("EC tachometer speed", "ps-muted"))
-            card.content.append(fan)
-            card.content.append(right)
-            self.fans_box.append(card)
-            self._fan_cards[idx] = (card, fan, rpm_lbl)
-        return self._fan_cards[idx]
+    def _sync_gpu_gauges(self, gpus: list[dict[str, Any]]) -> None:
+        keys = [g.get("card", f"gpu{i}") for i, g in enumerate(gpus)]
+        if keys != self._gpu_gauge_order:
+            while (child := self.gpu_gauges_grid.get_first_child()) is not None:
+                self.gpu_gauges_grid.remove(child)
+            self._gpu_gauges.clear()
+            self._gpu_gauge_order = list(keys)
+            for idx, g in enumerate(gpus):
+                key = keys[idx]
+                vendor_id = (g.get("vendor_id") or "").lower()
+                accent = "#4ade80" if vendor_id == "0x10de" else "#fb923c" if vendor_id == "0x1002" else "#38bdf8"
+                title = f"{g.get('vendor') or 'GPU'} ({g.get('driver') or key})"
+                gc = make_card("ps-card-flat", spacing=4)
+                gauge = CircularGauge(title[:16], "%", accent=accent, size=148)
+                gauge.set_halign(Gtk.Align.CENTER)
+                gauge.set_valign(Gtk.Align.CENTER)
+                gc.append(gauge)
+                self.gpu_gauges_grid.attach(gc, idx, 0, 1, 1)
+                self._gpu_gauges[key] = (gc, gauge)
+        for i, g in enumerate(gpus):
+            key = keys[i]
+            _, gauge = self._gpu_gauges[key]
+            util = g.get("utilization_percent")
+            rt = g.get("runtime_status", "")
+            clk = g.get("clock_mhz")
+            if util is not None:
+                sub = f"{clk:.0f} MHz" if clk is not None else (g.get("card") or "")
+                gauge.set_value(float(util), sub)
+            elif rt == "suspended":
+                gauge.set_value(None, "SUSPENDED")
+            elif clk is not None:
+                gauge.set_value(None, f"{clk:.0f} MHz")
+            else:
+                gauge.set_value(None, g.get("driver") or "No load sensor")
+
+    def _sync_storage_gauges(self, mounts: list[dict[str, Any]]) -> None:
+        keys = [m["mount"] for m in mounts]
+        if keys != self._storage_gauge_order:
+            while (child := self.storage_gauges_flow.get_first_child()) is not None:
+                self.storage_gauges_flow.remove(child)
+            self._storage_gauges.clear()
+            self._storage_gauge_order = list(keys)
+            for m in mounts:
+                key = m["mount"]
+                label = "ROOT (/)" if key == "/" else key.rstrip("/").rsplit("/", 1)[-1]
+                if len(label) > 14:
+                    label = label[:13] + "…"
+                accent = "#fb923c" if m.get("removable") else "#4ade80"
+                gc = make_card("ps-card-flat", spacing=4)
+                gauge = CircularGauge(label, "%", accent=accent, size=142)
+                gauge.set_halign(Gtk.Align.CENTER)
+                gauge.set_valign(Gtk.Align.CENTER)
+                gc.append(gauge)
+                self.storage_gauges_flow.append(gc)
+                self._storage_gauges[key] = (gc, gauge)
+        for m in mounts:
+            _, gauge = self._storage_gauges[m["mount"]]
+            sub = f"{format_bytes(m['used_bytes'])} / {format_bytes(m['total_bytes'])}"
+            if m.get("removable"):
+                sub = f"USB · {format_bytes(m['used_bytes'])}"
+            gauge.set_value(float(m["used_percent"]), sub)
 
     # -------------------------------------------------------------- Update
     def update_snapshot(
@@ -425,7 +449,6 @@ class PerformancePage(Gtk.Box):
     ) -> None:
         metrics = snap["metrics"]
         temps = snap["temps"]
-        fans = snap["fans"]
         cpu_detail = snap.get("cpu_detail") or {}
         loadavg = snap.get("loadavg") or {}
         mem_d = snap.get("mem_detail") or {}
@@ -546,6 +569,7 @@ class PerformancePage(Gtk.Box):
             self.swaps_box.append(zrow)
 
         # ---- All GPUs
+        self._sync_gpu_gauges(gpus)
         _clear_box(self.gpus_box)
         primary_util = next(
             (g["utilization_percent"] for g in gpus if g.get("utilization_percent") is not None),
@@ -637,6 +661,8 @@ class PerformancePage(Gtk.Box):
             self.ifaces_box.append(ic)
 
         # ---- Storage
+        mounts = stg.get("mounts") or []
+        self._sync_storage_gauges(mounts)
         rbps, wbps = stg.get("read_bps"), stg.get("write_bps")
         if rbps is not None and wbps is not None:
             self._disk_r_hist.append(float(rbps) / 1024.0)
@@ -644,11 +670,17 @@ class PerformancePage(Gtk.Box):
         self.disk_io_chart.set_data(self._disk_r_hist, secondary=self._disk_w_hist)
 
         _clear_box(self.disks_box)
-        for d in stg.get("disks") or []:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        disks = stg.get("disks") or []
+        if not disks:
+            self.disks_box.append(make_label("No block devices detected.", "ps-muted"))
+        for d in disks:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             lbl = make_label(f"{d['name']} · {d['model']}", "ps-kv-value")
             lbl.set_hexpand(True)
             row.append(lbl)
+            if d.get("removable"):
+                badge = "USB / EXT" if d.get("transport") == "usb" else "REMOVABLE"
+                row.append(make_pill(badge, "amber"))
             row.append(make_label(
                 f"R {_fmt_rate(d.get('read_bps'))}  ·  W {_fmt_rate(d.get('write_bps'))}  ·  {format_bytes(d.get('size_bytes'))}",
                 "ps-muted",
@@ -656,9 +688,10 @@ class PerformancePage(Gtk.Box):
             self.disks_box.append(row)
 
         _clear_box(self.mounts_box)
-        mounts = stg.get("mounts") or []
         if mounts:
-            self._row_subs["storage"].set_text(f"{mounts[0]['used_percent']:.1f}% ({mounts[0]['mount']})")
+            rem_count = sum(1 for m in mounts if m.get("removable"))
+            extra = f" · +{rem_count} ext" if rem_count else ""
+            self._row_subs["storage"].set_text(f"{mounts[0]['used_percent']:.1f}% ({mounts[0]['mount']}){extra}")
         else:
             self._row_subs["storage"].set_text("Unavailable")
         for m in mounts:
@@ -667,6 +700,8 @@ class PerformancePage(Gtk.Box):
             ml = make_label(f"{m['mount']}  ({m['source']} · {m['fstype']})", "ps-kv-value")
             ml.set_hexpand(True)
             mh.append(ml)
+            if m.get("removable"):
+                mh.append(make_pill("USB / EXT", "amber"))
             mh.append(make_label(
                 f"{format_bytes(m['used_bytes'])} / {format_bytes(m['total_bytes'])} ({m['used_percent']:.1f}%)",
                 "ps-muted",
@@ -677,19 +712,13 @@ class PerformancePage(Gtk.Box):
             mcol.append(pbar)
             self.mounts_box.append(mcol)
 
-        # ---- Thermals & Fans
+        # ---- Thermals
         if hottest is not None:
             self._temp_hist.append(float(hottest))
             self._row_subs["thermals"].set_text(f"{hottest:.0f} °C")
         else:
             self._row_subs["thermals"].set_text("Unavailable")
         self.temp_chart.set_data(self._temp_hist)
-
-        if 1 in fans:
-            self._fan1_hist.append(float(fans[1]))
-        if 2 in fans:
-            self._fan2_hist.append(float(fans[2]))
-        self.fan_chart.set_data(self._fan1_hist, secondary=self._fan2_hist)
 
         self.alert_card.remove_css_class("ps-card-alert")
         self.alert_card.remove_css_class("ps-card-ok")
@@ -709,11 +738,6 @@ class PerformancePage(Gtk.Box):
             _card, readout, gauge = self._ensure_temp_card(name)
             readout.set_text(f"{val}°")
             gauge.set_value(float(val))
-
-        for idx, rpm in sorted(fans.items()):
-            _card, fan, rpm_lbl = self._ensure_fan_card(idx)
-            fan.set_rpm(float(rpm))
-            rpm_lbl.set_text(f"{int(rpm)} RPM")
 
         _clear_box(self.hwmon_box)
         if not hwmon_temps:

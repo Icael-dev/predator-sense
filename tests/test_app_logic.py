@@ -299,6 +299,109 @@ class AppDataTests(unittest.TestCase):
             self.assertEqual(live["brightness"], 200)
             self.assertEqual(len(live["frame"]), 384)
 
+    def test_storage_tracker_hotplug_usb_and_unescape(self):
+        import shutil
+        from collections import namedtuple
+
+        Usage = namedtuple("Usage", ["total", "used", "free"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = root / "proc"
+            sysr = root / "sys"
+            proc.mkdir()
+            # Internal NVMe
+            nv = sysr / "block/nvme0n1"
+            (nv / "device").mkdir(parents=True)
+            (nv / "size").write_text("2000000\n")
+            (nv / "removable").write_text("0\n")
+            (nv / "device/model").write_text("NVMe SSD\n")
+            # Hot-plugged USB stick
+            usb = sysr / "block/sda"
+            (usb / "device").mkdir(parents=True)
+            (usb / "size").write_text("100000\n")
+            (usb / "removable").write_text("1\n")
+            (usb / "device/vendor").write_text("SanDisk\n")
+            (usb / "device/model").write_text("Cruzer\n")
+            # Empty card reader (size 0 -> skipped)
+            empty = sysr / "block/sdb"
+            empty.mkdir(parents=True)
+            (empty / "size").write_text("0\n")
+            (empty / "removable").write_text("1\n")
+
+            (proc / "diskstats").write_text(
+                "259 0 nvme0n1 10 0 100 0 20 0 200 0 0 0 0\n"
+                "8 0 sda 5 0 50 0 2 0 10 0 0 0 0\n"
+            )
+            (proc / "mounts").write_text(
+                "/dev/nvme0n1p2 / ext4 rw 0 0\n"
+                "/dev/sda1 /run/media/user/MY\\040USB exfat rw 0 0\n"
+                "/dev/nvme0n1p1 /boot/efi vfat rw 0 0\n"
+            )
+            tracker = app_data.StorageTracker(proc_root=proc, sys_root=sysr)
+            with mock.patch.object(shutil, "disk_usage", return_value=Usage(1000, 400, 600)):
+                snap = tracker.read()
+
+            disk_names = [d["name"] for d in snap["disks"]]
+            self.assertEqual(disk_names, ["nvme0n1", "sda"])
+            self.assertFalse(snap["disks"][0]["removable"])
+            self.assertTrue(snap["disks"][1]["removable"])
+            self.assertEqual(snap["disks"][1]["model"], "SanDisk Cruzer")
+
+            mounts = {m["mount"]: m for m in snap["mounts"]}
+            self.assertIn("/", mounts)
+            self.assertIn("/run/media/user/MY USB", mounts)
+            self.assertNotIn("/boot/efi", mounts)
+            self.assertFalse(mounts["/"]["removable"])
+            self.assertTrue(mounts["/run/media/user/MY USB"]["removable"])
+
+    def test_detect_and_set_fan_control_backends(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. No PWM -> honest readonly
+            ro_hw = root / "ro/class/hwmon/hwmon0"
+            ro_hw.mkdir(parents=True)
+            (ro_hw / "name").write_text("acer\n")
+            (ro_hw / "fan1_input").write_text("2000\n")
+            info_ro = app_data.detect_fan_control(sys_root=root / "ro", linuwu_paths=())
+            self.assertFalse(info_ro["available"])
+            self.assertEqual(info_ro["mode"], "readonly")
+            self.assertNotEqual(app_data.set_fan_control_mode("max", info_ro).returncode, 0)
+
+            # 2. hwmon PWM backend
+            rw_hw = root / "rw/class/hwmon/hwmon0"
+            rw_hw.mkdir(parents=True)
+            (rw_hw / "name").write_text("acer\n")
+            (rw_hw / "pwm1_enable").write_text("2\n")
+            (rw_hw / "pwm1").write_text("128\n")
+            (rw_hw / "pwm2_enable").write_text("2\n")
+            (rw_hw / "pwm2").write_text("128\n")
+            info_pwm = app_data.detect_fan_control(sys_root=root / "rw", linuwu_paths=())
+            self.assertTrue(info_pwm["available"])
+            self.assertEqual(info_pwm["backend"], "hwmon-pwm")
+            self.assertEqual(info_pwm["mode"], "auto")
+
+            res = app_data.set_fan_control_mode("manual", info_pwm, cpu_pct=80, gpu_pct=50)
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual((rw_hw / "pwm1_enable").read_text().strip(), "1")
+            self.assertEqual((rw_hw / "pwm1").read_text().strip(), "204")
+            self.assertEqual((rw_hw / "pwm2").read_text().strip(), "128")
+
+            # 3. linuwu-sense backend
+            lin = root / "fan_speed"
+            lin.write_text("0,0\n")
+            info_lin = app_data.detect_fan_control(sys_root=root / "ro", linuwu_paths=(lin,))
+            self.assertTrue(info_lin["available"])
+            self.assertEqual(info_lin["backend"], "linuwu-sense")
+            self.assertEqual(info_lin["mode"], "auto")
+            res2 = app_data.set_fan_control_mode("manual", info_lin, cpu_pct=70, gpu_pct=65)
+            self.assertEqual(res2.returncode, 0)
+            self.assertEqual(lin.read_text().strip(), "70,65")
+            res3 = app_data.set_fan_control_mode("max", info_lin)
+            self.assertEqual(res3.returncode, 0)
+            self.assertEqual(lin.read_text().strip(), "100,100")
+
 
 if __name__ == "__main__":
     unittest.main()

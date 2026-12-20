@@ -212,7 +212,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
             on_set_profile=(
                 (lambda p: self._run_action(f"profile {p}", lambda: self.client.set_power_profile(p)))
                 if self.client else None
-            )
+            ),
+            on_run_action=self._run_local_action,
         )
         self.page_battery = BatteryPage(self.client, self._run_action, self)
         self.page_diagnostics = DiagnosticsPage(self._poll_diagnostics)

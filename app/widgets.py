@@ -1026,15 +1026,73 @@ class SparkChart(Gtk.DrawingArea):
         self.unit = unit
         self._values: list[float] = []
         self._secondary: list[float] = []
+        self._disp_values: list[float] = []
+        self._disp_secondary: list[float] = []
+        self._disp_hi: float | None = None
+        self._timer_id = 0
         self._hover_x: float | None = None
         self.set_hexpand(True)
         self.set_content_height(height)
         self.set_draw_func(self._draw)
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
 
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._on_motion)
         motion.connect("leave", self._on_leave)
         self.add_controller(motion)
+
+    def _on_map(self, _w) -> None:
+        if self._timer_id == 0:
+            self._timer_id = GLib.timeout_add(33, self._tick)
+
+    def _on_unmap(self, _w) -> None:
+        if self._timer_id != 0:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = 0
+
+    def _step_series(self, target: list[float], disp: list[float]) -> bool:
+        if not target:
+            if disp:
+                disp.clear()
+                return True
+            return False
+        if len(disp) != len(target):
+            disp[:] = list(target)
+            return True
+        dirty = False
+        for i, tgt in enumerate(target):
+            diff = tgt - disp[i]
+            eps = max(0.05, abs(tgt) * 0.002)
+            if abs(diff) > eps:
+                disp[i] += diff * 0.18
+                dirty = True
+            elif diff != 0.0:
+                disp[i] = tgt
+                dirty = True
+        return dirty
+
+    def _tick(self) -> bool:
+        dirty = self._step_series(self._values, self._disp_values)
+        dirty = self._step_series(self._secondary, self._disp_secondary) or dirty
+        if self.auto_scale:
+            all_vals = [*self._values, *self._secondary]
+            if all_vals:
+                peak = max(all_vals)
+                target_hi = peak * 1.18 if peak > 0 else 10.0
+                if self._disp_hi is None:
+                    self._disp_hi = target_hi
+                else:
+                    diff = target_hi - self._disp_hi
+                    if abs(diff) > max(0.05, target_hi * 0.003):
+                        self._disp_hi += diff * 0.16
+                        dirty = True
+                    elif diff != 0.0:
+                        self._disp_hi = target_hi
+                        dirty = True
+        if dirty:
+            self.queue_draw()
+        return True
 
     def _on_motion(self, _ctrl, x: float, _y: float) -> None:
         self._hover_x = x
@@ -1044,6 +1102,14 @@ class SparkChart(Gtk.DrawingArea):
         self._hover_x = None
         self.queue_draw()
 
+    def _sync_disp_target(self, target: list[float], disp: list[float]) -> None:
+        if not target:
+            disp.clear()
+        elif not disp or abs(len(target) - len(disp)) > 1:
+            disp[:] = list(target)
+        elif len(target) == len(disp) + 1:
+            disp.append(disp[-1])
+
     def set_data(
         self,
         values: Sequence[float],
@@ -1052,8 +1118,10 @@ class SparkChart(Gtk.DrawingArea):
         accent: str | None = None,
         unit: str | None = None,
     ) -> None:
-        self._values = list(values)
-        self._secondary = list(secondary) if secondary is not None else []
+        self._values = [float(v) for v in values]
+        self._secondary = [float(v) for v in secondary] if secondary is not None else []
+        self._sync_disp_target(self._values, self._disp_values)
+        self._sync_disp_target(self._secondary, self._disp_secondary)
         if accent is not None:
             self.accent = accent
         if unit is not None:
@@ -1139,8 +1207,11 @@ class SparkChart(Gtk.DrawingArea):
         hi = self.max_val
         if self.auto_scale and all_vals:
             lo = 0.0
-            peak = max(all_vals)
-            hi = peak * 1.18 if peak > 0 else 10.0
+            if self._disp_hi is not None and self._disp_hi > 0:
+                hi = self._disp_hi
+            else:
+                peak = max(all_vals)
+                hi = peak * 1.18 if peak > 0 else 10.0
 
         # Chart plot area
         cr.set_source_rgba(0.055, 0.063, 0.082, 1.0)
@@ -1172,10 +1243,14 @@ class SparkChart(Gtk.DrawingArea):
             cr.line_to(gx, pad_t + h)
             cr.stroke()
 
-        c1 = self._draw_series(cr, self._values, pad_l, pad_t, w, h, lo, hi, self.accent, 0.22)
-        if self._secondary:
+        draw_primary = self._disp_values if len(self._disp_values) == len(self._values) else self._values
+        draw_secondary = (
+            self._disp_secondary if len(self._disp_secondary) == len(self._secondary) else self._secondary
+        )
+        c1 = self._draw_series(cr, draw_primary, pad_l, pad_t, w, h, lo, hi, self.accent, 0.22)
+        if draw_secondary:
             self._draw_series(
-                cr, self._secondary, pad_l, pad_t, w, h, lo, hi,
+                cr, draw_secondary, pad_l, pad_t, w, h, lo, hi,
                 self.secondary_accent, 0.14,
             )
 

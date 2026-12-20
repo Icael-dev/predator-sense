@@ -4,16 +4,16 @@ charts, quick profile & display brightness controls, and clean 2-column specs.""
 from __future__ import annotations
 
 import platform
+import time
 from collections import deque
 from typing import Any, Callable
 
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk
+from gi.repository import GLib, Gtk
 
 from app.data import POWER_LABELS, format_bytes, set_backlight_percent
-from app.theme import accent_hex_for
 from app.widgets import (
     CircularGauge,
     FacetedCard,
@@ -43,7 +43,11 @@ class DashboardPage(Gtk.ScrolledWindow):
         self._known_choices: list[str] = []
         self._backlight_name: str | None = None
         self._syncing_backlight = False
+        self._backlight_hold_until = 0.0
+        self._backlight_debounce_id = 0
+        self._last_applied_backlight: int | None = None
         self._kernel_str = f"Linux {platform.release()}"
+        self.connect("destroy", self._on_destroy)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         root.set_margin_top(20)
@@ -134,7 +138,9 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.backlight_scale.set_draw_value(True)
         self.backlight_scale.set_value_pos(Gtk.PositionType.RIGHT)
         self.backlight_scale.set_digits(0)
+        self.backlight_scale.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
         self.backlight_scale.set_sensitive(False)
+        self.backlight_scale.connect("value-changed", self._on_backlight_changed)
         self.backlight_apply_btn = Gtk.Button(label="Set")
         self.backlight_apply_btn.add_css_class("ps-btn-chip")
         self.backlight_apply_btn.set_sensitive(False)
@@ -205,12 +211,40 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.cpu_chart.accent = hex_color
         self.cpu_chart.queue_draw()
 
-    def _on_apply_backlight(self, _btn) -> None:
+    def _on_destroy(self, _w) -> None:
+        if self._backlight_debounce_id != 0:
+            GLib.source_remove(self._backlight_debounce_id)
+            self._backlight_debounce_id = 0
+
+    def _on_backlight_changed(self, _scale) -> None:
+        if self._syncing_backlight or not self._backlight_name or self._on_run_action is None:
+            return
+        self._backlight_hold_until = time.monotonic() + 4.0
+        if self._backlight_debounce_id != 0:
+            GLib.source_remove(self._backlight_debounce_id)
+        self._backlight_debounce_id = GLib.timeout_add(180, self._commit_backlight_debounced)
+
+    def _commit_backlight_debounced(self) -> bool:
+        self._backlight_debounce_id = 0
+        self._apply_backlight_now(force=False)
+        return False
+
+    def _apply_backlight_now(self, *, force: bool = True) -> None:
         if not self._backlight_name or self._on_run_action is None:
             return
         name = self._backlight_name
-        pct = int(round(self.backlight_scale.get_value()))
+        pct = max(1, min(100, int(round(self.backlight_scale.get_value()))))
+        if not force and pct == self._last_applied_backlight:
+            return
+        self._last_applied_backlight = pct
+        self._backlight_hold_until = time.monotonic() + 4.0
         self._on_run_action(f"display brightness {pct}%", lambda: set_backlight_percent(name, pct))
+
+    def _on_apply_backlight(self, _btn) -> None:
+        if self._backlight_debounce_id != 0:
+            GLib.source_remove(self._backlight_debounce_id)
+            self._backlight_debounce_id = 0
+        self._apply_backlight_now(force=True)
 
     def _sync_profile_buttons(self, choices: list[str], current: str | None) -> None:
         if choices != self._known_choices:
@@ -282,15 +316,26 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.gauge_cpu.set_value(cpu, f"{cpu_temp} °C" if cpu_temp is not None else "")
         self.gauge_temp.set_value(cpu_temp if cpu_temp is not None else hottest, "CPU / Peak")
 
-        gpus = metrics.get("gpus", [])
-        gpu_util = gpus[0].get("utilization_percent") if gpus else None
-        gpu_sub = (gpus[0].get("driver") or gpus[0].get("card", "")) if gpus else ""
+        gpus = snap.get("gpus_detail") or metrics.get("gpus", [])
+        active_gpu = next(
+            (g for g in gpus if g.get("utilization_percent") is not None),
+            gpus[0] if gpus else None,
+        )
+        gpu_util = active_gpu.get("utilization_percent") if active_gpu else None
+        if active_gpu:
+            if active_gpu.get("runtime_status") == "suspended":
+                gpu_sub = f"{active_gpu.get('vendor', 'GPU')} · suspended"
+            else:
+                gpu_sub = active_gpu.get("vendor") or active_gpu.get("driver") or active_gpu.get("card", "")
+        else:
+            gpu_sub = ""
         self.gauge_gpu.set_value(gpu_util, gpu_sub)
         if gpus:
             self._spec_values["gpu"].set_text(
                 " | ".join(
-                    f"{g.get('card', 'gpu')} ({g.get('driver') or 'n/a'})"
-                    + (f" · {g['frequency_mhz']:g} MHz" if g.get("frequency_mhz") is not None else "")
+                    f"{g.get('vendor') or g.get('card', 'gpu')} ({g.get('driver') or 'n/a'})"
+                    + (f" · {g['clock_mhz']:.0f} MHz" if g.get("clock_mhz") is not None else
+                       f" · {g['frequency_mhz']:g} MHz" if g.get("frequency_mhz") is not None else "")
                     for g in gpus
                 )
             )
@@ -338,16 +383,19 @@ class DashboardPage(Gtk.ScrolledWindow):
 
         self._sync_profile_buttons(snap["choices"], profile)
 
-        # Real Display Backlight control via logind
+        # Real Display Backlight control via logind (pause poll sync while user adjusts)
         if backlight:
             self._backlight_name = backlight["name"]
             self.backlight_row.set_visible(True)
-            self.backlight_scale.set_sensitive(self._on_run_action is not None)
-            self.backlight_apply_btn.set_sensitive(self._on_run_action is not None)
-            if not self._syncing_backlight:
+            can_write = self._on_run_action is not None
+            self.backlight_scale.set_sensitive(can_write)
+            self.backlight_apply_btn.set_sensitive(can_write)
+            if not self._syncing_backlight and time.monotonic() >= self._backlight_hold_until:
                 self._syncing_backlight = True
                 try:
-                    self.backlight_scale.set_value(float(backlight["percent"]))
+                    val = float(backlight["percent"])
+                    self.backlight_scale.set_value(val)
+                    self._last_applied_backlight = int(round(val))
                 finally:
                     self._syncing_backlight = False
         else:
@@ -375,6 +423,3 @@ class DashboardPage(Gtk.ScrolledWindow):
             self.net_label.set_text(f"↓ {format_bytes(int(rx))}/s  ·  ↑ {format_bytes(int(tx))}/s")
         else:
             self.net_label.set_text("Collecting sample…")
-
-        if profile:
-            self.gauge_cpu.set_accent(accent_hex_for(profile))
