@@ -152,6 +152,44 @@ class CliCommandTests(unittest.TestCase):
                 cli.cmd_rgb_static(argparse.Namespace(color="invalid", brightness=None, timeout=0))
         stop_mock.assert_not_called()
 
+    def test_bg_status_stop_and_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rdir = Path(tmp)
+            pid_file = rdir / "background.pid"
+            log_file = rdir / "background.log"
+            with mock.patch.object(cli, "RUNTIME_DIR", rdir), \
+                 mock.patch.object(cli, "BG_PID_FILE", pid_file), \
+                 mock.patch.object(cli, "BG_LOG_FILE", log_file):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    cli.cmd_bg_status(argparse.Namespace())
+                self.assertIn("not running", buf.getvalue())
+
+                pid_file.write_text("999999")
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    cli.cmd_bg_status(argparse.Namespace())
+                self.assertIn("stale", buf.getvalue())
+
+                log_file.write_text("line1\nline2\nline3\n")
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    cli.cmd_bg_logs(argparse.Namespace(lines=2))
+                self.assertEqual(buf.getvalue().splitlines(), ["line2", "line3"])
+
+                bad_log = rdir / "bad.log"
+                bad_log.symlink_to(log_file)
+                with mock.patch.object(cli, "BG_LOG_FILE", bad_log):
+                    with self.assertRaises(SystemExit):
+                        cli.cmd_bg_logs(argparse.Namespace(lines=5))
+
+    def test_warn_if_input_unavailable_prints_hint(self):
+        err = io.StringIO()
+        with mock.patch.object(cli, "_open_keyboard_event_devices", return_value=[]), \
+             redirect_stderr(err):
+            cli._warn_if_input_unavailable()
+        self.assertIn("input", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

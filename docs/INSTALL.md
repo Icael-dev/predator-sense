@@ -5,28 +5,31 @@ End-to-end setup for PredatorSense-compatible Acer hardware interfaces on
 
 ## 1. Kernel module
 
-Install the build toolchain and headers matching your running kernel, then build
-and install the module:
+Install the build toolchain, DKMS (recommended for automatic rebuilds on kernel
+upgrades), and headers matching your running kernel, then install:
 
 ```bash
-sudo pacman -S --needed base-devel linux-headers   # or linux-cachyos-headers
-sudo make module-install                           # = ./install.sh --manual
-# signed:  sudo make module-install SECUREBOOT=1
+sudo pacman -S --needed base-devel dkms linux-headers   # or linux-cachyos-headers
+sudo make module-install                                # uses DKMS if installed
+# force DKMS explicitly:    sudo make dkms-install
+# force one-shot manual:    sudo make manual-install
+# signed (manual mode):     sudo make manual-install SECUREBOOT=1
 ```
 
 What it does:
 
-1. Builds against `/lib/modules/$(uname -r)/build`. Clang/LLD-built kernels
-   (such as CachyOS) are handled automatically: the module Makefile detects
-   `CONFIG_CC_IS_CLANG=y` and adds `LLVM=1` (building with GCC against a Clang
-   kernel fails on `-mllvm`, `-mretpoline-external-thunk`, etc.).
-2. Installs to `/lib/modules/$(uname -r)/extra/predatorsense/`, runs
-   `depmod -a`, writes `/etc/modules-load.d/predatorsense.conf`, and loads the
-   module with `modprobe`. Unsigned unless `SECUREBOOT=1`.
-
-The module is built **only for the currently running kernel**. Re-run
-`sudo make module-install` (or `sudo ./install.sh`) after a kernel upgrade.
-DKMS integration for automatic rebuilds is planned.
+- **DKMS (default when `dkms` is installed)**: stages the module sources into
+  `/usr/src/predatorsense-0.1.0/`, registers `predatorsense/0.1.0` with DKMS,
+  builds and installs it for the running kernel, writes
+  `/etc/modules-load.d/predatorsense.conf`, and loads the module. Future
+  `pacman -Syu` kernel upgrades rebuild it automatically via pacman's DKMS hook.
+  Check status anytime with `dkms status`.
+- **Manual (fallback when `dkms` is absent, or via `make manual-install`)**:
+  builds against `/lib/modules/$(uname -r)/build` (Clang/LLD-built kernels such
+  as CachyOS are handled automatically via `CONFIG_CC_IS_CLANG=y` → `LLVM=1`),
+  installs to `/lib/modules/$(uname -r)/extra/predatorsense/`, runs `depmod -a`,
+  writes `/etc/modules-load.d/predatorsense.conf`, and loads the module. Re-run
+  after each kernel upgrade.
 
 **Signing is OFF by default** (non-Secure Boot). To sign for Secure Boot,
 add `SECUREBOOT=1` (e.g. `sudo make module-install SECUREBOOT=1`) — see
@@ -47,7 +50,9 @@ install aborts rather than producing a module that won't load.
 ### install.sh flags reference
 
 ```
---manual              (default) build + install for the current kernel
+--auto                (default) use DKMS if available, else manual build
+--dkms                stage to /usr/src/predatorsense-0.1.0/ and register with DKMS
+--manual              build + install for the current kernel only
 --secureboot          sign the module (off by default); uses sbctl or --mok-*
 --mok-priv PATH       explicit signing private key (.priv/.key); implies --secureboot
 --mok-cert PATH       explicit signing cert (.der/.cer/.crt/.pem); implies --secureboot

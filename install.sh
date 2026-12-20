@@ -3,13 +3,15 @@
 #
 # predatorsense kernel-module installer (Arch Linux / derivatives).
 #
-# Builds the module against the running kernel (auto LLVM=1 when the kernel
-# is clang-built), optionally signs it for Secure Boot (sbctl key or explicit
-# --mok-priv/--mok-cert), installs to /lib/modules/$(uname -r)/extra/,
-# runs depmod, and loads the module with modprobe.
-#
-# Ends with the module loaded and /etc/modules-load.d/predatorsense.conf in
-# place. Re-run after a kernel upgrade.
+# Supports two methods:
+#   --dkms    (default when `dkms` is installed)
+#             Stages sources into /usr/src/predatorsense-<version>/ and registers
+#             the module with DKMS so pacman kernel upgrades rebuild it
+#             automatically.
+#   --manual  One-shot build against the running kernel (auto LLVM=1 when the
+#             kernel is clang-built), optional Secure Boot signing (sbctl or
+#             explicit --mok-priv/--mok-cert), installs to
+#             /lib/modules/$(uname -r)/extra/, runs depmod, and loads the module.
 
 set -euo pipefail
 
@@ -38,7 +40,10 @@ predatorsense kernel module installer (Arch Linux)
 Usage: install.sh [METHOD] [SIGNING] [-h]
 
 Methods:
-  --manual   (default)  One-shot build for the current kernel (auto LLVM=1 when
+  --dkms     (auto)     Install via DKMS (/usr/src/predatorsense-<version>/) so
+                        pacman kernel upgrades rebuild the module automatically.
+                        Used by default when `dkms` is available.
+  --manual              One-shot build for the current kernel (auto LLVM=1 when
                         the kernel is clang-built), optional signing, install to
                         /lib/modules/$(uname -r)/extra/, modules-load.d +
                         modprobe. Re-run after each kernel upgrade.
@@ -72,7 +77,7 @@ Examples:
 EOF
 }
 
-METHOD=manual
+METHOD=auto
 MOK_PRIV=""
 MOK_CERT=""
 DO_SIGN=no            # default: non-SecureBoot (don't sign). --secureboot flips it.
@@ -80,6 +85,8 @@ DO_GROUP=1
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --auto)       METHOD=auto ;;
+        --dkms)       METHOD=dkms ;;
         --manual)     METHOD=manual ;;
         --uninstall)  METHOD=uninstall ;;
         --secureboot) DO_SIGN=yes ;;
@@ -302,6 +309,63 @@ EOF
     fi
 }
 
+# ---------- DKMS install -----------------------------------------------------
+
+DKMS_SRC_DIR="/usr/src/${PKG_NAME}-${VERSION}"
+
+install_dkms() {
+    command -v dkms >/dev/null 2>&1 || \
+        fail "dkms not found. Install it with: sudo pacman -S dkms (or pass --manual)."
+
+    if [ "$DO_SIGN" = yes ]; then
+        warn "DKMS signing uses DKMS's own mok_signing_key / sign_file configuration in /etc/dkms/framework.conf."
+        warn "See https://wiki.archlinux.org/title/Dynamic_Kernel_Module_Support#Secure_Boot"
+    fi
+
+    # Remove any previous registration for this exact version first.
+    if dkms status "${PKG_NAME}/${VERSION}" 2>/dev/null | grep -q "${PKG_NAME}"; then
+        step "Removing existing DKMS registration ${PKG_NAME}/${VERSION}"
+        dkms remove "${PKG_NAME}/${VERSION}" --all || true
+    fi
+
+    step "Staging kernel sources to ${DKMS_SRC_DIR}/"
+    rm -rf "${DKMS_SRC_DIR}"
+    install -d -m755 "${DKMS_SRC_DIR}"
+    install -m644 \
+        "$KERNEL_SRC/predatorsense-main.c" \
+        "$KERNEL_SRC/predatorsense-battery.c" \
+        "$KERNEL_SRC/predatorsense-gaming.c" \
+        "$KERNEL_SRC/predatorsense.h" \
+        "$KERNEL_SRC/Makefile" \
+        "$KERNEL_SRC/dkms.conf" \
+        "${DKMS_SRC_DIR}/"
+
+    # Drop any stale manual build under extra/ so DKMS's updates/ module is used cleanly.
+    rm -f "/lib/modules/${KVER}/extra/${PKG_NAME}/predatorsense.ko"
+
+    step "Registering and building ${PKG_NAME}/${VERSION} with DKMS for kernel ${KVER}"
+    dkms add -m "${PKG_NAME}" -v "${VERSION}"
+    dkms build -m "${PKG_NAME}" -v "${VERSION}" -k "${KVER}"
+    dkms install -m "${PKG_NAME}" -v "${VERSION}" -k "${KVER}"
+
+    install -Dm644 "$REPO_ROOT/modules-load.d/predatorsense.conf" \
+        /etc/modules-load.d/predatorsense.conf
+    install -Dm644 "$REPO_ROOT/modprobe.d/predatorsense-blacklist.conf" \
+        /etc/modprobe.d/predatorsense-blacklist.conf
+
+    if grep -sq '^wmbh_probe ' /proc/modules; then
+        step "Unloading wmbh_probe (it grabs the WMBH GUID first)"
+        rmmod wmbh_probe || true
+    fi
+
+    if grep -sq '^predatorsense ' /proc/modules; then
+        step "Module already loaded; reload (or reboot) to use the newly built version"
+    else
+        modprobe predatorsense
+        step "Module loaded"
+    fi
+}
+
 # ---------- uninstall --------------------------------------------------------
 
 # Tear down everything: the userspace half (CLI, share/, systemd units, udev
@@ -321,6 +385,17 @@ uninstall_all() {
     if grep -sq '^predatorsense ' /proc/modules; then
         step "Unloading module"
         rmmod predatorsense 2>/dev/null || true
+    fi
+
+    # Remove DKMS registration and staged sources if present.
+    if command -v dkms >/dev/null 2>&1 && \
+       dkms status "${PKG_NAME}/${VERSION}" 2>/dev/null | grep -q "${PKG_NAME}"; then
+        step "Removing DKMS module ${PKG_NAME}/${VERSION}"
+        dkms remove "${PKG_NAME}/${VERSION}" --all 2>/dev/null || true
+    fi
+    if [ -d "${DKMS_SRC_DIR}" ]; then
+        step "Removing ${DKMS_SRC_DIR}"
+        rm -rf "${DKMS_SRC_DIR}"
     fi
 
     # Installed module(s) under every kernel's extra/ + updates/.
@@ -370,6 +445,16 @@ if [ "$METHOD" = uninstall ]; then
     exit 0
 fi
 
+if [ "$METHOD" = auto ]; then
+    if command -v dkms >/dev/null 2>&1; then
+        METHOD=dkms
+        step "DKMS detected -> using 'dkms' method (auto-rebuild on kernel upgrades)"
+    else
+        METHOD=manual
+        step "DKMS not found -> using 'manual' one-shot method"
+    fi
+fi
+
 # Kernel headers must be present to build the module.
 require_headers
 
@@ -391,6 +476,7 @@ install_userspace() {
 install_userspace
 
 case "$METHOD" in
+    dkms)   install_dkms ;;
     manual) install_manual ;;
     *) usage; exit 2 ;;
 esac
@@ -453,8 +539,13 @@ above for $INVOKER if you ran via sudo).
 
 EOF
 
-info "Manual mode: the module is built only for the CURRENT kernel."
-info "Re-run this installer after a kernel upgrade (DKMS integration is planned)."
+if [ "$METHOD" = dkms ]; then
+    info "DKMS mode: ${PKG_NAME}/${VERSION} will rebuild automatically on Arch kernel upgrades."
+    info "Check status anytime with: dkms status"
+else
+    info "Manual mode: the module is built only for the CURRENT kernel."
+    info "Re-run after a kernel upgrade, or install 'dkms' and run 'sudo make dkms-install'."
+fi
 
 if [ "$DO_SIGN" = yes ]; then
     info "Module signed for Secure Boot."

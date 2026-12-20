@@ -40,6 +40,7 @@
 #include <linux/err.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/pm.h>
 #include <linux/slab.h>
 #include <linux/wmi.h>
 
@@ -761,9 +762,26 @@ static const struct wmi_device_id predatorsense_gaming_id_table[] = {
 };
 MODULE_DEVICE_TABLE(wmi, predatorsense_gaming_id_table);
 
+static int predatorsense_gaming_resume(struct device *dev)
+{
+	struct predatorsense_gaming *g = dev_get_drvdata(dev);
+	int ret;
+
+	if (!g || !g->lightbar_dev)
+		return 0;
+	ret = wmbh_set_lightbar(g);
+	if (ret)
+		dev_warn(dev, "failed to restore lightbar state on resume: %d\n", ret);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(predatorsense_gaming_pm_ops, NULL,
+				predatorsense_gaming_resume);
+
 static struct wmi_driver predatorsense_gaming_wmi_driver = {
 	.driver = {
 		.name = "predatorsense-gaming",
+		.pm   = pm_sleep_ptr(&predatorsense_gaming_pm_ops),
 	},
 	.id_table = predatorsense_gaming_id_table,
 	.probe    = predatorsense_gaming_probe,

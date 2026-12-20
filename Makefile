@@ -52,17 +52,18 @@ D  := \033[2m
 N  := \033[0m
 endif
 
-.PHONY: all install uninstall purge help module-install manual-install
+.PHONY: all install uninstall purge help module-install dkms-install manual-install
 
 all: help
 
 help:
 	@printf '$(B)predatorsense -- install targets$(N)\n\n'
 	@printf '$(B)Install:$(N)\n'
-	@printf '  $(G)sudo make module-install$(N)   [recommended] build and install the kernel module\n'
-	@printf '                            for the current Arch kernel. Unsigned by default.\n'
-	@printf '  $(G)sudo make manual-install$(N)   Alias for module-install (one-shot build for\n'
-	@printf '                            the current kernel). Re-run after each kernel upgrade.\n'
+	@printf '  $(G)sudo make module-install$(N)   [recommended] install via DKMS when available\n'
+	@printf '                            (auto-rebuild on Arch kernel upgrades), else manual.\n'
+	@printf '  $(G)sudo make dkms-install$(N)     Install via DKMS (/usr/src/predatorsense-0.1.0/).\n'
+	@printf '  $(G)sudo make manual-install$(N)   One-shot build for the current kernel only.\n'
+	@printf '                            Re-run after each kernel upgrade.\n'
 	@printf '  $(D)... add $(B)SECUREBOOT=1$(N)$(D) to any of the above to sign the module for\n'
 	@printf '      Secure Boot (auto-detects an sbctl key, or pass explicit keys to install.sh).$(N)\n'
 	@printf '  $(G)sudo make install$(N)          Userspace only (CLI / assets / udev / systemd /\n'
@@ -177,6 +178,15 @@ uninstall:
 	    printf '$(G)==>$(N) Removing kernel module\n'; \
 	    rmmod predatorsense 2>/dev/null || true; \
 	fi
+	@# Remove DKMS registration and staged sources (skip during DESTDIR staged uninstall).
+	@if [ -z "$(DESTDIR)" ]; then \
+	    if command -v dkms >/dev/null 2>&1 && \
+	       dkms status predatorsense/0.1.0 2>/dev/null | grep -q predatorsense; then \
+	        printf '$(G)==>$(N) Removing DKMS module predatorsense/0.1.0\n'; \
+	        dkms remove predatorsense/0.1.0 --all 2>/dev/null || true; \
+	    fi; \
+	    rm -rf /usr/src/predatorsense-0.1.0 2>/dev/null || true; \
+	fi
 	@# Drop installed .ko under /lib/modules/*/extra/predatorsense.
 	@if [ -z "$(DESTDIR)" ]; then \
 	    find /lib/modules -maxdepth 3 -type d -name predatorsense -path '*/extra/predatorsense' \
@@ -221,7 +231,14 @@ module-install: install
 	    echo "module-install must be run as root (sudo make module-install)"; \
 	    exit 1; \
 	fi
-	PREDATORSENSE_SKIP_USERSPACE=1 ./install.sh --manual $(SB_FLAG)
+	PREDATORSENSE_SKIP_USERSPACE=1 ./install.sh --auto $(SB_FLAG)
+
+dkms-install: install
+	@if [ "$$EUID" -ne 0 ]; then \
+	    echo "dkms-install must be run as root (sudo make dkms-install)"; \
+	    exit 1; \
+	fi
+	PREDATORSENSE_SKIP_USERSPACE=1 ./install.sh --dkms $(SB_FLAG)
 
 manual-install: install
 	@if [ "$$EUID" -ne 0 ]; then \

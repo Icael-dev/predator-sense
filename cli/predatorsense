@@ -209,6 +209,7 @@ PROFILE_DIR = _real_home() / ".config" / "predatorsense" / "profiles"
 RUNTIME_DIR = _real_home() / ".cache" / "predatorsense"
 BG_PID_FILE = RUNTIME_DIR / "background.pid"
 BG_LOCK_FILE = RUNTIME_DIR / "background.lock"
+BG_LOG_FILE = RUNTIME_DIR / "background.log"
 DEFAULT_PROFILE_NAME = "default"
 KEEPALIVE_INTERVAL_S = 30.0
 SCRIPT_PATH = str(Path(__file__).resolve())
@@ -495,27 +496,116 @@ def stop_background() -> None:
         _stop_background_locked()
 
 
+def _open_bg_log_fd() -> int | None:
+    """Open background worker log safely without following symlinks."""
+    if BG_LOG_FILE.is_symlink():
+        return None
+    try:
+        _ensure_runtime_dir()
+        flags = os.O_CREAT | os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(BG_LOG_FILE), flags, 0o600)
+        ids = _invoker_ids()
+        if ids is not None:
+            try:
+                os.fchown(fd, ids[0], ids[1])
+            except OSError:
+                pass
+        return fd
+    except OSError:
+        return None
+
+
+def _warn_if_input_unavailable() -> None:
+    """Print a brief hint if keyboard event devices cannot be read."""
+    fds = _open_keyboard_event_devices()
+    if fds:
+        _close_fds(fds)
+        return
+    sys.stderr.write(
+        "note: no readable /dev/input/by-path/*-event-kbd devices; "
+        "wake-on-keypress and Fn brightness sync require membership in the 'input' group.\n"
+    )
+
+
 def _spawn_background(args: list[str]) -> int:
     with _bg_lock():
         _stop_background_locked()
-        proc = subprocess.Popen(
-            args,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-        )
+        log_fd = _open_bg_log_fd()
+        try:
+            proc = subprocess.Popen(
+                args,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=log_fd if log_fd is not None else subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        finally:
+            if log_fd is not None:
+                os.close(log_fd)
         _atomic_write_text(BG_PID_FILE, str(proc.pid), mode=0o644)
         return proc.pid
 
 
 def start_animator(name: str, brightness: int | None, timeout: int = 0) -> None:
+    _warn_if_input_unavailable()
     args = [sys.executable, SCRIPT_PATH, "_run-loop", "--anim", name,
             "--timeout", str(timeout)]
     if brightness is not None:
         args += ["--brightness", str(brightness)]
     _spawn_background(args)
+
+
+def _read_bg_status() -> dict[str, object]:
+    if BG_PID_FILE.is_symlink() or not BG_PID_FILE.exists():
+        return {"running": False, "pid": None, "cmdline": None, "log": str(BG_LOG_FILE)}
+    try:
+        pid = int(BG_PID_FILE.read_text().strip())
+    except (OSError, ValueError):
+        return {"running": False, "pid": None, "cmdline": None, "stale": True, "log": str(BG_LOG_FILE)}
+    if pid > 1 and _pid_alive(pid) and _pid_matches_worker(pid):
+        try:
+            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+            cmdline = " ".join(p.decode("utf-8", errors="ignore") for p in raw.split(b"\x00") if p)
+        except OSError:
+            cmdline = ""
+        return {"running": True, "pid": pid, "cmdline": cmdline, "log": str(BG_LOG_FILE)}
+    return {"running": False, "pid": pid, "cmdline": None, "stale": True, "log": str(BG_LOG_FILE)}
+
+
+def cmd_bg_status(_: argparse.Namespace) -> None:
+    info = _read_bg_status()
+    if info["running"]:
+        print(f"running (pid {info['pid']}): {info['cmdline']}")
+        print(f"log: {info['log']}")
+    elif info.get("stale"):
+        print(f"not running (stale pid file: {info['pid']})")
+    else:
+        print("not running")
+
+
+def cmd_bg_stop(_: argparse.Namespace) -> None:
+    info = _read_bg_status()
+    stop_background()
+    if info["running"]:
+        print(f"stopped background worker (pid {info['pid']})")
+    else:
+        print("no running background worker")
+
+
+def cmd_bg_logs(args: argparse.Namespace) -> None:
+    if BG_LOG_FILE.is_symlink():
+        die(f"refusing to read symlink log file: {BG_LOG_FILE}")
+    if not BG_LOG_FILE.exists():
+        print(f"no log file yet: {BG_LOG_FILE}")
+        return
+    try:
+        lines = BG_LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as e:
+        die(f"cannot read {BG_LOG_FILE}: {e}")
+    n = max(1, int(args.lines))
+    for line in lines[-n:]:
+        print(line)
 
 
 def start_keepalive(timeout: int) -> None:
@@ -3891,6 +3981,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Hidden internal subcommand used by start_animator() / start_keepalive()
     # to run loops in the detached child. Not for user invocation.
+    bg = sub.add_parser("bg", help="inspect or stop the background RGB worker").add_subparsers(
+        dest="bg_cmd", required=True
+    )
+    bg.add_parser("status", help="show whether an animation/keepalive worker is running").set_defaults(
+        func=cmd_bg_status
+    )
+    bg.add_parser("stop", help="stop the running background worker").set_defaults(
+        func=cmd_bg_stop
+    )
+    bgl = bg.add_parser("logs", help="show recent background worker stderr logs")
+    bgl.add_argument("--lines", type=int, default=40, help="number of trailing lines (default 40)")
+    bgl.set_defaults(func=cmd_bg_logs)
+
     rl = sub.add_parser("_run-loop", help=argparse.SUPPRESS)
     rlg = rl.add_mutually_exclusive_group(required=True)
     rlg.add_argument("--anim",      help=argparse.SUPPRESS)

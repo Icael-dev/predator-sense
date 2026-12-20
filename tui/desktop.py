@@ -33,6 +33,7 @@ from tui_common import POWER_LABELS, parse_color
 from client import PredatorSenseClient
 from predatorsense_monitor import (
     SystemMonitor,
+    ThermalAlert,
     collect_capabilities,
     collect_doctor,
     format_bytes,
@@ -295,6 +296,7 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         self.add_css_class("predatorsense-window")
         self.model_name = _read_model_name()
         self.monitor = SystemMonitor()
+        self.thermal_alert = ThermalAlert()
         self.cpu_history: deque[float] = deque(maxlen=36)
         self.temp_history: deque[float] = deque(maxlen=36)
         self._updating_battery = False
@@ -463,6 +465,12 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         history_card.set_child(history_box)
         content.append(history_card)
 
+        self.thermal_alert_label = _label(
+            "Thermal status normal · warning at 85 °C, clears at 80 °C",
+            "muted", wrap=True,
+        )
+        content.append(self.thermal_alert_label)
+
     def _build_lighting(self) -> None:
         content = self._page(
             "lighting", "Lighting studio",
@@ -524,9 +532,17 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         except (TypeError, ValueError):
             init_lb_bright = 180
         self.lightbar_brightness.set_value(max(0, min(255, init_lb_bright)))
+        self.lightbar_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
+        self.lightbar_speed.set_draw_value(True)
+        try:
+            init_lb_speed = int(cur_lb.get("speed", 5))
+        except (TypeError, ValueError):
+            init_lb_speed = 5
+        self.lightbar_speed.set_value(max(0, min(255, init_lb_speed)))
         self._append_control(lightbar_box, "Effect", self.lightbar_mode_dropdown)
         self._append_control(lightbar_box, "Color", self.lightbar_color_entry)
         self._append_control(lightbar_box, "Brightness", self.lightbar_brightness)
+        self._append_control(lightbar_box, "Speed", self.lightbar_speed)
         self.lightbar_apply_button = Gtk.Button(label="Apply lightbar")
         self.lightbar_apply_button.add_css_class("action-button")
         self.lightbar_apply_button.connect("clicked", self._apply_lightbar)
@@ -781,6 +797,16 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         self.history_label.set_text(
             f"CPU   {sparkline(self.cpu_history)}\nTEMP  {sparkline(self.temp_history)}"
         )
+        if self.thermal_alert.update(hottest):
+            self.thermal_alert_label.set_text(
+                f"THERMAL WARNING · sensor reached {hottest} °C "
+                f"(clears at ≤ {self.thermal_alert.threshold_c - self.thermal_alert.hysteresis_c} °C)"
+            )
+        else:
+            self.thermal_alert_label.set_text(
+                f"Thermal status normal · warning at {self.thermal_alert.threshold_c} °C, "
+                f"clears at {self.thermal_alert.threshold_c - self.thermal_alert.hysteresis_c} °C"
+            )
 
         self.power_current.set_text(
             POWER_LABELS.get(profile, profile) if profile else "Unavailable"
@@ -956,6 +982,7 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
             lambda: self.client.set_lightbar(
                 mode=mode, hex_color=color,
                 brightness=int(self.lightbar_brightness.get_value()),
+                speed=int(self.lightbar_speed.get_value()),
             ),
         )
 

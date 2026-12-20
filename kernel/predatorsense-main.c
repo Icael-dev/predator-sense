@@ -653,6 +653,21 @@ static void predatorsense_remove(struct hid_device *hdev)
 
 /* ---- module boilerplate --------------------------------------------- */
 
+static int predatorsense_resume(struct hid_device *hdev)
+{
+	struct predatorsense_kbd *kbd = hid_get_drvdata(hdev);
+	int ret;
+
+	if (!kbd)
+		return 0;
+	mutex_lock(&kbd->lock);
+	ret = predatorsense_apply_locked(kbd);
+	mutex_unlock(&kbd->lock);
+	if (ret)
+		hid_warn(hdev, "failed to restore RGB state on resume: %d\n", ret);
+	return 0;
+}
+
 static const struct hid_device_id predatorsense_id_table[] = {
 	{ HID_USB_DEVICE(ACER_USB_VID, ACER_KBD_PID) },
 	{ }
@@ -660,10 +675,14 @@ static const struct hid_device_id predatorsense_id_table[] = {
 MODULE_DEVICE_TABLE(hid, predatorsense_id_table);
 
 static struct hid_driver predatorsense_driver = {
-	.name     = "predatorsense",
-	.id_table = predatorsense_id_table,
-	.probe    = predatorsense_probe,
-	.remove   = predatorsense_remove,
+	.name         = "predatorsense",
+	.id_table     = predatorsense_id_table,
+	.probe        = predatorsense_probe,
+	.remove       = predatorsense_remove,
+#ifdef CONFIG_PM
+	.resume       = predatorsense_resume,
+	.reset_resume = predatorsense_resume,
+#endif
 };
 
 static int __init predatorsense_init(void)
