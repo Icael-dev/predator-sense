@@ -4,6 +4,7 @@ AeroBladeFan, live KeyboardPreview, and Mission-Center SparkChart."""
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Sequence
 
 import cairo
@@ -1089,8 +1090,8 @@ class LightbarPreview(Gtk.DrawingArea):
 
 
 class SparkChart(Gtk.DrawingArea):
-    """Smooth glowing scrolling area chart with Bezier curves, multi-stop gradient,
-    Y-axis ticks, legend pills, and interactive hover crosshair."""
+    """TMOG / Mission-Center style continuous strip chart with smooth 30 FPS
+    sub-pixel leftward scrolling, Bezier curves, scrolling grid, and hover readout."""
 
     def __init__(
         self,
@@ -1105,6 +1106,8 @@ class SparkChart(Gtk.DrawingArea):
         auto_scale: bool = False,
         unit: str = "%",
         height: int = 160,
+        max_points: int = 60,
+        sample_interval: float = 2.0,
     ):
         super().__init__()
         self.title = title
@@ -1116,13 +1119,16 @@ class SparkChart(Gtk.DrawingArea):
         self.max_val = max_val
         self.auto_scale = auto_scale
         self.unit = unit
+        self._max_points = max(10, int(max_points))
+        self._sample_interval = max(0.5, float(sample_interval))
         self._values: list[float] = []
         self._secondary: list[float] = []
-        self._disp_values: list[float] = []
-        self._disp_secondary: list[float] = []
+        self._last_sample_ts = time.monotonic()
+        self._scroll_phase = 0.0
         self._disp_hi: float | None = None
         self._timer_id = 0
         self._hover_x: float | None = None
+        self._last_drawn_c1: list[tuple[float, float]] = []
         self.set_hexpand(True)
         self.set_content_height(height)
         self.set_draw_func(self._draw)
@@ -1143,30 +1149,14 @@ class SparkChart(Gtk.DrawingArea):
             GLib.source_remove(self._timer_id)
             self._timer_id = 0
 
-    def _step_series(self, target: list[float], disp: list[float]) -> bool:
-        if not target:
-            if disp:
-                disp.clear()
-                return True
-            return False
-        if len(disp) != len(target):
-            disp[:] = list(target)
-            return True
-        dirty = False
-        for i, tgt in enumerate(target):
-            diff = tgt - disp[i]
-            eps = max(0.05, abs(tgt) * 0.002)
-            if abs(diff) > eps:
-                disp[i] += diff * 0.18
-                dirty = True
-            elif diff != 0.0:
-                disp[i] = tgt
-                dirty = True
-        return dirty
-
     def _tick(self) -> bool:
-        dirty = self._step_series(self._values, self._disp_values)
-        dirty = self._step_series(self._secondary, self._disp_secondary) or dirty
+        dirty = False
+        if len(self._values) >= 2:
+            now = time.monotonic()
+            new_phase = min(1.0, max(0.0, (now - self._last_sample_ts) / self._sample_interval))
+            if abs(new_phase - self._scroll_phase) > 0.002:
+                self._scroll_phase = new_phase
+                dirty = True
         if self.auto_scale:
             all_vals = [*self._values, *self._secondary]
             if all_vals:
@@ -1194,14 +1184,6 @@ class SparkChart(Gtk.DrawingArea):
         self._hover_x = None
         self.queue_draw()
 
-    def _sync_disp_target(self, target: list[float], disp: list[float]) -> None:
-        if not target:
-            disp.clear()
-        elif not disp or abs(len(target) - len(disp)) > 1:
-            disp[:] = list(target)
-        elif len(target) == len(disp) + 1:
-            disp.append(disp[-1])
-
     def set_data(
         self,
         values: Sequence[float],
@@ -1210,10 +1192,21 @@ class SparkChart(Gtk.DrawingArea):
         accent: str | None = None,
         unit: str | None = None,
     ) -> None:
-        self._values = [float(v) for v in values]
-        self._secondary = [float(v) for v in secondary] if secondary is not None else []
-        self._sync_disp_target(self._values, self._disp_values)
-        self._sync_disp_target(self._secondary, self._disp_secondary)
+        new_vals = [float(v) for v in values]
+        new_sec = [float(v) for v in secondary] if secondary is not None else []
+        changed = (new_vals != self._values) or (new_sec != self._secondary)
+        if changed and self._values:
+            now = time.monotonic()
+            dt = now - self._last_sample_ts
+            if 0.3 <= dt <= 10.0:
+                self._sample_interval = self._sample_interval * 0.7 + dt * 0.3
+            self._last_sample_ts = now
+            self._scroll_phase = 0.0
+        elif not self._values and new_vals:
+            self._last_sample_ts = time.monotonic()
+            self._scroll_phase = 0.0
+        self._values = new_vals
+        self._secondary = new_sec
         if accent is not None:
             self.accent = accent
         if unit is not None:
@@ -1236,11 +1229,22 @@ class SparkChart(Gtk.DrawingArea):
                      color_hex: str, fill_alpha: float) -> list[tuple[float, float]]:
         if len(pts) < 2 or hi <= lo:
             return []
-        step = w / max(1, len(pts) - 1)
+        # Right-anchored strip-chart spacing scrolling continuously leftward
+        slots = max(1, self._max_points - 1)
+        step = w / slots
+        scroll_px = self._scroll_phase * step
+        right_x = x0 + w - scroll_px
+        n = len(pts)
         coords = [
-            (x0 + i * step, y0 + h - max(0.0, min(1.0, (v - lo) / (hi - lo))) * h)
+            (
+                right_x - (n - 1 - i) * step,
+                y0 + h - max(0.0, min(1.0, (v - lo) / (hi - lo))) * h,
+            )
             for i, v in enumerate(pts)
         ]
+        # Hold the flat live edge to the right border as the history scrolls left
+        if scroll_px > 0.2:
+            coords.append((x0 + w, coords[-1][1]))
         r, g, b, _ = hex_to_rgba(color_hex)
 
         # Smooth multi-stop vertical area gradient
@@ -1279,7 +1283,7 @@ class SparkChart(Gtk.DrawingArea):
         cr.set_source_rgba(r, g, b, 0.98)
         cr.stroke()
 
-        # Live glowing endpoint ring
+        # Live glowing endpoint ring pinned at right border
         lx, ly = coords[-1]
         cr.arc(lx, ly, 5.2, 0, 2 * math.pi)
         cr.set_source_rgba(r, g, b, 0.25)
@@ -1287,7 +1291,7 @@ class SparkChart(Gtk.DrawingArea):
         cr.arc(lx, ly, 2.7, 0, 2 * math.pi)
         cr.set_source_rgba(min(1.0, r + 0.25), min(1.0, g + 0.25), min(1.0, b + 0.25), 1.0)
         cr.fill()
-        return coords
+        return coords[:n]
 
     def _draw(self, _area, cr, width: int, height: int) -> None:
         pad_l, pad_r, pad_t, pad_b = 34.0, 10.0, 26.0, 10.0
@@ -1328,28 +1332,32 @@ class SparkChart(Gtk.DrawingArea):
                 cr.set_source_rgba(0.50, 0.57, 0.67, 0.72)
                 cr.move_to(pad_l - ext.width - 6.0, gy + 3.0)
                 cr.show_text(tstr)
-        for i in range(7):
-            gx = pad_l + w * (i / 6.0)
-            cr.set_source_rgba(0.58, 0.64, 0.72, 0.06)
-            cr.move_to(gx, pad_t)
-            cr.line_to(gx, pad_t + h)
-            cr.stroke()
+        # Scrolling vertical grid lines in lockstep with the curve (TMOG style)
+        grid_cols = 6
+        grid_spacing = w / grid_cols
+        grid_scroll = ((len(self._values) + self._scroll_phase) * (w / max(1, self._max_points - 1))) % grid_spacing
+        cr.save()
+        cr.rectangle(pad_l, pad_t, w, h)
+        cr.clip()
+        for i in range(grid_cols + 2):
+            gx = pad_l + w - grid_scroll - (i - 1) * grid_spacing
+            if pad_l <= gx <= pad_l + w:
+                cr.set_source_rgba(0.58, 0.64, 0.72, 0.07)
+                cr.move_to(gx, pad_t)
+                cr.line_to(gx, pad_t + h)
+                cr.stroke()
 
-        draw_primary = self._disp_values if len(self._disp_values) == len(self._values) else self._values
-        draw_secondary = (
-            self._disp_secondary if len(self._disp_secondary) == len(self._secondary) else self._secondary
-        )
-        c1 = self._draw_series(cr, draw_primary, pad_l, pad_t, w, h, lo, hi, self.accent, 0.22)
-        if draw_secondary:
+        c1 = self._draw_series(cr, self._values, pad_l, pad_t, w, h, lo, hi, self.accent, 0.22)
+        if self._secondary:
             self._draw_series(
-                cr, draw_secondary, pad_l, pad_t, w, h, lo, hi,
+                cr, self._secondary, pad_l, pad_t, w, h, lo, hi,
                 self.secondary_accent, 0.14,
             )
+        cr.restore()
 
-        # Hover vertical crosshair + value readout
+        # Hover vertical crosshair + value readout snapped to nearest scrolled point
         if self._hover_x is not None and pad_l <= self._hover_x <= pad_l + w and c1:
-            rel = (self._hover_x - pad_l) / w
-            idx = max(0, min(len(self._values) - 1, int(round(rel * (len(self._values) - 1)))))
+            idx = min(range(len(c1)), key=lambda j: abs(c1[j][0] - self._hover_x))
             hx, hy = c1[idx]
             cr.set_line_width(1.0)
             cr.set_source_rgba(0.88, 0.92, 0.98, 0.28)
