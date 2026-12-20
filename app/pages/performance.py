@@ -75,7 +75,7 @@ class PerformancePage(Gtk.Box):
         # ---- Left selector list
         list_scroll = Gtk.ScrolledWindow()
         list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        list_scroll.set_size_request(214, -1)
+        list_scroll.set_size_request(184, -1)
         self.selector = Gtk.ListBox()
         self.selector.add_css_class("ps-perf-list")
         self.selector.set_selection_mode(Gtk.SelectionMode.SINGLE)
@@ -425,7 +425,7 @@ class PerformancePage(Gtk.Box):
                     label = label[:13] + "…"
                 accent = "#fb923c" if m.get("removable") else "#4ade80"
                 gc = make_card("ps-card-flat", spacing=4)
-                gauge = CircularGauge(label, "%", accent=accent, size=142)
+                gauge = CircularGauge(label, "%", accent=accent, size=128)
                 gauge.set_halign(Gtk.Align.CENTER)
                 gauge.set_valign(Gtk.Align.CENTER)
                 gc.append(gauge)

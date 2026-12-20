@@ -81,14 +81,14 @@ class DashboardPage(Gtk.ScrolledWindow):
         root.append(self.hero)
 
         # ---- Four segmented LED circular gauges in airy flat cards
-        gauge_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
+        gauge_grid = Gtk.Grid(column_spacing=12, row_spacing=12)
         gauge_grid.set_column_homogeneous(True)
-        self.gauge_cpu = CircularGauge("CPU LOAD", "%", size=154, accent=None)
+        self.gauge_cpu = CircularGauge("CPU LOAD", "%", size=132, accent=None)
         self.gauge_temp = CircularGauge(
-            "CPU TEMP", "°C", min_val=20, max_val=105, warn_frac=0.68, crit_frac=0.82, size=154
+            "CPU TEMP", "°C", min_val=20, max_val=105, warn_frac=0.68, crit_frac=0.82, size=132
         )
-        self.gauge_gpu = CircularGauge("GPU LOAD", "%", accent="#38bdf8", size=154)
-        self.gauge_mem = CircularGauge("MEMORY", "%", accent="#a78bfa", size=154)
+        self.gauge_gpu = CircularGauge("GPU LOAD", "%", accent="#38bdf8", size=132)
+        self.gauge_mem = CircularGauge("MEMORY", "%", accent="#a78bfa", size=132)
 
         for idx, gauge in enumerate((self.gauge_cpu, self.gauge_temp, self.gauge_gpu, self.gauge_mem)):
             card = make_card("ps-card-flat", spacing=4)

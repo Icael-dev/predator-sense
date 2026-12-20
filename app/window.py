@@ -152,11 +152,10 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
             None,
         )
         if logo_path is not None:
-            brand_pic = Gtk.Picture.new_for_filename(str(logo_path))
-            brand_pic.set_can_shrink(True)
-            brand_pic.set_content_fit(Gtk.ContentFit.CONTAIN)
-            brand_pic.set_size_request(46, 58)
+            brand_pic = Gtk.Image.new_from_file(str(logo_path))
+            brand_pic.set_pixel_size(32)
             brand_pic.set_halign(Gtk.Align.CENTER)
+            brand_pic.set_valign(Gtk.Align.CENTER)
             brand_box.append(brand_pic)
         else:
             brand_box.append(make_label("PREDATOR", "ps-brand-bar", xalign=0.5))
