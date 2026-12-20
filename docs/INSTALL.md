@@ -19,7 +19,7 @@ sudo make module-install                                # uses DKMS if installed
 What it does:
 
 - **DKMS (default when `dkms` is installed)**: stages the module sources into
-  `/usr/src/predatorsense-0.1.0/`, registers `predatorsense/0.1.0` with DKMS,
+  `/usr/src/predatorsense-<version>/`, registers `predatorsense/<version>` with DKMS,
   builds and installs it for the running kernel, writes
   `/etc/modules-load.d/predatorsense.conf`, and loads the module. Future
   `pacman -Syu` kernel upgrades rebuild it automatically via pacman's DKMS hook.
@@ -51,7 +51,7 @@ install aborts rather than producing a module that won't load.
 
 ```
 --auto                (default) use DKMS if available, else manual build
---dkms                stage to /usr/src/predatorsense-0.1.0/ and register with DKMS
+--dkms                stage to /usr/src/predatorsense-<version>/ and register with DKMS
 --manual              build + install for the current kernel only
 --secureboot          sign the module (off by default); uses sbctl or --mok-*
 --mok-priv PATH       explicit signing private key (.priv/.key); implies --secureboot

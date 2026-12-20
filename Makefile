@@ -18,6 +18,7 @@
 #   SYSTEMD_USER_DIR=/etc/systemd/user
 #   MODULES_LOAD_DIR=/etc/modules-load.d
 
+VERSION          := $(strip $(file < VERSION))
 PREFIX           ?= /usr/local
 DESTDIR          ?=
 BINDIR           := $(PREFIX)/bin
@@ -61,7 +62,7 @@ help:
 	@printf '$(B)Install:$(N)\n'
 	@printf '  $(G)sudo make module-install$(N)   [recommended] install via DKMS when available\n'
 	@printf '                            (auto-rebuild on Arch kernel upgrades), else manual.\n'
-	@printf '  $(G)sudo make dkms-install$(N)     Install via DKMS (/usr/src/predatorsense-0.1.0/).\n'
+	@printf '  $(G)sudo make dkms-install$(N)     Install via DKMS (/usr/src/predatorsense-$(VERSION)/).\n'
 	@printf '  $(G)sudo make manual-install$(N)   One-shot build for the current kernel only.\n'
 	@printf '                            Re-run after each kernel upgrade.\n'
 	@printf '  $(D)... add $(B)SECUREBOOT=1$(N)$(D) to any of the above to sign the module for\n'
@@ -89,6 +90,7 @@ install:
 	@install -Dm755 $(CLI_SRC) $(DESTDIR)$(BINDIR)/predatorsense
 	@install -Dm644 cli/predatorsense_monitor.py $(DESTDIR)$(SHAREDIR)/predatorsense_monitor.py
 	@install -Dm644 cli/predatorsense_devices.py $(DESTDIR)$(SHAREDIR)/predatorsense_devices.py
+	@install -Dm644 VERSION $(DESTDIR)$(SHAREDIR)/VERSION
 	@for d in $(ASSET_DIRS); do \
 	    if [ -d cli/$$d ]; then \
 	        printf '$(G)==>$(N) Installing %s/ to %s/\n' "$$d" "$(DESTDIR)$(SHAREDIR)/$$d"; \
@@ -181,11 +183,11 @@ uninstall:
 	@# Remove DKMS registration and staged sources (skip during DESTDIR staged uninstall).
 	@if [ -z "$(DESTDIR)" ]; then \
 	    if command -v dkms >/dev/null 2>&1 && \
-	       dkms status predatorsense/0.1.0 2>/dev/null | grep -q predatorsense; then \
-	        printf '$(G)==>$(N) Removing DKMS module predatorsense/0.1.0\n'; \
-	        dkms remove predatorsense/0.1.0 --all 2>/dev/null || true; \
+	       dkms status predatorsense/$(VERSION) 2>/dev/null | grep -q predatorsense; then \
+	        printf '$(G)==>$(N) Removing DKMS module predatorsense/$(VERSION)\n'; \
+	        dkms remove predatorsense/$(VERSION) --all 2>/dev/null || true; \
 	    fi; \
-	    rm -rf /usr/src/predatorsense-0.1.0 2>/dev/null || true; \
+	    rm -rf /usr/src/predatorsense-$(VERSION) 2>/dev/null || true; \
 	fi
 	@# Drop installed .ko under /lib/modules/*/extra/predatorsense.
 	@if [ -z "$(DESTDIR)" ]; then \

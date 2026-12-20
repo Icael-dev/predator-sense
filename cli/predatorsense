@@ -63,6 +63,25 @@ from predatorsense_devices import (
 )
 
 
+def _read_version() -> str:
+    """Read the project version from the single-source-of-truth VERSION file."""
+    candidates = (
+        Path(__file__).resolve().parent.parent / "VERSION",
+        *(directory / "VERSION" for directory in _MONITOR_DIRS),
+    )
+    for path in candidates:
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+            if text:
+                return text
+        except OSError:
+            continue
+    return "0.2.0"
+
+
+VERSION = _read_version()
+
+
 def _real_home() -> Path:
     """Return the invoking user's home dir even when we've been re-exec'd
     as root via sudo. Without this, KEYMAP and profile JSON end up in
@@ -3557,6 +3576,7 @@ def cmd_profile_delete(args: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="predatorsense")
+    p.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("status", help="show device state").set_defaults(func=cmd_status)

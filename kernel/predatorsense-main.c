@@ -742,7 +742,11 @@ static void __exit predatorsense_exit(void)
 module_init(predatorsense_init);
 module_exit(predatorsense_exit);
 
+#ifndef PREDATORSENSE_VERSION
+#define PREDATORSENSE_VERSION "0.2.0"
+#endif
+
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Predator-Sense Linux contributors");
-MODULE_DESCRIPTION("PredatorSense USB RGB keyboard controller driver");
-MODULE_VERSION("0.1.0");
+MODULE_DESCRIPTION("PredatorSense USB RGB keyboard, battery, gaming, and lightbar driver");
+MODULE_VERSION(PREDATORSENSE_VERSION);

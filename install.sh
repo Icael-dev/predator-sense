@@ -106,7 +106,7 @@ done
 
 [ "$(id -u)" -eq 0 ] || fail "Run as root (sudo $0 ...)"
 
-VERSION=0.1.0
+VERSION=""
 PKG_NAME=predatorsense
 KVER=$(uname -r)
 
@@ -114,6 +114,9 @@ KVER=$(uname -r)
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT="$SCRIPT_DIR"
 KERNEL_SRC="$REPO_ROOT/kernel"
+[ -r "$REPO_ROOT/VERSION" ] || fail "Missing VERSION file at $REPO_ROOT/VERSION"
+VERSION=$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")
+[ -n "$VERSION" ] || fail "VERSION file at $REPO_ROOT/VERSION is empty"
 
 # Uninstall needs neither kernel sources nor headers — skip that check.
 if [ "$METHOD" != uninstall ]; then
@@ -339,6 +342,7 @@ install_dkms() {
         "$KERNEL_SRC/Makefile" \
         "$KERNEL_SRC/dkms.conf" \
         "${DKMS_SRC_DIR}/"
+    sed -i "s/^PACKAGE_VERSION=.*/PACKAGE_VERSION=\"${VERSION}\"/" "${DKMS_SRC_DIR}/dkms.conf"
 
     # Drop any stale manual build under extra/ so DKMS's updates/ module is used cleanly.
     rm -f "/lib/modules/${KVER}/extra/${PKG_NAME}/predatorsense.ko"
