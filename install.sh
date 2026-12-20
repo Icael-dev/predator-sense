@@ -341,8 +341,9 @@ install_dkms() {
         "$KERNEL_SRC/predatorsense.h" \
         "$KERNEL_SRC/Makefile" \
         "$KERNEL_SRC/dkms.conf" \
+        "$REPO_ROOT/VERSION" \
         "${DKMS_SRC_DIR}/"
-    sed -i "s/^PACKAGE_VERSION=.*/PACKAGE_VERSION=\"${VERSION}\"/" "${DKMS_SRC_DIR}/dkms.conf"
+    sed -i '/^_ps_dir=/,/^fi$/c\PACKAGE_VERSION="'"${VERSION}"'"' "${DKMS_SRC_DIR}/dkms.conf"
 
     # Drop any stale manual build under extra/ so DKMS's updates/ module is used cleanly.
     rm -f "/lib/modules/${KVER}/extra/${PKG_NAME}/predatorsense.ko"

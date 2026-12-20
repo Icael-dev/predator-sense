@@ -39,7 +39,7 @@ def read_app_version() -> str:
                 return text
         except OSError:
             continue
-    return "0.3.0"
+    return "unknown"
 
 
 def format_battery_capacity(info: dict[str, Any]) -> tuple[str, str, float | None]:

@@ -8,12 +8,12 @@ predatorsense-y := predatorsense-main.o predatorsense-battery.o \
 
 PS_SRC_DIR := $(if $(src),$(src),$(CURDIR))
 PS_VERSION := $(strip $(shell \
-	if [ -f "$(PS_SRC_DIR)/../VERSION" ]; then \
+	if [ -f "$(PS_SRC_DIR)/VERSION" ]; then \
+		cat "$(PS_SRC_DIR)/VERSION"; \
+	elif [ -f "$(PS_SRC_DIR)/../VERSION" ]; then \
 		cat "$(PS_SRC_DIR)/../VERSION"; \
-	elif [ -f "$(PS_SRC_DIR)/dkms.conf" ]; then \
-		sed -n 's/^PACKAGE_VERSION="\([^"]*\)"/\1/p' "$(PS_SRC_DIR)/dkms.conf"; \
 	else \
-		echo 0.3.0; \
+		echo unknown; \
 	fi))
 ccflags-y += -DPREDATORSENSE_VERSION=\"$(PS_VERSION)\"
 
