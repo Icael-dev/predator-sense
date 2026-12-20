@@ -36,7 +36,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.add_css_class("ps-page")
         self._on_set_profile = on_set_profile
         self._on_run_action = on_run_action
-        self._accent = "#00cce6"
+        self._accent = "#00b0c8"
         self._cpu_hist: deque[float] = deque(maxlen=60)
         self._temp_hist: deque[float] = deque(maxlen=60)
         self._profile_buttons: dict[str, Gtk.Button] = {}
@@ -104,7 +104,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         charts_grid.attach(cpu_chart_card, 0, 0, 1, 1)
 
         temp_chart_card = make_card("ps-card-flat", spacing=6)
-        self.temp_chart = SparkChart("Peak Temperature", accent="#fd164c", min_val=20, max_val=105, unit="°C", height=162)
+        self.temp_chart = SparkChart("Peak Temperature", accent="#f43f5e", min_val=20, max_val=105, unit="°C", height=162)
         temp_chart_card.append(self.temp_chart)
         charts_grid.attach(temp_chart_card, 1, 0, 1, 1)
         root.append(charts_grid)

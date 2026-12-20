@@ -64,7 +64,7 @@ class PowerPage(Gtk.ScrolledWindow):
         self.add_css_class("ps-page")
         self.client = client
         self._run_action = run_action
-        self._accent = "#00cce6"
+        self._accent = "#00b0c8"
         self._mode_cards: dict[str, tuple[FacetedCard, Gtk.Button, Gtk.Label]] = {}
         self._fan_cards: dict[int, tuple[FacetedCard, AeroBladeFan, Gtk.Label, Gtk.Label]] = {}
         self._ac_btns: dict[str, Gtk.Button] = {}

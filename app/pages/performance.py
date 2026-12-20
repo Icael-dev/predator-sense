@@ -34,7 +34,7 @@ class PerformancePage(Gtk.Box):
         self.set_margin_start(22)
         self.set_margin_end(22)
 
-        self._accent = "#00cce6"
+        self._accent = "#00b0c8"
         self._temp_cards: dict[str, tuple[FacetedCard, Gtk.Label, CircularGauge]] = {}
         self._fan_cards: dict[int, tuple[FacetedCard, AeroBladeFan, Gtk.Label]] = {}
 
@@ -202,7 +202,7 @@ class PerformancePage(Gtk.Box):
     def _build_storage(self) -> None:
         box = self._pane("storage", "Storage", "Root filesystem space usage.")
         card = make_card("ps-card-flat", spacing=12)
-        self.disk_gauge = CircularGauge("ROOT FS", "%", accent="#6fcf52", size=184)
+        self.disk_gauge = CircularGauge("ROOT FS", "%", accent="#4ade80", size=184)
         self.disk_gauge.set_halign(Gtk.Align.CENTER)
         card.append(self.disk_gauge)
         self.disk_details = make_label("Collecting…", "ps-kv-value", wrap=True, xalign=0.5)
@@ -236,7 +236,7 @@ class PerformancePage(Gtk.Box):
         box.append(self.fans_box)
 
         chart_card = make_card("ps-card-flat")
-        self.temp_chart = SparkChart("Hottest Sensor", accent="#fd164c", min_val=20, max_val=105, unit="°C", height=185)
+        self.temp_chart = SparkChart("Hottest Sensor", accent="#f43f5e", min_val=20, max_val=105, unit="°C", height=185)
         chart_card.append(self.temp_chart)
         box.append(chart_card)
 

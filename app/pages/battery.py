@@ -28,7 +28,7 @@ class BatteryPage(Gtk.ScrolledWindow):
         self.client = client
         self._run_action = run_action
         self._parent_window = parent_window
-        self._accent = "#00cce6"
+        self._accent = "#00b0c8"
         self._syncing = False
         self._limit_pending = False
 
@@ -49,7 +49,7 @@ class BatteryPage(Gtk.ScrolledWindow):
 
         gauge_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         gauge_col.set_valign(Gtk.Align.CENTER)
-        self.cap_gauge = CircularGauge("CHARGE", "%", accent="#6fcf52", size=192)
+        self.cap_gauge = CircularGauge("CHARGE", "%", accent="#4ade80", size=192)
         self.cap_gauge.set_halign(Gtk.Align.CENTER)
         gauge_col.append(self.cap_gauge)
         self.status_label = make_label("Status: —", "ps-muted", xalign=0.5)

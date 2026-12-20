@@ -29,13 +29,13 @@ _EFFECT_ICONS: dict[str, str] = {
 }
 
 _SWATCH_COLORS: tuple[str, ...] = (
-    "#00cce6",
-    "#148bf9",
+    "#00b0c8",
+    "#38bdf8",
     "#56f2ce",
-    "#6fcf52",
+    "#4ade80",
     "#facc15",
-    "#fa6616",
-    "#fd164c",
+    "#fb923c",
+    "#f43f5e",
     "#a855f7",
     "#f8fafc",
 )
@@ -134,7 +134,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self.client = client
         self._run_action = run_action
         self._notify = notify
-        self._accent = "#00cce6"
+        self._accent = "#00b0c8"
         self._faceted_cards: list[FacetedCard] = []
         self._effect_btns: dict[str, Gtk.Button] = {}
         self._anim_btns: dict[str, Gtk.Button] = {}
@@ -301,7 +301,7 @@ class LightingPage(Gtk.ScrolledWindow):
             swatch_row.append(sw)
         card.append(swatch_row)
 
-        cur_color = (self.client.get_color() if self.client else "") or "#00cce6"
+        cur_color = (self.client.get_color() if self.client else "") or "#00b0c8"
         color_row, self.kb_color_entry, _ = _make_color_picker(
             cur_color, on_change=lambda _c: self._sync_preview()
         )
@@ -325,7 +325,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self.lb_mode_dd.connect("notify::selected", lambda _w, _p: self._sync_preview())
 
         raw_col = str(cur_lb.get("color", "")).lstrip("#")
-        init_col = f"#{raw_col}" if len(raw_col) == 6 else "#00cce6"
+        init_col = f"#{raw_col}" if len(raw_col) == 6 else "#00b0c8"
         lb_color_row, self.lb_color_entry, _ = _make_color_picker(
             init_col, on_change=lambda _c: self._sync_preview()
         )
@@ -498,7 +498,7 @@ class LightingPage(Gtk.ScrolledWindow):
             return
         color = parse_color(self.kb_color_entry.get_text())
         if color is None:
-            self._notify("Enter a valid hex color like #00cce6")
+            self._notify("Enter a valid hex color like #00b0c8")
             return
         if mode == "static":
             self._run_action(
@@ -520,7 +520,7 @@ class LightingPage(Gtk.ScrolledWindow):
         if mode != "off":
             color = parse_color(self.lb_color_entry.get_text())
             if color is None:
-                self._notify("Enter a valid hex color like #00cce6")
+                self._notify("Enter a valid hex color like #00b0c8")
                 return
         self._run_action(
             "lightbar lighting",

@@ -17,7 +17,7 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
         super().__init__()
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.add_css_class("ps-page")
-        self._accent = "#00cce6"
+        self._accent = "#00b0c8"
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         root.set_margin_top(20)

@@ -16,7 +16,7 @@ from gi.repository import GLib, Gtk
 def hex_to_rgba(hex_color: str, alpha: float = 1.0) -> tuple[float, float, float, float]:
     h = hex_color.strip().lstrip("#")
     if len(h) != 6:
-        return (0.0, 0.80, 0.90, alpha)
+        return (0.0, 0.69, 0.78, alpha)
     try:
         return (
             int(h[0:2], 16) / 255.0,
@@ -25,15 +25,15 @@ def hex_to_rgba(hex_color: str, alpha: float = 1.0) -> tuple[float, float, float
             alpha,
         )
     except ValueError:
-        return (0.0, 0.80, 0.90, alpha)
+        return (0.0, 0.69, 0.78, alpha)
 
 
-def ramp_color(fraction: float, default_hex: str = "#00cce6",
+def ramp_color(fraction: float, default_hex: str = "#00b0c8",
                warn: float = 0.68, crit: float = 0.85) -> str:
     if fraction >= crit:
-        return "#fd164c"
+        return "#f43f5e"
     if fraction >= warn:
-        return "#fa6616"
+        return "#fb923c"
     return default_hex
 
 
@@ -69,14 +69,188 @@ def set_pill(pill: Gtk.Label, text: str, variant: str) -> None:
     pill.add_css_class(f"ps-pill-{variant}")
 
 
+class PredatorTopBanner(Gtk.Overlay):
+    """predator-sense1 iconic inverted-trapezoid chassis header with split-color title."""
+
+    def __init__(self, *, accent: str = "#00b0c8"):
+        super().__init__()
+        self._accent = accent
+        self._page_label = ""
+        self.set_size_request(-1, 66)
+
+        self._bg = Gtk.DrawingArea()
+        self._bg.set_hexpand(True)
+        self._bg.set_content_height(66)
+        self._bg.set_draw_func(self._draw)
+        self.set_child(self._bg)
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bar.set_margin_start(16)
+        bar.set_margin_end(14)
+        bar.set_valign(Gtk.Align.CENTER)
+        bar.set_hexpand(True)
+
+        self.page_badge = make_label("DASHBOARD", "ps-eyebrow")
+        self.page_badge.set_valign(Gtk.Align.CENTER)
+        bar.append(self.page_badge)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        bar.append(spacer)
+
+        self.right_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.right_box.set_valign(Gtk.Align.CENTER)
+        bar.append(self.right_box)
+
+        self.add_overlay(bar)
+        self.set_measure_overlay(bar, True)
+
+    def set_accent(self, hex_color: str) -> None:
+        self._accent = hex_color
+        self._bg.queue_draw()
+
+    def set_page_title(self, title: str) -> None:
+        self.page_badge.set_text(title.upper())
+
+    def _draw(self, _area, cr, width: int, height: int) -> None:
+        w = float(width)
+        h = float(height)
+        if w < 100 or h < 30:
+            return
+        r, g, b, _ = hex_to_rgba(self._accent)
+
+        # Chassis background #191919
+        cr.set_source_rgba(0.098, 0.098, 0.098, 1.0)
+        cr.rectangle(0, 0, w, h)
+        cr.fill()
+
+        # Subtle bottom divider line
+        cr.set_line_width(1.0)
+        cr.set_source_rgba(0.141, 0.141, 0.141, 1.0)
+        cr.move_to(0, h - 0.5)
+        cr.line_to(w, h - 0.5)
+        cr.stroke()
+
+        # Inverted trapezoid center plaque
+        cx = w / 2.0
+        top_half = min(200.0, w * 0.24)
+        bot_half = min(148.0, top_half * 0.74)
+        trap_h = min(60.0, h - 4.0)
+
+        cr.new_path()
+        cr.move_to(cx - top_half, 0.0)
+        cr.line_to(cx + top_half, 0.0)
+        cr.line_to(cx + bot_half, trap_h)
+        cr.line_to(cx - bot_half, trap_h)
+        cr.close_path()
+        cr.set_source_rgba(0.094, 0.094, 0.094, 1.0)
+        cr.fill_preserve()
+        cr.set_line_width(1.2)
+        cr.set_source_rgba(0.18, 0.18, 0.18, 1.0)
+        cr.stroke()
+
+        # Accent highlight bar along bottom of trapezoid
+        cr.set_line_width(2.0)
+        cr.set_source_rgba(r, g, b, 0.95)
+        cr.move_to(cx - bot_half + 16.0, trap_h)
+        cr.line_to(cx + bot_half - 16.0, trap_h)
+        cr.stroke()
+
+        # Centered split-color "PredatorSense"
+        cr.select_font_face("Sans", 0, 1)
+        cr.set_font_size(22.0)
+        ext_p = cr.text_extents("Predator")
+        ext_s = cr.text_extents("Sense")
+        total_w = ext_p.x_advance + ext_s.x_advance
+        tx = cx - total_w / 2.0
+        ty = trap_h / 2.0 + ext_p.height / 2.0 - 2.0
+        cr.set_source_rgba(0.847, 0.847, 0.847, 1.0)
+        cr.move_to(tx, ty)
+        cr.show_text("Predator")
+        cr.set_source_rgba(0.675, 0.675, 0.675, 1.0)
+        cr.move_to(tx + ext_p.x_advance, ty)
+        cr.show_text("Sense")
+
+
+class PredatorSensePanel(Gtk.Overlay):
+    """Iconic notched chamfered content panel inspired by predator-sense1."""
+
+    def __init__(self, *, accent: str = "#00b0c8"):
+        super().__init__()
+        self._accent = accent
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+
+        self._bg = Gtk.DrawingArea()
+        self._bg.set_hexpand(True)
+        self._bg.set_vexpand(True)
+        self._bg.set_draw_func(self._draw)
+        self.set_child(self._bg)
+
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.content.set_hexpand(True)
+        self.content.set_vexpand(True)
+        self.content.set_margin_top(6)
+        self.content.set_margin_bottom(6)
+        self.content.set_margin_start(16)
+        self.content.set_margin_end(8)
+        self.add_overlay(self.content)
+        self.set_measure_overlay(self.content, True)
+
+    def set_accent(self, hex_color: str) -> None:
+        self._accent = hex_color
+        self._bg.queue_draw()
+
+    def _draw(self, _area, cr, width: int, height: int) -> None:
+        w = float(width)
+        h = float(height)
+        if w < 80 or h < 80:
+            return
+        r, g, b, _ = hex_to_rgba(self._accent)
+
+        # Outer chassis background #191919
+        cr.set_source_rgba(0.098, 0.098, 0.098, 1.0)
+        cr.rectangle(0, 0, w, h)
+        cr.fill()
+
+        m = 2.0
+        ch_tr = max(14.0, min(26.0, min(w, h) * 0.032))
+        ch_bl = max(14.0, min(26.0, min(w, h) * 0.032))
+        notch_x = max(8.0, min(14.0, w * 0.012))
+        ny1, ny2 = h * 0.19, h * 0.24
+        ny3, ny4 = h * 0.76, h * 0.81
+
+        cr.new_path()
+        cr.move_to(m, m)
+        cr.line_to(w - ch_tr - m, m)
+        cr.line_to(w - m, ch_tr + m)
+        cr.line_to(w - m, h - m)
+        cr.line_to(ch_bl + m, h - m)
+        cr.line_to(m, h - ch_bl - m)
+        cr.line_to(m, ny4)
+        cr.line_to(notch_x, ny3)
+        cr.line_to(notch_x, ny2)
+        cr.line_to(m, ny1)
+        cr.close_path()
+
+        # Inner obsidian canvas #121212
+        cr.set_source_rgba(0.071, 0.071, 0.071, 1.0)
+        cr.fill_preserve()
+
+        # Crisp hairline cyan/accent border
+        cr.set_line_width(2.0)
+        cr.set_source_rgba(r, g, b, 0.90)
+        cr.stroke()
+
+
 class FacetedCard(Gtk.Overlay):
-    """Cut-corner chamfered PredatorSense tech panel inspired by predator-sense2."""
+    """Refined chamfered PredatorPanel matching predator-sense1's sleek obsidian style."""
 
     def __init__(
         self,
         title: str | None = None,
         *,
-        accent: str = "#00cce6",
+        accent: str = "#00b0c8",
         simple: bool = False,
         spacing: int = 10,
         orientation: Gtk.Orientation = Gtk.Orientation.VERTICAL,
@@ -94,15 +268,15 @@ class FacetedCard(Gtk.Overlay):
         self.content.set_hexpand(True)
         self.content.set_vexpand(True)
         if simple:
-            self.content.set_margin_top(24 if title else 14)
+            self.content.set_margin_top(26 if title else 14)
             self.content.set_margin_bottom(14)
-            self.content.set_margin_start(14)
+            self.content.set_margin_start(16)
             self.content.set_margin_end(16)
         else:
-            self.content.set_margin_top(28 if title else 18)
-            self.content.set_margin_bottom(18)
-            self.content.set_margin_start(20)
-            self.content.set_margin_end(20)
+            self.content.set_margin_top(30 if title else 16)
+            self.content.set_margin_bottom(16)
+            self.content.set_margin_start(18)
+            self.content.set_margin_end(18)
         self.add_overlay(self.content)
         self.set_measure_overlay(self.content, True)
 
@@ -110,8 +284,8 @@ class FacetedCard(Gtk.Overlay):
             lbl = make_label(title.upper(), "ps-facet-title")
             lbl.set_halign(Gtk.Align.START)
             lbl.set_valign(Gtk.Align.START)
-            lbl.set_margin_start(16 if not simple else 14)
-            lbl.set_margin_top(7)
+            lbl.set_margin_start(18 if not simple else 16)
+            lbl.set_margin_top(9)
             lbl.set_can_target(False)
             self.add_overlay(lbl)
             self._title_lbl = lbl
@@ -128,60 +302,25 @@ class FacetedCard(Gtk.Overlay):
         if w < 24 or h < 24:
             return
         r, g, b, _ = hex_to_rgba(self._accent)
-        cut_tl = 11.0 if self._simple else 14.0
-        cut_br = 16.0 if self._simple else 20.0
-
-        def trace_silhouette(inset: float = 0.5) -> None:
-            cr.new_path()
-            cr.move_to(cut_tl + inset, inset)
-            cr.line_to(w - inset, inset)
-            cr.line_to(w - inset, h - cut_br - inset)
-            cr.line_to(w - cut_br - inset, h - inset)
-            cr.line_to(inset, h - inset)
-            cr.line_to(inset, cut_tl + inset)
-            cr.close_path()
-
-        # Fill dark translucent gradient
-        trace_silhouette(0.5)
-        cr.set_source_rgba(0.032, 0.052, 0.078, 0.96)
-        cr.fill_preserve()
-
-        # Subtle top-right accent glow wash
-        cr.set_source_rgba(r, g, b, 0.045)
-        cr.fill_preserve()
-
-        # Crisp frame stroke
-        cr.set_line_width(1.2)
-        cr.set_source_rgba(r, g, b, 0.36)
-        cr.stroke()
-
-        # Signature bright corner brackets (TL + BR)
-        cr.set_line_width(2.0)
-        cr.set_source_rgba(r, g, b, 0.88)
-        cr.new_path()
-        cr.move_to(0.5, cut_tl + 14.0)
-        cr.line_to(0.5, cut_tl + 0.5)
-        cr.line_to(cut_tl + 0.5, 0.5)
-        cr.line_to(cut_tl + 24.0, 0.5)
-        cr.stroke()
+        cut = 12.0 if self._simple else 16.0
 
         cr.new_path()
-        cr.move_to(w - 0.5, h - cut_br - 14.0)
-        cr.line_to(w - 0.5, h - cut_br - 0.5)
-        cr.line_to(w - cut_br - 0.5, h - 0.5)
-        cr.line_to(w - cut_br - 24.0, h - 0.5)
-        cr.stroke()
+        cr.move_to(0.8, 0.8)
+        cr.line_to(w - cut - 0.8, 0.8)
+        cr.line_to(w - 0.8, cut + 0.8)
+        cr.line_to(w - 0.8, h - 0.8)
+        cr.line_to(cut + 0.8, h - 0.8)
+        cr.line_to(0.8, h - cut - 0.8)
+        cr.close_path()
 
-        # Tech chevron vent ticks along top-right edge for full tech panels
-        if not self._simple and w > 180:
-            cr.set_line_width(2.0)
-            cr.set_source_rgba(r, g, b, 0.32)
-            base_x = w - 64.0
-            for i in range(5):
-                x = base_x + i * 8.0
-                cr.move_to(x, 6.0)
-                cr.line_to(x + 4.0, 2.0)
-            cr.stroke()
+        # Charcoal-obsidian fill (#171717)
+        cr.set_source_rgba(0.090, 0.090, 0.090, 1.0)
+        cr.fill_preserve()
+
+        # Clean hairline accent border
+        cr.set_line_width(1.3)
+        cr.set_source_rgba(r, g, b, 0.72)
+        cr.stroke()
 
 
 class CircularGauge(Gtk.DrawingArea):
@@ -208,7 +347,8 @@ class CircularGauge(Gtk.DrawingArea):
         self.min_val = min_val
         self.max_val = max_val
         self.accent_override = accent
-        self._base_accent = accent or "#00cce6"
+        # Default accent #00b0c8 in widgets
+        self._base_accent = accent or "#00b0c8"
         self.warn_frac = warn_frac
         self.crit_frac = crit_frac
         self._value: float | None = None
@@ -317,7 +457,7 @@ class AeroBladeFan(Gtk.DrawingArea):
 
     BLADES = 14
 
-    def __init__(self, *, size: int = 128, accent: str = "#00cce6"):
+    def __init__(self, *, size: int = 128, accent: str = "#00b0c8"):
         super().__init__()
         self._accent = accent
         self._rpm = 0.0
@@ -398,10 +538,10 @@ class KeyboardPreview(Gtk.DrawingArea):
     def __init__(self, *, height: int = 178):
         super().__init__()
         self._kb_mode = "static"
-        self._kb_color = "#00cce6"
+        self._kb_color = "#00b0c8"
         self._kb_bright = 200
         self._lb_mode = "static"
-        self._lb_color = "#00cce6"
+        self._lb_color = "#00b0c8"
         self._lb_bright = 180
         self.set_hexpand(True)
         self.set_content_height(height)
@@ -450,7 +590,7 @@ class KeyboardPreview(Gtk.DrawingArea):
 
         # Chassis tray
         self._draw_rounded(cr, pad, 10.0, kb_w, kb_h, 10.0)
-        cr.set_source_rgba(0.03, 0.045, 0.07, 0.98)
+        cr.set_source_rgba(0.059, 0.067, 0.086, 1.0)
         cr.fill_preserve()
         cr.set_line_width(1.2)
         cr.set_source_rgba(0.58, 0.64, 0.72, 0.20)
@@ -525,7 +665,7 @@ class SparkChart(Gtk.DrawingArea):
         self,
         title: str = "",
         *,
-        accent: str = "#00cce6",
+        accent: str = "#00b0c8",
         min_val: float = 0.0,
         max_val: float = 100.0,
         auto_scale: bool = False,
@@ -541,7 +681,7 @@ class SparkChart(Gtk.DrawingArea):
         self.unit = unit
         self._values: list[float] = []
         self._secondary: list[float] = []
-        self.secondary_accent = "#fd164c"
+        self.secondary_accent = "#f43f5e"
         self.set_hexpand(True)
         self.set_content_height(height)
         self.set_draw_func(self._draw)
@@ -604,7 +744,7 @@ class SparkChart(Gtk.DrawingArea):
         w = max(10.0, width - pad_l - pad_r)
         h = max(10.0, height - pad_t - pad_b)
 
-        cr.set_source_rgba(0.025, 0.04, 0.062, 0.96)
+        cr.set_source_rgba(0.059, 0.067, 0.086, 1.0)
         cr.rectangle(pad_l, pad_t, w, h)
         cr.fill()
 
@@ -681,7 +821,7 @@ class CpuCoreBars(Gtk.DrawingArea):
         self._e_cores: set[int] = set()
         self._is_hybrid = False
         self._freqs_mhz: dict[int, float] = {}
-        self._accent = "#00cce6"
+        self._accent = "#00b0c8"
         self.set_hexpand(True)
         self.set_content_height(height)
         self.set_has_tooltip(True)
@@ -755,7 +895,7 @@ class CpuCoreBars(Gtk.DrawingArea):
                 lx += 68.0
 
         # Background grid
-        cr.set_source_rgba(0.025, 0.04, 0.062, 0.96)
+        cr.set_source_rgba(0.059, 0.067, 0.086, 1.0)
         cr.rectangle(pad_l, pad_t, w, h)
         cr.fill()
 

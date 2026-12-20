@@ -32,7 +32,7 @@ from app.pages.lighting import LightingPage
 from app.pages.performance import PerformancePage
 from app.pages.power import PowerPage
 from app.theme import accent_hex_for, build_css
-from app.widgets import make_label
+from app.widgets import PredatorSensePanel, PredatorTopBanner, make_label
 
 NAV_ITEMS = (
     ("dashboard",   "Dashboard",   "view-grid-symbolic"),
@@ -95,6 +95,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         if self._css_provider is not None:
             self._css_provider.load_from_data(build_css(key).encode("utf-8"))
         hex_color = accent_hex_for(key)
+        self.top_banner.set_accent(hex_color)
+        self.main_panel.set_accent(hex_color)
         for page in (
             self.page_dashboard,
             self.page_performance,
@@ -161,25 +163,26 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
 
         split.set_sidebar(Adw.NavigationPage.new(sidebar_box, "PredatorSense"))
 
-        # ---- Clean minimal HeaderBar (no duplicated wordmark)
+        # ---- Single sleek predator-sense1 Top Banner + Notched Cyan Content Panel
         content_toolbar = Adw.ToolbarView()
-        header = Adw.HeaderBar()
-        header.add_css_class("ps-headerbar")
 
-        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        title_box.set_valign(Gtk.Align.CENTER)
-        title_box.append(make_label("Predator", "ps-header-pred"))
-        title_box.append(make_label("Sense", "ps-header-sense"))
-        self.header_page_lbl = make_label("  ·  Dashboard", "ps-muted")
-        self.header_page_lbl.set_valign(Gtk.Align.CENTER)
-        title_box.append(self.header_page_lbl)
-        header.set_title_widget(title_box)
-
+        handle = Gtk.WindowHandle()
+        self.top_banner = PredatorTopBanner(accent=accent_hex_for(None))
         refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
+        refresh_btn.add_css_class("ps-top-icon")
         refresh_btn.set_tooltip_text("Refresh telemetry")
         refresh_btn.connect("clicked", self._on_refresh_clicked)
-        header.pack_end(refresh_btn)
-        content_toolbar.add_top_bar(header)
+        self.top_banner.right_box.append(refresh_btn)
+        win_controls = Gtk.WindowControls(side=Gtk.PackType.END)
+        self.top_banner.right_box.append(win_controls)
+        handle.set_child(self.top_banner)
+        content_toolbar.add_top_bar(handle)
+
+        self.main_panel = PredatorSensePanel(accent=accent_hex_for(None))
+        self.main_panel.set_margin_top(6)
+        self.main_panel.set_margin_bottom(12)
+        self.main_panel.set_margin_start(6)
+        self.main_panel.set_margin_end(14)
 
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
@@ -207,7 +210,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.page_battery, "battery")
         self.stack.add_named(self.page_diagnostics, "diagnostics")
 
-        content_toolbar.set_content(self.stack)
+        self.main_panel.content.append(self.stack)
+        content_toolbar.set_content(self.main_panel)
         split.set_content(Adw.NavigationPage.new(content_toolbar, "Control Center"))
 
         first = self.nav_list.get_row_at_index(0)
@@ -223,7 +227,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         key = row._ps_key
         self.stack.set_visible_child_name(key)
         title = next((t for k, t, _ in NAV_ITEMS if k == key), key.title())
-        self.header_page_lbl.set_text(f"  ·  {title}")
+        self.top_banner.set_page_title(title)
         self.set_title(f"PredatorSense — {title}")
         if key == "diagnostics":
             self._poll_diagnostics()
