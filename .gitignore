@@ -20,3 +20,9 @@ __pycache__/
 # Local virtual environments
 .venv/
 venv/
+
+# Local Arch package build artifacts
+/packaging/arch/pkg/
+/packaging/arch/src/
+/packaging/arch/*.tar.gz
+/packaging/arch/*.pkg.tar.zst
