@@ -1,120 +1,189 @@
 # PredatorSense for Linux
 
-PredatorSense is a Linux userspace controller and out-of-tree kernel module for
-selected Acer Predator laptop interfaces. It is an independent community
-project and is not affiliated with Acer.
+**PredatorSense for Linux** is a native **GTK 4 + libadwaita** desktop application, CLI controller, and out-of-tree kernel module for Acer Predator laptops on **Arch Linux** (and Arch-based distributions such as CachyOS and EndeavourOS).
+
+It is an independent community project developed and maintained by **@Icael-dev**, and is not affiliated with Acer.
+
+---
 
 ## Features
 
-- Keyboard RGB and per-key lighting through the HID interface.
-- Battery health limit, selected Acer gaming settings, and lightbar controls
-  through WMI/ACPI where exposed by the firmware.
-- Command-line interface and native GTK 4 + libadwaita desktop app.
-- Read-only system diagnostics for CPU, memory, storage, network, GPU and
-  thermal sources available through standard Linux interfaces.
-- User profiles and optional systemd services for login restoration and
-  AC/battery power-profile switching.
+### Desktop Application (`predatorsense-app`)
+Seven focused pages in a responsive dark Predator-themed interface (minimum & default floating size `1020×740`):
 
-The kernel module exposes its controls under `/sys/class/predatorsense/`.
-The CLI is the canonical path for changes; the user interfaces delegate
-hardware writes to it. Monitoring and diagnostics do not write hardware
-settings.
+- **Dashboard** — Quick overview of system status, active thermal/power profile, display backlight slider, and fast controls.
+- **Performance** — Real-time TMOG-style scrolling charts and circular gauges across:
+  - **CPU**, **Memory** (RAM, virtual memory, Swap & ZRAM), **GPU** (all detected GPUs), **Network**, and **Storage** (with live USB/external hot-plug detection).
+  - **Thermals** — Compact **3×3 grid** of 9 hwmon sensor gauges (`CPU`, `GPU`, `CHASSIS`, `NVME`, `CPU PKG`, `RAM`, `WI-FI`, `CPU PEAK`, `NVME 2`), hottest-sensor history chart, and raw hwmon table.
+- **Lighting Studio** — Unified live preview and control hub:
+  - **Keyboard RGB** — Hardware EC effects, per-zone/global colors, `%` brightness, configurable timeout (including *never*).
+  - **Per-Key Designs & Animations** — 15 static designs and 15 live Python animations (including `ripple`, `scanner`, `starfield`, `heartbeat`, `ocean_wave`, `aurora_flow`, `matrix_rain`, `comet`, `fire`, `plasma`, etc.) with live speed multiplier (`0.25×–3.0×`), custom color support on monochrome animations, and real-time 15 FPS preview synced with `keyboard0/frame`.
+  - **Rear Lightbar** — Effect mode tiles with automatic color-picker gating for multicolor modes, custom color selection (including monochrome `wave`), `%` brightness, and speed (`1–10`).
+  - **Unified Scenes** — 9 synchronized keyboard + lightbar scenes (`predator-cyan`, `stealth-ice`, `cyber-mauve`, `forest`, `ocean`, `rainbow`, `red-alert`, `sunset`, `off`).
+- **Fans** — Live AeroBlade 3D RPM tachometers (with % indicators), thermal profile selector, and real **WMBH fan control** (`Auto`, `Max`, and `Manual` CPU/GPU speed sliders) when the kernel module exposes `fan_mode` / `fan_speed`.
+- **Power** — Platform profile switching (`eco`, `quiet`, `balanced`, `performance`, `turbo`, depending on firmware) and AC/battery power-source policy.
+- **Battery** — Charge health limit (`80%` / `100%`) and battery calibration control where supported by the firmware.
+- **Diagnostics** — `predatorsense doctor` checks, active power manager detection (`power-profiles-daemon`, `tuned`, `auto-cpufreq`, `system76-power`, `tlp`), PredatorSense hardware button status, and background RGB worker log.
 
-## Hardware status and safety
+### Hardware & System Integration
+- **PredatorSense hardware button** (`predatorsense-buttond` / `predatorsense-button.service`) — Read-only `hidraw` listener on USB `04f2:0117` (interface `02`) that launches or focuses the app.
+- **Passwordless permissions** (`predatorsense-perms.service` + `udev/70-predatorsense.rules`) — Grants members of the `predatorsense` group access to `/sys/class/predatorsense/` controls and the button `hidraw` node.
+- **Optional user services** — `predatorsense-restore.service` (restore saved settings on login) and `predatorsense-powerwatch.service` (auto-switch platform profile on AC/battery transitions).
+- **Single-source versioning** — All components read the version from [`VERSION`](VERSION).
 
-The driver matches hardware interfaces, not DMI model names. The current
-keyboard RGB backend implements USB HID `04f2:0117`; WMI and standard Linux
-features are exposed only when the corresponding interfaces exist. Detection
-is not proof that every operation is compatible or validated. Consult
-[the hardware support guide](docs/MODELS.md) and verify each feature before
-relying on it. Battery calibration may initiate a full discharge/recharge
-cycle. Avoid unvalidated firmware controls and do not use the project as a
-substitute for thermal safety mechanisms.
+---
 
-## Requirements
+## Hardware Status & Safety
 
-- Linux, systemd/udev, Python 3, a C toolchain, `make`, and kernel headers that
-  match the kernel being built for.
-- `python-textual` for `predatorsense tui` (optional if only using the CLI).
-- `gtk4`, `libadwaita`, `python-gobject`, and `python-cairo` for the native
-  `predatorsense app` / `predatorsense-app` desktop application.
-- On Arch Linux, install the headers package matching each target kernel; for
-  example `linux-headers` for the stock `linux` kernel. Custom kernels use
-  their own matching headers package.
+The driver matches hardware interfaces, not DMI model names:
+- **Keyboard RGB & button**: USB HID `04f2:0117` (tested on Acer Predator PH18-71 / PH16-71 family).
+- **WMI / ACPI features**: Exposed under `/sys/class/predatorsense/` only when supported by the laptop's firmware (battery limit, lightbar, gaming/WMBH fan control, platform profiles).
 
-## Install from a source checkout
+Detection does not guarantee every operation is validated on every model. Consult [`docs/MODELS.md`](docs/MODELS.md) before relying on a feature. Battery calibration may run a full discharge/recharge cycle. Never use this software as a substitute for firmware thermal protection.
 
-For a manual installation on the current kernel:
+---
+
+## Requirements (Arch Linux)
+
+- **System**: Arch Linux (or derivative), `systemd`, `udev`, `base-devel`, `dkms` (recommended), and headers matching your running kernel (e.g. `linux-headers`, `linux-cachyos-headers`, `linux-zen-headers`).
+- **Desktop app**: `python`, `gtk4`, `libadwaita`, `python-gobject`, `python-cairo`.
+
+```bash
+sudo pacman -S --needed base-devel dkms linux-headers gtk4 libadwaita python-gobject python-cairo
+```
+
+---
+
+## Installation
+
+### Full install (kernel module + userspace — recommended)
 
 ```bash
 sudo make module-install
 ```
 
-This builds and installs the kernel module and userspace files. The module
-build requires the matching kernel build tree under
-`/lib/modules/$(uname -r)/build`. For userspace-only installation, use
-`sudo make install`; this does not build the module. See
-[`docs/INSTALL.md`](docs/INSTALL.md) for Secure Boot, permissions, service
-behavior, and removal details.
+This installs userspace files, configures udev rules and `predatorsense-perms.service`, enables the hardware button listener (`predatorsense-button.service`) for the invoking user, and builds/installs the kernel module via **DKMS** (auto-rebuilds on kernel upgrades) or falls back to a manual build.
 
-The manual installer can enable the login-restore and power-watch user
-services when a user session is available. Login restore can write saved
-hardware settings. Review the saved profile and enable/disable these units
-intentionally; package installation should not silently enable them.
-
-## Usage and documentation
+Explicit targets:
 
 ```bash
-predatorsense --help
-predatorsense app
-predatorsense tui
-predatorsense diagnostics
-predatorsense doctor
+sudo make dkms-install                  # Force DKMS (/usr/src/predatorsense-<version>/)
+sudo make manual-install                # One-shot build for the current kernel only
+sudo make module-install SECUREBOOT=1   # Sign module for Secure Boot (sbctl or --mok-*)
 ```
 
-- [Installation and Secure Boot](docs/INSTALL.md)
-- [Model/feature status](docs/MODELS.md)
-- [sysfs interface](docs/sysfs.md)
-- [Monitoring and diagnostics](docs/MONITORING.md)
-- [Terminal and desktop interfaces](tui/README.md)
+### Update userspace only
 
-## Power and thermal
-
-`predatorsense power-policy` shows the per-source profile policy. Use
-`predatorsense power-policy ac <profile>` or
-`predatorsense power-policy battery <profile>` to configure it; the default is
-`balanced` on AC and `quiet` on battery. `predatorsense-powerwatch` can apply
-the corresponding profile when the power source changes, but is a separate
-optional user service. Available platform profiles depend on the laptop and
-kernel. The system monitor is read-only and does not provide manual fan PWM
-control.
-
-## Tests and development
-
-Run the unit tests from the project directory:
+After pulling new changes that only touch Python/assets (no kernel module changes):
 
 ```bash
-PYTHONPATH=cli python -m unittest discover -s tests -v
+sudo make install
 ```
 
-The kernel module is built separately through `kernel/Makefile`; a successful
-build does not establish hardware compatibility. Do not run installer or
-hardware-write commands as part of package builds.
+### Uninstall
 
-## Arch User Repository status
+```bash
+sudo make uninstall   # Removes module, DKMS entry, userspace, rules, and services
+sudo make purge       # Same as uninstall + removes ~/.config/predatorsense and ~/.cache/predatorsense
+```
 
-An AUR package is not published yet. Before adding a usable `PKGBUILD`, this
-project needs a stable public source URL and release/tag policy. The package
-should stage files with `DESTDIR`, use DKMS rather than invoking the interactive
-manual installer, leave optional services disabled, and declare the Python,
-DKMS, and kernel-header requirements. See `packaging/arch/` when the package
-recipe is added.
+See [`docs/INSTALL.md`](docs/INSTALL.md) for Secure Boot, permissions, `install.sh` flags, and service details.
+
+---
+
+## Usage
+
+```bash
+predatorsense-app               # Launch the native GTK 4 desktop app
+predatorsense app               # Same as above via CLI
+predatorsense --help            # Full CLI command reference
+predatorsense --version         # Print version from VERSION
+predatorsense diagnostics       # Print system diagnostics report
+predatorsense doctor            # Run hardware/service readiness checks
+```
+
+### Power Policy
+
+Configure automatic profile switching on AC/battery changes:
+
+```bash
+predatorsense power-policy                  # Show current policy
+predatorsense power-policy ac balanced      # Profile on AC (default: balanced)
+predatorsense power-policy battery quiet    # Profile on battery (default: quiet)
+```
+
+To apply automatically when plugging/unplugging power:
+
+```bash
+systemctl --user enable --now predatorsense-powerwatch.service
+```
+
+To restore saved hardware settings at login:
+
+```bash
+systemctl --user enable --now predatorsense-restore.service
+```
+
+---
+
+## Repository Structure
+
+| Path | Description |
+| --- | --- |
+| `app/` | Native GTK 4 + libadwaita desktop app (`window.py`, `widgets.py`, `data.py`, `button.py`, `theme.py`, `pages/`) |
+| `cli/` | Canonical `predatorsense` CLI, monitor helpers, `animations/`, `designs/`, and `keymaps/` |
+| `kernel/` | Out-of-tree `predatorsense` kernel module (`main`, `battery`, `gaming`, `dkms.conf`, `Makefile`) |
+| `tui/` | Shared Python client library (`client.py`, `tui_common.py`) used by the desktop app |
+| `assets/` | Official icons, desktop entry, banner logo, and sidebar emblem |
+| `systemd/` | System (`predatorsense-perms`) and user (`restore`, `powerwatch`, `button`) service units |
+| `udev/` | Device permissions for `/sys/class/predatorsense/` and the `hidraw` Predator button |
+| `docs/` | Detailed documentation (`INSTALL.md`, `MODELS.md`, `MONITORING.md`, `sysfs.md`) |
+| `tests/` | Unit test suite (`90` tests) |
+| `VERSION` | Single source of truth for the project version |
+
+---
+
+## Documentation
+
+- [Installation & Secure Boot](docs/INSTALL.md)
+- [Hardware & Model Support](docs/MODELS.md)
+- [sysfs Interface Reference](docs/sysfs.md)
+- [Monitoring & Diagnostics](docs/MONITORING.md)
+- [Keyboard Animations](cli/animations/README.md) · [Keyboard Designs](cli/designs/README.md) · [Unified Scenes](cli/designs/unified/README.md)
+
+---
+
+## Development & Tests
+
+Run the unit tests from the repository root:
+
+```bash
+PYTHONPATH=cli python -m unittest discover -s tests -q
+```
+
+Verify syntax of Python modules:
+
+```bash
+python -m py_compile app/*.py app/pages/*.py
+```
+
+The kernel module is built separately via `kernel/Makefile` (or DKMS via `install.sh`). A successful build does not establish hardware compatibility on untested models.
+
+---
+
+## Known Notes
+
+- Hardware `Fn + F11` / `Fn + F12` brightness keys do not adjust brightness while a live per-key Python animation is actively streaming frames (use the slider inside **Lighting Studio** instead).
+- Rear lightbar `wave` mode is monochrome on tested hardware and uses the selected RGB color.
+- Built-in EC keyboard effects do not expose a hardware speed register; live speed control (`0.25×–3.0×`) applies to per-key Python animations.
+
+---
 
 ## Maintainer & Credits
 
-Developed and maintained by **@Icael-dev**. Built with contributions from
-the Predator-Sense Linux community.
+Developed and maintained by **@Icael-dev**.  
+Built with contributions from the PredatorSense Linux community.
 
 ## License
 
-GPL-2.0-only. See the `LICENSE` file.
+`GPL-2.0-only`. See [`LICENSE`](LICENSE).
