@@ -662,7 +662,7 @@ def _resolve_key_cell(label: str, ku_x: float, keymap: dict[str, int]) -> int | 
 class KeyboardPreview(Gtk.DrawingArea):
     """Live animated backlit keyboard preview using the real Predator PH16-71 layout."""
 
-    def __init__(self, *, height: int = 224, show_lightbar: bool = True):
+    def __init__(self, *, height: int = 224, show_lightbar: bool = True, frame_reader=None):
         super().__init__()
         self._kb_mode = "static"
         self._kb_color = "#00b0c8"
@@ -671,6 +671,8 @@ class KeyboardPreview(Gtk.DrawingArea):
         self._lb_color = "#00b0c8"
         self._lb_bright = 180
         self._show_lightbar = show_lightbar
+        self._frame_reader = frame_reader
+        self._live_follow = False
         self._perkey_frame: bytes | None = None
         self._keymap: dict[str, int] = {}
         self._phase = 0.0
@@ -692,10 +694,22 @@ class KeyboardPreview(Gtk.DrawingArea):
             self._timer_id = 0
 
     def _tick(self) -> bool:
-        if self._playing and self._kb_mode not in ("off", "static", "perkey"):
+        if not self._playing:
+            return True
+        if self._kb_mode == "perkey":
+            if self._live_follow and self._frame_reader is not None:
+                raw = self._frame_reader()
+                if raw is not None and raw != self._perkey_frame:
+                    self._perkey_frame = raw
+                    self.queue_draw()
+            return True
+        if self._kb_mode not in ("off", "static"):
             self._phase = (self._phase + 0.09) % (2.0 * math.pi)
             self.queue_draw()
         return True
+
+    def set_live_follow(self, enabled: bool) -> None:
+        self._live_follow = bool(enabled)
 
     def set_playing(self, playing: bool) -> None:
         self._playing = playing
@@ -772,8 +786,37 @@ class KeyboardPreview(Gtk.DrawingArea):
         kr, kg, kb, _ = hex_to_rgba(self._kb_color)
         base_int = 0.0 if self._kb_mode == "off" else max(0.10, self._kb_bright / 255.0)
         mode = self._kb_mode.lower()
-        is_rainbow = mode in ("rainbow", "neon", "aura", "snake", "meteor")
-        is_breath = mode in ("breathing", "breath", "pulse", "explosion")
+        is_rainbow = mode == "rainbow"
+        is_breath = mode in ("breathing", "breath", "pulse")
+
+        # Precompute neon uniform hue so every key shares the exact same color.
+        neon_r = 0.5 + 0.5 * math.sin(self._phase * 0.55)
+        neon_g = 0.5 + 0.5 * math.sin(self._phase * 0.55 + 2.094)
+        neon_b = 0.5 + 0.5 * math.sin(self._phase * 0.55 + 4.188)
+
+        # Precompute deterministic explosion burst centers & radii (3 staggered waves).
+        burst_spots = (
+            (0.24, 0.50), (0.58, 0.38), (0.82, 0.62), (0.40, 0.68), (0.16, 0.30),
+        )
+        bursts: list[tuple[float, float, float, float]] = []
+        if mode == "explosion":
+            t_norm = self._phase / (2.0 * math.pi)  # 0..1 continuous cycle
+            for k in range(3):
+                age = (t_norm * 2.0 + k * 0.333) % 1.0
+                cycle_idx = int((t_norm * 2.0 + k * 0.333))
+                bx, by = burst_spots[(cycle_idx * 2 + k) % len(burst_spots)]
+                radius = age * 0.52
+                fade = (1.0 - age) ** 1.35
+                bursts.append((bx, by, radius, fade))
+
+        # Precompute meteor fireball position (streaking diagonally across the board).
+        meteor_t = (self._phase / (2.0 * math.pi) * 2.4) % 1.0
+        meteor_x = -0.15 + meteor_t * 1.35
+        meteor_y = 0.18 + meteor_t * 0.64
+
+        # Precompute aura drifting sticky halo center.
+        aura_x = 0.50 + 0.28 * math.sin(self._phase * 0.45)
+        aura_y = 0.50 + 0.20 * math.sin(self._phase * 0.30 + 1.1)
 
         cr.select_font_face("Sans", 0, 0)
         cx_u = _PREDATOR_LAYOUT_W * 0.5
@@ -805,6 +848,55 @@ class KeyboardPreview(Gtk.DrawingArea):
                 cg_c = 0.5 + 0.5 * math.sin(ph + 2.094)
                 cb_c = 0.5 + 0.5 * math.sin(ph + 4.188)
                 intensity = base_int
+            elif mode == "neon":
+                cr_c, cg_c, cb_c = neon_r, neon_g, neon_b
+                intensity = base_int
+            elif mode == "meteor":
+                # Directional fireball: bright hot head + fading trailing tail along same line.
+                dx = meteor_x - nx
+                dy = (meteor_y - ny) * 0.55
+                dist_line = math.hypot(dx, dy)
+                if -0.02 <= dx <= 0.34 and abs(dy) < 0.22:
+                    trail = max(0.0, 1.0 - max(0.0, dx) / 0.34)
+                    cross = max(0.0, 1.0 - abs(dy) / 0.22)
+                    head_boost = 1.0 if dist_line < 0.08 else 0.0
+                    glow = (trail ** 1.6) * (cross ** 1.3)
+                    cr_c = min(1.0, kr + 0.45 * head_boost)
+                    cg_c = min(1.0, kg + 0.45 * head_boost)
+                    cb_c = min(1.0, kb + 0.45 * head_boost)
+                    intensity = base_int * (0.08 + 0.92 * min(1.0, glow + 0.45 * head_boost))
+                else:
+                    cr_c, cg_c, cb_c = kr, kg, kb
+                    intensity = base_int * 0.08
+            elif mode == "explosion":
+                # Expanding radial burst rings from auto-firing key centers.
+                energy = 0.0
+                for bx, by, rad, fade in bursts:
+                    d = math.hypot(nx - bx, (ny - by) * 0.55)
+                    ring = max(0.0, 1.0 - abs(d - rad) / 0.10)
+                    energy = max(energy, (ring ** 1.8) * fade)
+                cr_c = min(1.0, kr + 0.35 * energy)
+                cg_c = min(1.0, kg + 0.35 * energy)
+                cb_c = min(1.0, kb + 0.35 * energy)
+                intensity = base_int * (0.08 + 0.92 * min(1.0, energy))
+            elif mode == "aura":
+                # Sticky glowing radial area around a held key cluster.
+                d = math.hypot(nx - aura_x, (ny - aura_y) * 0.55)
+                pool = max(0.0, 1.0 - d / 0.30)
+                pulse_a = 0.85 + 0.15 * math.sin(self._phase * 1.4)
+                glow = (pool ** 1.7) * pulse_a
+                cr_c, cg_c, cb_c = kr, kg, kb
+                intensity = base_int * (0.10 + 0.90 * glow)
+            elif mode == "snake":
+                # Single-color traveling wave row-by-row (serpentine order).
+                row_idx = int(min(5, max(0, ku_y)))
+                pos_x = nx if row_idx % 2 == 0 else (1.0 - nx)
+                linear_pos = (row_idx + pos_x) / 6.0
+                head_pos = (self._phase / (2.0 * math.pi)) % 1.0
+                delta = (head_pos - linear_pos) % 1.0
+                trail = max(0.0, 1.0 - delta / 0.24) if delta < 0.24 else 0.0
+                cr_c, cg_c, cb_c = kr, kg, kb
+                intensity = base_int * (0.08 + 0.92 * (trail ** 1.5))
             elif mode == "ripple":
                 dist = math.hypot((ku_x + ku_w * 0.5) - cx_u, (ku_y + ku_h * 0.5) - cy_u)
                 ring = 0.5 + 0.5 * math.sin(dist * 0.9 - self._phase * 2.2)

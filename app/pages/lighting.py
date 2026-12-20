@@ -26,7 +26,7 @@ from app.widgets import (
 )
 
 _HIDDEN_EFFECTS = frozenset({"off", "perkey"})
-_MULTICOLOR_EFFECTS = frozenset({"rainbow"})
+_MULTICOLOR_EFFECTS = frozenset({"rainbow", "neon"})
 
 _EFFECT_ICONS: dict[str, str] = {
     "off": "⏻",
@@ -315,7 +315,9 @@ class LightingPage(Gtk.ScrolledWindow):
         phdr.append(play_btn)
         prev_card.append(phdr)
 
-        self.kb_preview = KeyboardPreview(height=256, show_lightbar=False)
+        self.kb_preview = KeyboardPreview(
+            height=256, show_lightbar=False, frame_reader=self._read_live_frame
+        )
         prev_card.append(self.kb_preview)
 
         # Shared settings affecting Effects, Designs & Animations
@@ -636,7 +638,9 @@ class LightingPage(Gtk.ScrolledWindow):
 
         sync_card = make_card("ps-card-flat", spacing=10)
         sync_card.append(make_label("SYNCHRONIZED PREVIEW (KEYBOARD + LIGHTBAR)", "ps-section-title"))
-        self.uni_kb_preview = KeyboardPreview(height=210, show_lightbar=False)
+        self.uni_kb_preview = KeyboardPreview(
+            height=210, show_lightbar=False, frame_reader=self._read_live_frame
+        )
         self.uni_lb_preview = LightbarPreview(height=74)
         sync_card.append(self.uni_kb_preview)
         sync_card.append(self.uni_lb_preview)
@@ -708,8 +712,21 @@ class LightingPage(Gtk.ScrolledWindow):
         except OSError:
             pass
 
+    def _read_live_frame(self) -> bytes | None:
+        if self.client is None:
+            return None
+        try:
+            raw = (self.client.dev / "frame").read_bytes()
+            if len(raw) >= 3 and len(raw) % 3 == 0:
+                return raw
+        except OSError:
+            pass
+        return None
+
     def _on_effect_clicked(self, _btn, mode: str) -> None:
         self._preview_follow_live = False
+        self.kb_preview.set_live_follow(False)
+        self.uni_kb_preview.set_live_follow(False)
         self._selected_kb_mode = mode
         for m, b in self._effect_btns.items():
             (b.add_css_class if m == mode else b.remove_css_class)("active")
@@ -718,6 +735,8 @@ class LightingPage(Gtk.ScrolledWindow):
 
     def _on_kb_swatch(self, hex_color: str) -> None:
         self._preview_follow_live = False
+        self.kb_preview.set_live_follow(False)
+        self.uni_kb_preview.set_live_follow(False)
         self.kb_color_entry.set_text(hex_color)
         self._sync_preview()
 
@@ -800,17 +819,17 @@ class LightingPage(Gtk.ScrolledWindow):
         kb_live = snap.get("kb_live") or {}
         live_mode = (kb_live.get("mode") or "").lower()
         live_frame = kb_live.get("frame")
-        if live_mode and (self._preview_follow_live or live_mode == "perkey"):
+        if live_mode and self._preview_follow_live:
             live_col = parse_color(str(kb_live.get("color") or "")) or self._accent
             live_b = kb_live.get("brightness")
             kb_b = int(live_b) if live_b is not None else int(self.kb_brightness.get_value())
-            self.kb_preview.set_perkey_frame(live_frame if live_mode == "perkey" else None, self._keymap)
-            self.uni_kb_preview.set_perkey_frame(live_frame if live_mode == "perkey" else None, self._keymap)
+            is_perkey = live_mode == "perkey"
+            self.kb_preview.set_live_follow(is_perkey)
+            self.uni_kb_preview.set_live_follow(is_perkey)
+            self.kb_preview.set_perkey_frame(live_frame if is_perkey else None, self._keymap)
+            self.uni_kb_preview.set_perkey_frame(live_frame if is_perkey else None, self._keymap)
             self.kb_preview.set_state(kb_mode=live_mode, kb_color=live_col, kb_bright=kb_b)
             self.uni_kb_preview.set_state(kb_mode=live_mode, kb_color=live_col, kb_bright=kb_b)
-            if live_mode == "perkey":
-                self.kb_preview.queue_draw()
-                self.uni_kb_preview.queue_draw()
 
         bg = snap.get("bg_status") or {}
         running = bool(bg.get("running"))
