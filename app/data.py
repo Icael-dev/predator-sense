@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import re
 import shutil
 import subprocess
@@ -28,7 +29,9 @@ from predatorsense_monitor import (
 from tui_common import POWER_LABELS, parse_color
 
 GAMING_SYSFS = Path("/sys/class/predatorsense/gaming0")
+KEYBOARD_SYSFS = Path("/sys/class/predatorsense/keyboard0")
 BACKLIGHT_SYSFS = Path("/sys/class/backlight")
+KEYMAP_PATH = Path(os.path.expanduser("~")) / ".config" / "predatorsense" / "keymap.json"
 BG_LOG_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.log"
 BG_PID_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.pid"
 
@@ -816,6 +819,50 @@ def format_battery_capacity(info: dict[str, Any]) -> tuple[str, str, float | Non
     return "Unavailable", "Unavailable", None
 
 
+def read_keymap(path: Path = KEYMAP_PATH) -> dict[str, int]:
+    """Read key-name -> cell-index mapping (lowercased keys) from keymap.json."""
+    if path.is_symlink() or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    raw_keys = data.get("keys") if isinstance(data, dict) else None
+    if not isinstance(raw_keys, dict):
+        return {}
+    out: dict[str, int] = {}
+    for k, v in raw_keys.items():
+        if isinstance(k, str):
+            try:
+                out[k.lower()] = int(v)
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def read_kb_live_state(kb_sysfs: Path = KEYBOARD_SYSFS) -> dict[str, Any]:
+    """Read live keyboard mode, color, brightness, and raw per-key frame bytes."""
+    if not kb_sysfs.is_dir():
+        return {}
+    mode = _read_text(kb_sysfs / "mode")
+    color = _read_text(kb_sysfs / "color")
+    bright = _read_int(kb_sysfs / "brightness")
+    frame: bytes | None = None
+    if mode == "perkey":
+        try:
+            raw = (kb_sysfs / "frame").read_bytes()
+            if len(raw) >= 3 and len(raw) % 3 == 0:
+                frame = raw
+        except OSError:
+            pass
+    return {
+        "mode": mode,
+        "color": color,
+        "brightness": bright,
+        "frame": frame,
+    }
+
+
 def read_gaming_misc() -> dict[str, int | None]:
     """Read WMBH gaming misc toggles (lcd_overdrive, boot_sound) if exposed."""
     out: dict[str, int | None] = {}
@@ -917,6 +964,7 @@ def collect_snapshot(
         "storage_detail": storage_tracker.read() if storage_tracker is not None else {},
         "net_detail": net_tracker.read() if net_tracker is not None else [],
         "hwmon_temps": read_all_hwmon_temps(),
+        "kb_live": read_kb_live_state(),
     }
 
 
@@ -945,6 +993,8 @@ __all__ = [
     "read_bg_log",
     "read_bg_status",
     "read_gaming_misc",
+    "read_kb_live_state",
+    "read_keymap",
     "read_loadavg",
     "read_memory_details",
     "set_backlight_percent",

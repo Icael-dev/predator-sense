@@ -609,6 +609,56 @@ _PREDATOR_LAYOUT_W = 19.35
 _PREDATOR_LAYOUT_H = 5.78
 
 
+_KEY_LABEL_TO_KEYMAP: dict[str, tuple[str, ...]] = {
+    "Bksp": ("backspace",),
+    "Caps": ("capslock",),
+    "Enter": ("return", "enter"),
+    "Ent": ("numenter", "enter"),
+    "Num": ("numlk", "numlock"),
+    "⏮": ("backward",),
+    "⏯": ("playpause",),
+    "⏭": ("forward",),
+    "⏻": ("power",),
+    "⟠": ("predator",),
+    "Win": ("windows", "super"),
+    "Menu": ("options", "menu"),
+    "↑": ("up",),
+    "↓": ("down",),
+    "←": ("left",),
+    "→": ("right",),
+    "": ("space",),
+}
+
+
+def _resolve_key_cell(label: str, ku_x: float, keymap: dict[str, int]) -> int | None:
+    """Map a drawn key label + horizontal position to its keymap cell index."""
+    if not keymap:
+        return None
+    # Disambiguate left/right modifiers and numpad keys by horizontal position.
+    if label == "Shift":
+        return keymap.get("rshift" if ku_x > 8.0 else "lshift")
+    if label == "Alt":
+        return keymap.get("ralt" if ku_x > 6.0 else "lalt")
+    if label == "Ctrl":
+        return keymap.get("rctrl" if ku_x > 6.0 else "ctrl")
+    if ku_x >= 15.0:
+        num_map = {
+            "/": "num/", ".": "num.", "0": "num0", "1": "num1", "2": "num2",
+            "3": "num3", "4": "num4", "5": "num5", "6": "num6", "7": "num7",
+            "8": "num8", "9": "num9", "*": "*", "-": "-", "+": "+",
+        }
+        cand = num_map.get(label)
+        if cand and cand in keymap:
+            return keymap[cand]
+    low = label.lower()
+    if low in keymap:
+        return keymap[low]
+    for alias in _KEY_LABEL_TO_KEYMAP.get(label, ()):
+        if alias in keymap:
+            return keymap[alias]
+    return None
+
+
 class KeyboardPreview(Gtk.DrawingArea):
     """Live animated backlit keyboard preview using the real Predator PH16-71 layout."""
 
@@ -621,6 +671,8 @@ class KeyboardPreview(Gtk.DrawingArea):
         self._lb_color = "#00b0c8"
         self._lb_bright = 180
         self._show_lightbar = show_lightbar
+        self._perkey_frame: bytes | None = None
+        self._keymap: dict[str, int] = {}
         self._phase = 0.0
         self._playing = True
         self._timer_id = 0
@@ -640,13 +692,19 @@ class KeyboardPreview(Gtk.DrawingArea):
             self._timer_id = 0
 
     def _tick(self) -> bool:
-        if self._playing and self._kb_mode not in ("off", "static"):
+        if self._playing and self._kb_mode not in ("off", "static", "perkey"):
             self._phase = (self._phase + 0.09) % (2.0 * math.pi)
             self.queue_draw()
         return True
 
     def set_playing(self, playing: bool) -> None:
         self._playing = playing
+
+    def set_perkey_frame(self, frame: bytes | None, keymap: dict[str, int] | None = None) -> None:
+        self._perkey_frame = frame
+        if keymap is not None:
+            self._keymap = keymap
+        self.queue_draw()
 
     def set_state(
         self,
@@ -729,7 +787,19 @@ class KeyboardPreview(Gtk.DrawingArea):
             nx = (ku_x + ku_w * 0.5) / _PREDATOR_LAYOUT_W
             ny = (ku_y + ku_h * 0.5) / _PREDATOR_LAYOUT_H
 
-            if is_rainbow:
+            if mode == "perkey" and self._perkey_frame is not None:
+                n_cells = len(self._perkey_frame) // 3
+                cell = _resolve_key_cell(label, ku_x, self._keymap)
+                if cell is None:
+                    cell = min(n_cells - 1, max(0, int(round(nx * (n_cells - 1)))))
+                if 0 <= cell < n_cells:
+                    cr_c = self._perkey_frame[cell * 3 + 0] / 255.0
+                    cg_c = self._perkey_frame[cell * 3 + 1] / 255.0
+                    cb_c = self._perkey_frame[cell * 3 + 2] / 255.0
+                else:
+                    cr_c, cg_c, cb_c = kr, kg, kb
+                intensity = base_int * max(0.0, max(cr_c, cg_c, cb_c))
+            elif is_rainbow:
                 ph = nx * 2.0 * math.pi - self._phase
                 cr_c = 0.5 + 0.5 * math.sin(ph)
                 cg_c = 0.5 + 0.5 * math.sin(ph + 2.094)
@@ -810,6 +880,7 @@ class LightbarPreview(Gtk.DrawingArea):
         self._mode = "static"
         self._color = "#00b0c8"
         self._bright = 200
+        self._speed = 5
         self._phase = 0.0
         self._playing = True
         self._timer_id = 0
@@ -821,7 +892,7 @@ class LightbarPreview(Gtk.DrawingArea):
 
     def _on_map(self, _w) -> None:
         if self._timer_id == 0:
-            self._timer_id = GLib.timeout_add(66, self._tick)
+            self._timer_id = GLib.timeout_add(50, self._tick)
 
     def _on_unmap(self, _w) -> None:
         if self._timer_id != 0:
@@ -830,20 +901,30 @@ class LightbarPreview(Gtk.DrawingArea):
 
     def _tick(self) -> bool:
         if self._playing and self._mode not in ("off", "static"):
-            self._phase = (self._phase + 0.08) % (2.0 * math.pi)
+            step = 0.02 + (max(1, min(10, self._speed)) / 10.0) * 0.22
+            self._phase = (self._phase + step) % (2.0 * math.pi)
             self.queue_draw()
         return True
 
     def set_playing(self, playing: bool) -> None:
         self._playing = playing
 
-    def set_state(self, *, mode: str | None = None, color: str | None = None, brightness: int | None = None) -> None:
+    def set_state(
+        self,
+        *,
+        mode: str | None = None,
+        color: str | None = None,
+        brightness: int | None = None,
+        speed: int | None = None,
+    ) -> None:
         if mode is not None:
             self._mode = mode
         if color is not None:
             self._color = color
         if brightness is not None:
             self._bright = max(0, min(255, brightness))
+        if speed is not None:
+            self._speed = max(1, min(10, int(speed)))
         self.queue_draw()
 
     def _draw(self, _area, cr, width: int, height: int) -> None:

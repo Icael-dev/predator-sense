@@ -278,6 +278,27 @@ class AppDataTests(unittest.TestCase):
             self.assertEqual(labels["Package id 0"], 55.0)
             self.assertEqual(labels["Peak Core (2 cores)"], 60.0)
 
+    def test_read_keymap_and_kb_live_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            km = root / "keymap.json"
+            km.write_text('{"keys": {"Ctrl": 0, "LShift": 1, "RShift": 85, "Num0": 108, "A": 20}}')
+            parsed = app_data.read_keymap(km)
+            self.assertEqual(parsed["lshift"], 1)
+            self.assertEqual(parsed["rshift"], 85)
+            self.assertEqual(parsed["num0"], 108)
+
+            kb = root / "keyboard0"
+            kb.mkdir()
+            (kb / "mode").write_text("perkey\n")
+            (kb / "color").write_text("#00b0c8\n")
+            (kb / "brightness").write_text("200\n")
+            (kb / "frame").write_bytes(bytes([10, 20, 30]) * 128)
+            live = app_data.read_kb_live_state(kb)
+            self.assertEqual(live["mode"], "perkey")
+            self.assertEqual(live["brightness"], 200)
+            self.assertEqual(len(live["frame"]), 384)
+
 
 if __name__ == "__main__":
     unittest.main()

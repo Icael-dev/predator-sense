@@ -31,6 +31,7 @@ from app.data import (
 from app.pages.battery import BatteryPage
 from app.pages.dashboard import DashboardPage
 from app.pages.diagnostics import DiagnosticsPage
+from app.pages.fans import FansPage
 from app.pages.lighting import LightingPage
 from app.pages.performance import PerformancePage
 from app.pages.power import PowerPage
@@ -42,6 +43,7 @@ NAV_ITEMS = (
     ("performance", "Performance", "utilities-system-monitor-symbolic"),
     ("lighting",    "Lighting",    "display-brightness-symbolic"),
     ("power",       "Power",       "power-profile-performance-symbolic"),
+    ("fans",        "Fans",        "weather-windy-symbolic"),
     ("battery",     "Battery",     "battery-level-80-symbolic"),
     ("diagnostics", "Diagnostics", "dialog-information-symbolic"),
 )
@@ -107,6 +109,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
             self.page_performance,
             self.page_lighting,
             self.page_power,
+            self.page_fans,
             self.page_battery,
             self.page_diagnostics,
         ):
@@ -205,6 +208,12 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.page_performance = PerformancePage()
         self.page_lighting = LightingPage(self.client, self._run_action, self._toast)
         self.page_power = PowerPage(self.client, self._run_action)
+        self.page_fans = FansPage(
+            on_set_profile=(
+                (lambda p: self._run_action(f"profile {p}", lambda: self.client.set_power_profile(p)))
+                if self.client else None
+            )
+        )
         self.page_battery = BatteryPage(self.client, self._run_action, self)
         self.page_diagnostics = DiagnosticsPage(self._poll_diagnostics)
 
@@ -212,6 +221,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.page_performance, "performance")
         self.stack.add_named(self.page_lighting, "lighting")
         self.stack.add_named(self.page_power, "power")
+        self.stack.add_named(self.page_fans, "fans")
         self.stack.add_named(self.page_battery, "battery")
         self.stack.add_named(self.page_diagnostics, "diagnostics")
 
@@ -330,6 +340,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         )
         self.page_lighting.update_snapshot(snap)
         self.page_power.update_snapshot(snap)
+        self.page_fans.update_snapshot(snap)
         self.page_battery.update_snapshot(snap)
         return False
 

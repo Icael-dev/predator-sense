@@ -13,7 +13,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk
 
-from app.data import POWER_LABELS, PredatorSenseClient, parse_color
+from app.data import POWER_LABELS, PredatorSenseClient, parse_color, read_keymap
 from app.theme import PROFILE_ACCENTS
 from app.widgets import (
     FacetedCard,
@@ -169,6 +169,8 @@ class LightingPage(Gtk.ScrolledWindow):
         self._tab_btns: dict[str, Gtk.Button] = {}
         self._anim_running = False
         self._syncing_kb_bright = False
+        self._keymap = read_keymap()
+        self._preview_follow_live = True
 
         raw_modes = (
             self.client.available_modes()
@@ -423,6 +425,11 @@ class LightingPage(Gtk.ScrolledWindow):
 
         self.kb_color_hint = make_label("", "ps-muted", wrap=True)
         self.kb_color_card.append(self.kb_color_hint)
+        self.kb_color_card.append(make_label(
+            "Note: keyboard EC effects have no hardware speed knob; "
+            "speed (1–10) is available in the Rear Lightbar tab.",
+            "ps-muted", wrap=True,
+        ))
 
         sync_btn = Gtk.Button(label="Copy Color → Lightbar")
         sync_btn.add_css_class("ps-btn-chip")
@@ -455,12 +462,15 @@ class LightingPage(Gtk.ScrolledWindow):
             btn.add_css_class("ps-btn-chip")
             btn.connect(
                 "clicked",
-                lambda _b, n=name: self._run_action(
-                    f"design {n}",
-                    lambda: self.client.rgb_design(
-                        n,
-                        brightness=int(self.kb_brightness.get_value()),
-                        timeout=self._effective_timeout(),
+                lambda _b, n=name: (
+                    setattr(self, "_preview_follow_live", True),
+                    self._run_action(
+                        f"design {n}",
+                        lambda: self.client.rgb_design(
+                            n,
+                            brightness=int(self.kb_brightness.get_value()),
+                            timeout=self._effective_timeout(),
+                        ),
                     ),
                 ),
             )
@@ -487,12 +497,15 @@ class LightingPage(Gtk.ScrolledWindow):
             btn.add_css_class("ps-btn-chip")
             btn.connect(
                 "clicked",
-                lambda _b, n=name: self._run_action(
-                    f"animation {n}",
-                    lambda: self.client.rgb_animate(
-                        n,
-                        brightness=int(self.kb_brightness.get_value()),
-                        timeout=self._effective_timeout(),
+                lambda _b, n=name: (
+                    setattr(self, "_preview_follow_live", True),
+                    self._run_action(
+                        f"animation {n}",
+                        lambda: self.client.rgb_animate(
+                            n,
+                            brightness=int(self.kb_brightness.get_value()),
+                            timeout=self._effective_timeout(),
+                        ),
                     ),
                 ),
             )
@@ -549,12 +562,14 @@ class LightingPage(Gtk.ScrolledWindow):
             self.lb_brightness.set_value(180)
         self.lb_brightness.connect("value-changed", lambda _s: self._sync_preview())
 
-        self.lb_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
+        self.lb_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 10, 1)
         self.lb_speed.set_draw_value(True)
+        self.lb_speed.set_digits(0)
         try:
-            self.lb_speed.set_value(max(0, min(255, int(cur_lb.get("speed", 5)))))
+            self.lb_speed.set_value(max(1, min(10, int(cur_lb.get("speed", 5)))))
         except (TypeError, ValueError):
             self.lb_speed.set_value(5)
+        self.lb_speed.connect("value-changed", lambda _s: self._sync_preview())
 
         ctrl_card.append(self._make_swatch_bar(self._on_lb_swatch))
 
@@ -565,7 +580,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self._control_row(left_col, "Mode", self.lb_mode_dd)
         self._control_row(left_col, "Color", lb_color_row)
         self._control_row(right_col, "Brightness", self.lb_brightness)
-        self._control_row(right_col, "Speed", self.lb_speed)
+        self._control_row(right_col, "Speed (1–10)", self.lb_speed)
         grid.attach(left_col, 0, 0, 1, 1)
         grid.attach(right_col, 1, 0, 1, 1)
         ctrl_card.append(grid)
@@ -668,6 +683,7 @@ class LightingPage(Gtk.ScrolledWindow):
             pass
 
     def _on_effect_clicked(self, _btn, mode: str) -> None:
+        self._preview_follow_live = False
         self._selected_kb_mode = mode
         for m, b in self._effect_btns.items():
             (b.add_css_class if m == mode else b.remove_css_class)("active")
@@ -675,6 +691,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self._sync_preview()
 
     def _on_kb_swatch(self, hex_color: str) -> None:
+        self._preview_follow_live = False
         self.kb_color_entry.set_text(hex_color)
         self._sync_preview()
 
@@ -694,16 +711,18 @@ class LightingPage(Gtk.ScrolledWindow):
         lb_col = parse_color(self.lb_color_entry.get_text()) or self._accent
         kb_b = int(self.kb_brightness.get_value())
         lb_b = int(self.lb_brightness.get_value())
+        lb_s = max(1, min(10, int(round(self.lb_speed.get_value()))))
         lb_mode = self.lb_modes[self.lb_mode_dd.get_selected()] if self.lb_modes else "static"
 
         self.kb_preview.set_state(kb_mode=self._selected_kb_mode, kb_color=kb_col, kb_bright=kb_b)
-        self.lb_preview.set_state(mode=lb_mode, color=lb_col, brightness=lb_b)
+        self.lb_preview.set_state(mode=lb_mode, color=lb_col, brightness=lb_b, speed=lb_s)
         self.uni_kb_preview.set_state(kb_mode=self._selected_kb_mode, kb_color=kb_col, kb_bright=kb_b)
-        self.uni_lb_preview.set_state(mode=lb_mode, color=lb_col, brightness=lb_b)
+        self.uni_lb_preview.set_state(mode=lb_mode, color=lb_col, brightness=lb_b, speed=lb_s)
 
     def _on_apply_keyboard(self, _btn) -> None:
         if self.client is None:
             return
+        self._preview_follow_live = True
         mode = self._selected_kb_mode
         bright = int(self.kb_brightness.get_value())
         timeout = self._effective_timeout()
@@ -750,6 +769,22 @@ class LightingPage(Gtk.ScrolledWindow):
         profile = snap.get("profile")
         for pkey, lbl in self._mode_pills.items():
             lbl.set_opacity(1.0 if pkey == profile else 0.36)
+
+        # Sync KeyboardPreview to real hardware state (including real per-key RGB frame!)
+        kb_live = snap.get("kb_live") or {}
+        live_mode = (kb_live.get("mode") or "").lower()
+        live_frame = kb_live.get("frame")
+        if live_mode and (self._preview_follow_live or live_mode == "perkey"):
+            live_col = parse_color(str(kb_live.get("color") or "")) or self._accent
+            live_b = kb_live.get("brightness")
+            kb_b = int(live_b) if live_b is not None else int(self.kb_brightness.get_value())
+            self.kb_preview.set_perkey_frame(live_frame if live_mode == "perkey" else None, self._keymap)
+            self.uni_kb_preview.set_perkey_frame(live_frame if live_mode == "perkey" else None, self._keymap)
+            self.kb_preview.set_state(kb_mode=live_mode, kb_color=live_col, kb_bright=kb_b)
+            self.uni_kb_preview.set_state(kb_mode=live_mode, kb_color=live_col, kb_bright=kb_b)
+            if live_mode == "perkey":
+                self.kb_preview.queue_draw()
+                self.uni_kb_preview.queue_draw()
 
         bg = snap.get("bg_status") or {}
         running = bool(bg.get("running"))

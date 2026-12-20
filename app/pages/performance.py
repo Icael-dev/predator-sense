@@ -185,6 +185,21 @@ class PerformancePage(Gtk.Box):
     # -------------------------------------------------------------- Memory / Virtual / Swap / ZRAM
     def _build_memory(self) -> None:
         box = self._pane("memory", "Memory & Virtual", "Physical RAM, page cache, committed virtual memory, swap & ZRAM.")
+
+        # 3 Circular LED gauges for RAM, ZRAM, and Swap
+        gauges_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
+        gauges_grid.set_column_homogeneous(True)
+        self.mem_gauge_ram = CircularGauge("RAM", "%", accent="#a78bfa", size=146)
+        self.mem_gauge_zram = CircularGauge("ZRAM", "%", accent="#00b0c8", size=146)
+        self.mem_gauge_swap = CircularGauge("SWAP", "%", accent="#fb923c", size=146)
+        for idx, gauge in enumerate((self.mem_gauge_ram, self.mem_gauge_zram, self.mem_gauge_swap)):
+            gc = make_card("ps-card-flat", spacing=4)
+            gauge.set_halign(Gtk.Align.CENTER)
+            gauge.set_valign(Gtk.Align.CENTER)
+            gc.append(gauge)
+            gauges_grid.attach(gc, idx, 0, 1, 1)
+        box.append(gauges_grid)
+
         card = make_card("ps-card-flat", spacing=6)
         self.mem_chart = SparkChart(
             "Memory Usage",
@@ -193,7 +208,7 @@ class PerformancePage(Gtk.Box):
             primary_label="RAM",
             secondary_label="Swap",
             unit="%",
-            height=205,
+            height=188,
         )
         card.append(self.mem_chart)
         box.append(card)
@@ -467,6 +482,29 @@ class PerformancePage(Gtk.Box):
         else:
             self._row_subs["memory"].set_text("Unavailable")
         self.mem_chart.set_data(self._mem_hist, secondary=self._swap_hist)
+
+        ram_sub = (
+            f"{format_bytes(mem_d.get('used_bytes'))} / {format_bytes(mem_d.get('total_bytes'))}"
+            if mem_d.get("total_bytes") else ""
+        )
+        self.mem_gauge_ram.set_value(mem_pct, ram_sub)
+
+        zram_info = mem_d.get("zram")
+        zram_sw = next((s for s in (mem_d.get("swaps") or []) if "zram" in s["name"]), None)
+        if zram_sw and zram_sw["size_bytes"] > 0:
+            z_pct = 100.0 * zram_sw["used_bytes"] / zram_sw["size_bytes"]
+            z_sub = f"{format_bytes(zram_sw['used_bytes'])} / {format_bytes(zram_sw['size_bytes'])}"
+            if zram_info and zram_info.get("ratio"):
+                z_sub += f" ({zram_info['ratio']:.1f}×)"
+            self.mem_gauge_zram.set_value(z_pct, z_sub)
+        elif zram_info:
+            self.mem_gauge_zram.set_value(0.0, zram_info.get("algorithm", ""))
+        else:
+            self.mem_gauge_zram.set_value(None, "Not active")
+
+        st_tot_g, st_used_g = mem_d.get("swap_total_bytes"), mem_d.get("swap_used_bytes")
+        swap_sub = f"{format_bytes(st_used_g)} / {format_bytes(st_tot_g)}" if st_tot_g else "No swap"
+        self.mem_gauge_swap.set_value(swap_pct if st_tot_g else None, swap_sub)
         self._mem_kv["used"].set_text(format_bytes(mem_d.get("used_bytes")))
         self._mem_kv["avail"].set_text(format_bytes(mem_d.get("available_bytes")))
         self._mem_kv["total"].set_text(format_bytes(mem_d.get("total_bytes")))
