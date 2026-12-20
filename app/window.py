@@ -210,6 +210,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         footer.append(div)
         footer.append(make_label(self.device_name, "ps-muted", wrap=True))
         footer.append(make_label(f"v{self.version} · Arch Linux", "ps-muted"))
+        footer.append(make_label("by @Icael-dev", "ps-muted"))
         sidebar_box.append(footer)
 
         self._first_nav_row = first_selectable

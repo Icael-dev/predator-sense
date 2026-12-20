@@ -9,7 +9,7 @@ project and is not affiliated with Acer.
 - Keyboard RGB and per-key lighting through the HID interface.
 - Battery health limit, selected Acer gaming settings, and lightbar controls
   through WMI/ACPI where exposed by the firmware.
-- Command-line interface, Textual terminal UI, and optional GTK 4 desktop UI.
+- Command-line interface and native GTK 4 + libadwaita desktop app.
 - Read-only system diagnostics for CPU, memory, storage, network, GPU and
   thermal sources available through standard Linux interfaces.
 - User profiles and optional systemd services for login restoration and
@@ -109,6 +109,11 @@ should stage files with `DESTDIR`, use DKMS rather than invoking the interactive
 manual installer, leave optional services disabled, and declare the Python,
 DKMS, and kernel-header requirements. See `packaging/arch/` when the package
 recipe is added.
+
+## Maintainer & Credits
+
+Developed and maintained by **@Icael-dev**. Built with contributions from
+the Predator-Sense Linux community.
 
 ## License
 

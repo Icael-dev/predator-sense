@@ -747,6 +747,6 @@ module_exit(predatorsense_exit);
 #endif
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Predator-Sense Linux contributors");
+MODULE_AUTHOR("@Icael-dev and Predator-Sense Linux contributors");
 MODULE_DESCRIPTION("PredatorSense USB RGB keyboard, battery, gaming, and lightbar driver");
 MODULE_VERSION(PREDATORSENSE_VERSION);
