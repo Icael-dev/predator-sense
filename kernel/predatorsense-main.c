@@ -743,7 +743,7 @@ module_init(predatorsense_init);
 module_exit(predatorsense_exit);
 
 #ifndef PREDATORSENSE_VERSION
-#define PREDATORSENSE_VERSION "0.2.0"
+#define PREDATORSENSE_VERSION "0.3.0"
 #endif
 
 MODULE_LICENSE("GPL");

@@ -13,7 +13,7 @@ PS_VERSION := $(strip $(shell \
 	elif [ -f "$(PS_SRC_DIR)/dkms.conf" ]; then \
 		sed -n 's/^PACKAGE_VERSION="\([^"]*\)"/\1/p' "$(PS_SRC_DIR)/dkms.conf"; \
 	else \
-		echo 0.2.0; \
+		echo 0.3.0; \
 	fi))
 ccflags-y += -DPREDATORSENSE_VERSION=\"$(PS_VERSION)\"
 
