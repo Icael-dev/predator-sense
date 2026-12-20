@@ -10,7 +10,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from app.data import POWER_LABELS, PredatorSenseClient
+from app.data import POWER_LABELS, PredatorSenseClient, read_power_rgb_config
 from app.theme import PROFILE_ACCENTS, accent_hex_for
 from app.widgets import (
     AeroBladeFan,
@@ -71,6 +71,7 @@ class PowerPage(Gtk.ScrolledWindow):
         self._bat_btns: dict[str, Gtk.Button] = {}
         self._choices_loaded: list[str] = []
         self._syncing_misc = False
+        self._syncing_power_rgb = False
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         root.set_margin_top(20)
@@ -148,6 +149,27 @@ class PowerPage(Gtk.ScrolledWindow):
         )
         self.adv_check.connect("toggled", self._on_adv_toggled)
         pol_card.append(self.adv_check)
+
+        prgb_div = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        prgb_div.add_css_class("ps-divider")
+        pol_card.append(prgb_div)
+        prgb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        prgb_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        prgb_txt.set_hexpand(True)
+        prgb_txt.append(make_label("Auto-sync Profile → Keyboard RGB", ""))
+        self.power_rgb_hint = make_label(
+            "Automatically change keyboard color when switching power profile.",
+            "ps-muted", wrap=True,
+        )
+        prgb_txt.append(self.power_rgb_hint)
+        self.power_rgb_switch = Gtk.Switch()
+        self.power_rgb_switch.set_valign(Gtk.Align.CENTER)
+        self.power_rgb_switch.set_sensitive(self.client is not None)
+        self.power_rgb_switch.connect("notify::active", self._on_power_rgb_toggled)
+        prgb_row.append(prgb_txt)
+        prgb_row.append(self.power_rgb_switch)
+        pol_card.append(prgb_row)
+
         pol_grid.attach(pol_card, 0, 0, 1, 1)
 
         epp_card = make_card("ps-card-flat", spacing=10)
@@ -261,6 +283,12 @@ class PowerPage(Gtk.ScrolledWindow):
         for choice, btn in self._bat_btns.items():
             if choice not in _BATTERY_SAFE:
                 btn.set_sensitive(self.client is not None and adv)
+
+    def _on_power_rgb_toggled(self, sw: Gtk.Switch, _p) -> None:
+        if self._syncing_power_rgb or self.client is None:
+            return
+        cmd = "enable" if sw.get_active() else "disable"
+        self._run_action(f"power-rgb {cmd}", lambda: self.client._run("power-rgb", cmd))
 
     def _on_misc_toggled(self, sw: Gtk.Switch, _p, attr: str) -> None:
         if self._syncing_misc or self.client is None:
@@ -403,6 +431,22 @@ class PowerPage(Gtk.ScrolledWindow):
             f"AC → {POWER_LABELS.get(ac_p, ac_p) if ac_p else '—'}  ·  "
             f"Battery → {POWER_LABELS.get(bat_p, bat_p) if bat_p else '—'}"
         )
+
+        # Sync Auto-sync Profile → RGB switch
+        prgb = read_power_rgb_config()
+        self._syncing_power_rgb = True
+        try:
+            self.power_rgb_switch.set_active(bool(prgb.get("enabled")))
+        finally:
+            self._syncing_power_rgb = False
+        mappings = prgb.get("mappings") or {}
+        if mappings:
+            summary = ", ".join(f"{POWER_LABELS.get(k, k)} {v}" for k, v in sorted(mappings.items()))
+            self.power_rgb_hint.set_text(f"Mappings: {summary}")
+        else:
+            self.power_rgb_hint.set_text(
+                "No mappings yet. Configure with: predatorsense power-rgb set <profile> #RRGGBB"
+            )
 
         # CPU EPP read-only info
         epp = cpu_detail.get("epp")

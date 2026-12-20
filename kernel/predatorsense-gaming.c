@@ -380,20 +380,25 @@ static ssize_t fan_speed_show(struct device *dev,
 {
 	struct predatorsense_gaming *g = dev_get_drvdata(dev);
 	u64 raw_cpu, raw_gpu;
-	u8 cpu_pct, gpu_pct;
+	u8 mode, cpu_pct, gpu_pct;
 
 	mutex_lock(&g->lock);
+	mode = g->fan_mode;
 	cpu_pct = g->fan_cpu_pct;
 	gpu_pct = g->fan_gpu_pct;
 	mutex_unlock(&g->lock);
 
-	/* Prefer live firmware readback when GET_FAN_SPEED succeeds. */
-	if (wmbh_get_u64(g, WMBH_GET_FAN_SPEED, WMBH_FAN_ID_CPU, &raw_cpu) == 0 &&
-	    (raw_cpu & 0xff) <= 100)
-		cpu_pct = (u8)(raw_cpu & 0xff);
-	if (wmbh_get_u64(g, WMBH_GET_FAN_SPEED, WMBH_FAN_ID_GPU, &raw_gpu) == 0 &&
-	    (raw_gpu & 0xff) <= 100)
-		gpu_pct = (u8)(raw_gpu & 0xff);
+	/* Only query GET_FAN_SPEED in manual/custom mode; in auto/max the
+	 * firmware returns internal non-percentage register values (e.g. 100,10).
+	 */
+	if (mode == WMBH_FAN_MODE_CUSTOM) {
+		if (wmbh_get_u64(g, WMBH_GET_FAN_SPEED, WMBH_FAN_ID_CPU, &raw_cpu) == 0 &&
+		    (raw_cpu & 0xff) <= 100)
+			cpu_pct = (u8)(raw_cpu & 0xff);
+		if (wmbh_get_u64(g, WMBH_GET_FAN_SPEED, WMBH_FAN_ID_GPU, &raw_gpu) == 0 &&
+		    (raw_gpu & 0xff) <= 100)
+			gpu_pct = (u8)(raw_gpu & 0xff);
+	}
 
 	return sysfs_emit(buf, "%u,%u\n", cpu_pct, gpu_pct);
 }

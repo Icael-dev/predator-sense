@@ -72,6 +72,14 @@ _SWATCH_COLORS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _pct_to_byte(pct: float) -> int:
+    return max(0, min(255, int(round(float(pct) * 255.0 / 100.0))))
+
+
+def _byte_to_pct(val: float) -> int:
+    return max(0, min(100, int(round(float(val) * 100.0 / 255.0))))
+
+
 def _rgba_to_hex(rgba: Gdk.RGBA) -> str:
     return (
         f"#{int(round(rgba.red * 255)):02x}"
@@ -172,6 +180,8 @@ class LightingPage(Gtk.ScrolledWindow):
         self._selected_lb_mode = "static"
         self._design_btns: dict[str, Gtk.Button] = {}
         self._active_design: str | None = read_active_design()
+        self._scene_btns: dict[str, Gtk.Button] = {}
+        self._active_scene: str | None = None
         self._anim_btns: dict[str, Gtk.Button] = {}
         self._colorable_anims: set[str] = set()
         self._selected_anim: str | None = None
@@ -340,12 +350,14 @@ class LightingPage(Gtk.ScrolledWindow):
         bar.set_hexpand(True)
 
         blbl = make_label("Brightness", "ps-kv-label")
-        self.kb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
+        self.kb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
         self.kb_brightness.set_draw_value(True)
         self.kb_brightness.set_value_pos(Gtk.PositionType.RIGHT)
         self.kb_brightness.set_digits(0)
+        self.kb_brightness.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
         self.kb_brightness.set_hexpand(True)
-        self.kb_brightness.set_value(self.client.get_brightness() if self.client else 180)
+        init_kb_raw = self.client.get_brightness() if self.client else 180
+        self.kb_brightness.set_value(_byte_to_pct(init_kb_raw if init_kb_raw is not None else 180))
         self.kb_brightness.connect("value-changed", self._on_kb_brightness_changed)
         bar.append(blbl)
         bar.append(self.kb_brightness)
@@ -665,13 +677,15 @@ class LightingPage(Gtk.ScrolledWindow):
         self.lb_color_hint = make_label("", "ps-muted", wrap=True)
         ctrl_card.append(self.lb_color_hint)
 
-        # 3. Brightness & Speed (1–10) side by side
-        self.lb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
+        # 3. Brightness (0–100%) & Speed (1–10) side by side
+        self.lb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
         self.lb_brightness.set_draw_value(True)
+        self.lb_brightness.set_digits(0)
+        self.lb_brightness.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
         try:
-            self.lb_brightness.set_value(max(0, min(255, int(cur_lb.get("brightness", 180)))))
+            self.lb_brightness.set_value(_byte_to_pct(max(0, min(255, int(cur_lb.get("brightness", 180))))))
         except (TypeError, ValueError):
-            self.lb_brightness.set_value(180)
+            self.lb_brightness.set_value(_byte_to_pct(180))
         self.lb_brightness.connect("value-changed", lambda _s: self._sync_preview())
 
         self.lb_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 10, 1)
@@ -737,7 +751,13 @@ class LightingPage(Gtk.ScrolledWindow):
         box.append(sync_card)
 
         cat_card = make_card("ps-card-flat", spacing=12)
-        cat_card.append(make_label("UNIFIED LIGHTING CATALOG", "ps-section-title"))
+        cat_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        cat_title = make_label("UNIFIED LIGHTING CATALOG", "ps-section-title")
+        cat_title.set_hexpand(True)
+        self.scene_card_pill = make_pill("○ NONE", "muted")
+        cat_hdr.append(cat_title)
+        cat_hdr.append(self.scene_card_pill)
+        cat_card.append(cat_hdr)
         themes = self.client.list_unified_themes() if self.client else {}
         if not themes:
             cat_card.append(make_label(
@@ -767,9 +787,10 @@ class LightingPage(Gtk.ScrolledWindow):
                 btn.set_halign(Gtk.Align.FILL)
                 btn.connect(
                     "clicked",
-                    lambda _b, n=name: self._run_action(f"scene {n}", lambda: self.client.unified_apply(n)),
+                    lambda _b, n=name: self._launch_scene(n),
                 )
                 sc.content.append(btn)
+                self._scene_btns[name] = btn
                 flow.append(sc)
             cat_card.append(flow)
         box.append(cat_card)
@@ -809,16 +830,38 @@ class LightingPage(Gtk.ScrolledWindow):
         for n, b in self._design_btns.items():
             (b.add_css_class if n == self._active_design else b.remove_css_class)("active")
 
+    def _set_active_scene(self, name: str | None) -> None:
+        self._active_scene = name
+        if not hasattr(self, "scene_card_pill"):
+            return
+        if name and name in self._scene_btns:
+            set_pill(self.scene_card_pill, f"● {name.replace('-', ' ').upper()}", "green")
+        else:
+            set_pill(self.scene_card_pill, "○ NONE", "muted")
+        for n, b in self._scene_btns.items():
+            is_act = n == name
+            (b.add_css_class if is_act else b.remove_css_class)("active")
+            b.set_label("Active Scene" if is_act else "Apply Scene")
+
+    def _launch_scene(self, name: str) -> None:
+        if self.client is None:
+            return
+        self._set_active_design(None)
+        self._set_active_scene(name)
+        self._preview_follow_live = True
+        self._run_action(f"scene {name}", lambda: self.client.unified_apply(name))
+
     def _launch_design(self, name: str) -> None:
         if self.client is None:
             return
         self._preview_follow_live = True
+        self._set_active_scene(None)
         self._set_active_design(name)
         self._run_action(
             f"design {name}",
             lambda: self.client.rgb_design(
                 name,
-                brightness=int(self.kb_brightness.get_value()),
+                brightness=_pct_to_byte(self.kb_brightness.get_value()),
                 timeout=self._effective_timeout(),
             ),
         )
@@ -828,6 +871,7 @@ class LightingPage(Gtk.ScrolledWindow):
             return
         self._selected_anim = name
         self._preview_follow_live = True
+        self._set_active_scene(None)
         self._set_active_design(None)
         self._update_anim_color_sensitivity()
         color = None
@@ -837,7 +881,7 @@ class LightingPage(Gtk.ScrolledWindow):
             f"animation {name}",
             lambda: self.client.rgb_animate(
                 name,
-                brightness=int(self.kb_brightness.get_value()),
+                brightness=_pct_to_byte(self.kb_brightness.get_value()),
                 timeout=self._effective_timeout(),
                 speed=float(self.kb_anim_speed.get_value()),
                 color=color,
@@ -886,8 +930,8 @@ class LightingPage(Gtk.ScrolledWindow):
         self._sync_preview()
         if self._syncing_kb_bright or not self._anim_running or self.client is None:
             return
-        # Live-update sysfs brightness while an animation runs (applied on next frame).
-        val = max(0, min(255, int(round(scale.get_value()))))
+        # Live-update sysfs brightness (0..255 from 0..100% slider) while an animation runs.
+        val = _pct_to_byte(scale.get_value())
         try:
             (self.client.dev / "brightness").write_text(str(val))
         except OSError:
@@ -953,8 +997,8 @@ class LightingPage(Gtk.ScrolledWindow):
     def _sync_preview(self) -> None:
         kb_col = parse_color(self.kb_color_entry.get_text()) or self._accent
         lb_col = parse_color(self.lb_color_entry.get_text()) or self._accent
-        kb_b = int(self.kb_brightness.get_value())
-        lb_b = int(self.lb_brightness.get_value())
+        kb_b = _pct_to_byte(self.kb_brightness.get_value())
+        lb_b = _pct_to_byte(self.lb_brightness.get_value())
         lb_s = max(1, min(10, int(round(self.lb_speed.get_value()))))
         lb_mode = self._selected_lb_mode or "static"
 
@@ -968,9 +1012,10 @@ class LightingPage(Gtk.ScrolledWindow):
             return
         self._preview_follow_live = True
         mode = self._selected_kb_mode
-        bright = int(self.kb_brightness.get_value())
+        bright = _pct_to_byte(self.kb_brightness.get_value())
         timeout = self._effective_timeout()
         if mode == "off":
+            self._set_active_scene(None)
             self._set_active_design(None)
             self._run_action("keyboard off", self.client.rgb_off)
             return
@@ -978,6 +1023,7 @@ class LightingPage(Gtk.ScrolledWindow):
         if color is None:
             self._notify("Enter a valid hex color like #00b0c8")
             return
+        self._set_active_scene(None)
         self._set_active_design(None)
         if mode == "static":
             self._run_action(
@@ -1001,12 +1047,13 @@ class LightingPage(Gtk.ScrolledWindow):
             if color is None:
                 self._notify("Enter a valid hex color like #00b0c8")
                 return
+        self._set_active_scene(None)
         self._run_action(
             "lightbar lighting",
             lambda: self.client.set_lightbar(
                 mode=mode,
                 hex_color=color,
-                brightness=int(self.lb_brightness.get_value()),
+                brightness=_pct_to_byte(self.lb_brightness.get_value()),
                 speed=int(self.lb_speed.get_value()),
             ),
         )
@@ -1019,7 +1066,7 @@ class LightingPage(Gtk.ScrolledWindow):
         if live_mode and self._preview_follow_live:
             live_col = parse_color(str(kb_live.get("color") or "")) or self._accent
             live_b = kb_live.get("brightness")
-            kb_b = int(live_b) if live_b is not None else int(self.kb_brightness.get_value())
+            kb_b = int(live_b) if live_b is not None else _pct_to_byte(self.kb_brightness.get_value())
             is_perkey = live_mode == "perkey"
             self.kb_preview.set_live_follow(is_perkey)
             self.uni_kb_preview.set_live_follow(is_perkey)

@@ -1052,17 +1052,60 @@ class LightbarPreview(Gtk.DrawingArea):
         segs = 28
         seg_w = (bar_r - bar_l) / segs
 
+        # Precompute shared uniform hue for neon
+        neon_r = 0.5 + 0.5 * math.sin(self._phase * 0.65)
+        neon_g = 0.5 + 0.5 * math.sin(self._phase * 0.65 + 2.094)
+        neon_b = 0.5 + 0.5 * math.sin(self._phase * 0.65 + 4.188)
+
+        # Precompute bouncing beam position for scanner (0..1..0)
+        scan_pos = 0.5 + 0.5 * math.sin(self._phase * 1.15)
+
+        # Precompute two symmetric outward pulses for ripple
+        u1 = (self._phase / (2.0 * math.pi)) % 1.0
+        u2 = (u1 + 0.5) % 1.0
+        front1, fade1 = u1 * 1.18, 1.0 - u1 * 0.72
+        front2, fade2 = u2 * 1.18, 1.0 - u2 * 0.72
+
+        # Precompute strobe gate (crisp double flash)
+        st = (self._phase / (2.0 * math.pi)) % 1.0
+        strobe_on = 1.0 if (st < 0.18 or 0.30 <= st < 0.44) else 0.06
+
         for i in range(segs):
             t = i / max(1, segs - 1)
             sx = bar_l + i * seg_w
-            if mode in ("rainbow", "wave", "neon"):
+            if mode == "rainbow":
                 ph = t * 2.0 * math.pi - self._phase
                 cr_c = 0.5 + 0.5 * math.sin(ph)
                 cg_c = 0.5 + 0.5 * math.sin(ph + 2.094)
                 cb_c = 0.5 + 0.5 * math.sin(ph + 4.188)
                 lum = base_int
+            elif mode == "wave":
+                # Smooth flowing directional wave: hue drift + bright travelling crest
+                ph = t * 2.4 * math.pi - self._phase * 1.25
+                cr_c = 0.5 + 0.5 * math.sin(ph)
+                cg_c = 0.5 + 0.5 * math.sin(ph + 2.094)
+                cb_c = 0.5 + 0.5 * math.sin(ph + 4.188)
+                crest = 0.24 + 0.76 * ((0.5 + 0.5 * math.sin(t * 2.0 * math.pi - self._phase * 1.4)) ** 1.7)
+                lum = base_int * crest
+            elif mode == "neon":
+                cr_c, cg_c, cb_c = neon_r, neon_g, neon_b
+                lum = base_int
+            elif mode == "ripple":
+                dist = abs(t - 0.5) * 2.0
+                p1 = math.exp(-((dist - front1) / 0.26) ** 2) * fade1
+                p2 = math.exp(-((dist - front2) / 0.26) ** 2) * fade2
+                cr_c, cg_c, cb_c = rr, gg, bb
+                lum = base_int * (0.08 + 0.92 * min(1.0, max(p1, p2)))
+            elif mode == "scanner":
+                d = abs(t - scan_pos)
+                beam = max(0.0, 1.0 - d / 0.20) ** 2.1
+                cr_c, cg_c, cb_c = rr, gg, bb
+                lum = base_int * (0.07 + 0.93 * beam)
+            elif mode == "strobe":
+                cr_c, cg_c, cb_c = rr, gg, bb
+                lum = base_int * strobe_on
             elif mode in ("breathing", "breath", "pulse"):
-                wave = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(self._phase * 1.4))
+                wave = 0.20 + 0.80 * (0.5 + 0.5 * math.sin(self._phase * 1.25))
                 cr_c, cg_c, cb_c = rr, gg, bb
                 lum = base_int * wave
             else:

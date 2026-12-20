@@ -34,6 +34,7 @@ KEYBOARD_SYSFS = Path("/sys/class/predatorsense/keyboard0")
 BACKLIGHT_SYSFS = Path("/sys/class/backlight")
 KEYMAP_PATH = Path(os.path.expanduser("~")) / ".config" / "predatorsense" / "keymap.json"
 DEFAULT_PROFILE_PATH = Path(os.path.expanduser("~")) / ".config" / "predatorsense" / "profiles" / "default.json"
+POWER_RGB_CONFIG_PATH = Path(os.path.expanduser("~")) / ".config" / "predatorsense" / "power-rgb.json"
 BG_LOG_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.log"
 BG_PID_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.pid"
 ANIM_SPEED_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "anim_speed"
@@ -1041,6 +1042,23 @@ def animation_supports_color(path: Path) -> bool:
     return False
 
 
+def read_power_rgb_config(path: Path = POWER_RGB_CONFIG_PATH) -> dict[str, Any]:
+    """Read ~/.config/predatorsense/power-rgb.json (symlink-safe)."""
+    if path.is_symlink() or not path.is_file():
+        return {"enabled": False, "mappings": {}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"enabled": False, "mappings": {}}
+    if not isinstance(data, dict):
+        return {"enabled": False, "mappings": {}}
+    mappings = data.get("mappings")
+    return {
+        "enabled": bool(data.get("enabled", False)),
+        "mappings": mappings if isinstance(mappings, dict) else {},
+    }
+
+
 def read_active_design(path: Path = DEFAULT_PROFILE_PATH) -> str | None:
     """Read last-applied per-key design name from default profile (symlink-safe)."""
     if path.is_symlink() or not path.is_file():
@@ -1364,6 +1382,7 @@ __all__ = [
     "read_keymap",
     "read_loadavg",
     "read_memory_details",
+    "read_power_rgb_config",
     "set_backlight_percent",
     "set_fan_control_mode",
     "write_anim_color",
