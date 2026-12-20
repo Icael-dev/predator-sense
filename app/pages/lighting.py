@@ -13,8 +13,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk
 
-from app.data import POWER_LABELS, PredatorSenseClient, parse_color, read_keymap
-from app.theme import PROFILE_ACCENTS
+from app.data import PredatorSenseClient, parse_color, read_keymap
 from app.widgets import (
     FacetedCard,
     KeyboardPreview,
@@ -57,14 +56,6 @@ _SWATCH_COLORS: tuple[tuple[str, str], ...] = (
     ("Crimson Pulse", "#f43f5e"),
     ("Hyper Violet", "#a855f7"),
     ("Arctic White", "#f1f5f9"),
-)
-
-_MODE_ORDER: tuple[str, ...] = (
-    "low-power",
-    "quiet",
-    "balanced",
-    "balanced-performance",
-    "performance",
 )
 
 
@@ -165,7 +156,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self._playing = True
         self._effect_btns: dict[str, Gtk.Button] = {}
         self._anim_btns: dict[str, Gtk.Button] = {}
-        self._mode_pills: dict[str, Gtk.Label] = {}
+        self._kb_cat_btns: dict[str, Gtk.Button] = {}
         self._tab_btns: dict[str, Gtk.Button] = {}
         self._anim_running = False
         self._syncing_kb_bright = False
@@ -183,49 +174,20 @@ class LightingPage(Gtk.ScrolledWindow):
         cur_mode = (self.client.get_mode() if self.client else "") or self.kb_modes[0]
         self._selected_kb_mode = cur_mode if cur_mode in self.kb_modes else self.kb_modes[0]
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        root.set_margin_top(20)
-        root.set_margin_bottom(28)
-        root.set_margin_start(24)
-        root.set_margin_end(24)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        root.set_margin_top(16)
+        root.set_margin_bottom(24)
+        root.set_margin_start(22)
+        root.set_margin_end(22)
         self.set_child(root)
 
-        # ---- Top status banner (predator-sense1 signature PredatorPanel)
-        self.status_banner = FacetedCard("LIGHTING ENGINE & HARDWARE STATUS", accent=self._accent, spacing=10)
-        badge_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.badge_kb = make_pill(
-            "● KEYBOARD READY" if self.client is not None else "○ MONITORING ONLY",
-            "green" if self.client is not None else "amber",
+        # ---- Compact unified header: sub-tabs (left) + live status pills (right)
+        self.status_banner = FacetedCard(
+            None, accent=self._accent, simple=True, spacing=10,
+            orientation=Gtk.Orientation.HORIZONTAL,
         )
-        self.badge_lb = make_pill("○ LIGHTBAR CHECKING", "muted")
-        self.anim_status_pill = make_pill("○ ANIM IDLE", "muted")
-        badge_row.append(self.badge_kb)
-        badge_row.append(self.badge_lb)
-        badge_row.append(self.anim_status_pill)
-
-        spacer = Gtk.Box()
-        spacer.set_hexpand(True)
-        badge_row.append(spacer)
-
-        for pkey in _MODE_ORDER:
-            pal = PROFILE_ACCENTS.get(pkey, PROFILE_ACCENTS["default"])
-            lbl = make_label(f"● {POWER_LABELS.get(pkey, pkey)}", "ps-muted")
-            prov = Gtk.CssProvider()
-            prov.load_from_data(f"label {{ color: {pal['hex']}; font-size: 11px; }}".encode("utf-8"))
-            lbl.get_style_context().add_provider(prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-            lbl.set_opacity(0.38)
-            badge_row.append(lbl)
-            self._mode_pills[pkey] = lbl
-
-        self.status_banner.content.append(badge_row)
-        self.status_banner.content.append(make_label(
-            "Hardware changes are applied only when you click an Apply button or select a preset / scene.",
-            "ps-muted", wrap=True,
-        ))
-        root.append(self.status_banner)
-
-        # ---- Sub-tab selector bar (predator-sense1 QTabBar aesthetic)
-        tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        tab_bar.set_valign(Gtk.Align.CENTER)
         for key, label in (
             ("keyboard", "Keyboard RGB"),
             ("lightbar", "Rear Lightbar"),
@@ -236,7 +198,25 @@ class LightingPage(Gtk.ScrolledWindow):
             btn.connect("clicked", self._on_tab_clicked, key)
             tab_bar.append(btn)
             self._tab_btns[key] = btn
-        root.append(tab_bar)
+        self.status_banner.content.append(tab_bar)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        self.status_banner.content.append(spacer)
+
+        badge_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        badge_row.set_valign(Gtk.Align.CENTER)
+        self.badge_kb = make_pill(
+            "● KB READY" if self.client is not None else "○ MONITOR ONLY",
+            "green" if self.client is not None else "amber",
+        )
+        self.badge_lb = make_pill("○ LIGHTBAR", "muted")
+        self.anim_status_pill = make_pill("○ ANIM IDLE", "muted")
+        badge_row.append(self.badge_kb)
+        badge_row.append(self.badge_lb)
+        badge_row.append(self.anim_status_pill)
+        self.status_banner.content.append(badge_row)
+        root.append(self.status_banner)
 
         # ---- Sub-tab stack
         self.tab_stack = Gtk.Stack()
@@ -298,29 +278,42 @@ class LightingPage(Gtk.ScrolledWindow):
         return swatch_row
 
     # -------------------------------------------------------------- Tab 1: Keyboard RGB
+    def _select_kb_cat(self, key: str) -> None:
+        self.kb_cat_stack.set_visible_child_name(key)
+        for k, b in self._kb_cat_btns.items():
+            (b.add_css_class if k == key else b.remove_css_class)("active")
+
     def _build_keyboard_tab(self) -> Gtk.Box:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self._play_buttons: list[Gtk.Button] = []
 
-        # 1. Live Preview + Global Keyboard Settings (Brightness, Never off/Timeout, LEDs Off)
-        prev_card = make_card("ps-card-flat", spacing=12)
-        phdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        plbl = make_label("KEYBOARD PREVIEW & GLOBAL SETTINGS", "ps-section-title")
+        # 1. Compact Live Preview + Global Keyboard Settings (always visible at top!)
+        prev_card = make_card("ps-card-flat", spacing=10)
+        phdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        plbl = make_label("KEYBOARD PREVIEW", "ps-section-title")
         plbl.set_hexpand(True)
         play_btn = Gtk.Button(label="Pause Preview")
         play_btn.add_css_class("ps-btn-chip")
         play_btn.connect("clicked", self._toggle_play)
         self._play_buttons.append(play_btn)
+        self.kb_off_btn = Gtk.Button(label="LEDs Off")
+        self.kb_off_btn.add_css_class("ps-btn-danger")
+        self.kb_off_btn.set_sensitive(self.client is not None)
+        self.kb_off_btn.connect(
+            "clicked",
+            lambda _b: self._run_action("keyboard off", self.client.rgb_off) if self.client else None,
+        )
         phdr.append(plbl)
         phdr.append(play_btn)
+        phdr.append(self.kb_off_btn)
         prev_card.append(phdr)
 
         self.kb_preview = KeyboardPreview(
-            height=256, show_lightbar=False, frame_reader=self._read_live_frame
+            height=222, show_lightbar=False, frame_reader=self._read_live_frame
         )
         prev_card.append(self.kb_preview)
 
-        # Shared settings affecting Effects, Designs & Animations
+        # Single-line global settings strip affecting Effects, Designs & Animations
         bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         bar.set_hexpand(True)
 
@@ -353,32 +346,39 @@ class LightingPage(Gtk.ScrolledWindow):
         tbox.append(self.kb_timeout)
         tbox.append(make_label("s", "ps-muted"))
         bar.append(tbox)
-
-        self.kb_off_btn = Gtk.Button(label="LEDs Off")
-        self.kb_off_btn.add_css_class("ps-btn-danger")
-        self.kb_off_btn.set_sensitive(self.client is not None)
-        self.kb_off_btn.connect(
-            "clicked",
-            lambda _b: self._run_action("keyboard off", self.client.rgb_off) if self.client else None,
-        )
-        bar.append(self.kb_off_btn)
         prev_card.append(bar)
         box.append(prev_card)
 
-        # 2. Hardware EC Effect + Color + Apply Keyboard (all grouped together!)
-        ec_card = make_card("ps-card-flat", spacing=12)
-        ec_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        ec_title = make_label("HARDWARE EFFECT & COLOR (EC)", "ps-section-title")
-        ec_title.set_hexpand(True)
-        ec_hdr.append(ec_title)
-        ec_hdr.append(make_pill("SELECT → APPLY", "cyan"))
-        ec_card.append(ec_hdr)
+        # 2. Focused Mode Panel directly below preview (no scrolling away from preview!)
+        mode_card = make_card("ps-card-flat", spacing=12)
+        cat_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for ckey, clabel in (
+            ("effects", "Hardware Effects (EC)"),
+            ("designs", "Per-Key Designs"),
+            ("anims", "Per-Key Animations"),
+        ):
+            cbtn = Gtk.Button(label=clabel)
+            cbtn.add_css_class("ps-btn-chip")
+            cbtn.connect("clicked", lambda _b, k=ckey: self._select_kb_cat(k))
+            cat_row.append(cbtn)
+            self._kb_cat_btns[ckey] = cbtn
+        mode_card.append(cat_row)
 
+        div = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        div.add_css_class("ps-divider")
+        mode_card.append(div)
+
+        self.kb_cat_stack = Gtk.Stack()
+        self.kb_cat_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.kb_cat_stack.set_transition_duration(100)
+        mode_card.append(self.kb_cat_stack)
+
+        # ---- Sub-view A: Hardware Effects (EC) — select then Apply
+        ec_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         ctrl_grid = Gtk.Grid(column_spacing=20, row_spacing=12)
         ctrl_grid.set_column_homogeneous(True)
 
-        # Left column: Hardware effect tiles (off & perkey removed — no duplicates)
-        eff_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        eff_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         eff_col.append(make_label("EFFECT MODE", "ps-kv-label"))
         eflow = Gtk.FlowBox()
         eflow.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -403,7 +403,6 @@ class LightingPage(Gtk.ScrolledWindow):
         eff_col.append(eflow)
         ctrl_grid.attach(eff_col, 0, 0, 1, 1)
 
-        # Right column: Color picker (auto-disabled for multi-color effects like rainbow)
         self.kb_color_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.kb_color_card.append(make_label("COLOR", "ps-kv-label"))
         self.kb_swatch_box = self._make_swatch_bar(self._on_kb_swatch)
@@ -414,65 +413,52 @@ class LightingPage(Gtk.ScrolledWindow):
             cur_color, on_change=lambda _c: self._sync_preview()
         )
         self.kb_color_card.append(self.kb_color_picker_row)
-
         self.kb_color_hint = make_label("", "ps-muted", wrap=True)
         self.kb_color_card.append(self.kb_color_hint)
         ctrl_grid.attach(self.kb_color_card, 1, 0, 1, 1)
-        ec_card.append(ctrl_grid)
-
-        div = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-        div.add_css_class("ps-divider")
-        ec_card.append(div)
+        ec_view.append(ctrl_grid)
 
         ec_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         sync_btn = Gtk.Button(label="Copy Color → Lightbar")
         sync_btn.add_css_class("ps-btn-chip")
         sync_btn.connect("clicked", self._on_copy_to_lightbar)
         ec_actions.append(sync_btn)
-
         ec_note = make_label(
             "EC effects have no hardware speed knob (speed 1–10 is in Rear Lightbar).",
             "ps-muted", wrap=True, xalign=0.5,
         )
         ec_note.set_hexpand(True)
         ec_actions.append(ec_note)
-
         self.kb_apply_btn = Gtk.Button(label="Apply Keyboard")
         self.kb_apply_btn.add_css_class("ps-btn-primary")
         self.kb_apply_btn.set_sensitive(self.client is not None)
         self.kb_apply_btn.connect("clicked", self._on_apply_keyboard)
         ec_actions.append(self.kb_apply_btn)
-        ec_card.append(ec_actions)
-        box.append(ec_card)
+        ec_view.append(ec_actions)
+        self.kb_cat_stack.add_named(ec_view, "effects")
 
-        self._update_color_sensitivity()
-
-        # 3. Per-key Presets row: Static Designs & Live Animations (Stop Anim lives right with Animations!)
-        if self.client is not None:
-            box.append(self._build_presets_row())
-        return box
-
-    def _build_presets_row(self) -> Gtk.Grid:
-        grid = Gtk.Grid(column_spacing=14, row_spacing=14)
-        grid.set_column_homogeneous(True)
-
-        designs_card = make_card("ps-card-flat", spacing=10)
+        # ---- Sub-view B: Per-Key Designs (static, instant click)
+        des_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         des_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        des_title = make_label("PER-KEY DESIGNS (STATIC)", "ps-section-title")
-        des_title.set_hexpand(True)
-        des_hdr.append(des_title)
-        des_hdr.append(make_pill("INSTANT", "muted"))
-        designs_card.append(des_hdr)
-        designs_card.append(make_label(
-            "Click a design to apply it immediately using Brightness & Never off above.",
+        dh_lbl = make_label(
+            "Click a design to apply it immediately with Brightness & Never off above.",
             "ps-muted", wrap=True,
-        ))
+        )
+        dh_lbl.set_hexpand(True)
+        des_hdr.append(dh_lbl)
+        des_hdr.append(make_pill("INSTANT", "cyan"))
+        des_view.append(des_hdr)
+
         dflow = Gtk.FlowBox()
         dflow.set_selection_mode(Gtk.SelectionMode.NONE)
         dflow.set_row_spacing(8)
         dflow.set_column_spacing(8)
-        dflow.set_max_children_per_line(4)
-        for name in sorted(self.client.list_designs() if self.client else {}):
+        dflow.set_max_children_per_line(5)
+        dflow.set_homogeneous(True)
+        designs = sorted(self.client.list_designs() if self.client else {})
+        if not designs:
+            des_view.append(make_label("No static designs available (module offline).", "ps-muted"))
+        for name in designs:
             btn = Gtk.Button(label=name.replace("_", " ").title())
             btn.add_css_class("ps-btn-chip")
             btn.connect(
@@ -490,37 +476,42 @@ class LightingPage(Gtk.ScrolledWindow):
                 ),
             )
             dflow.append(btn)
-        designs_card.append(dflow)
-        grid.attach(designs_card, 0, 0, 1, 1)
+        if designs:
+            des_view.append(dflow)
+        self.kb_cat_stack.add_named(des_view, "designs")
 
-        anims_card = make_card("ps-card-flat", spacing=10)
+        # ---- Sub-view C: Per-Key Animations (live background worker, instant click)
+        anim_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         anim_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        anim_title = make_label("PER-KEY ANIMATIONS (LIVE)", "ps-section-title")
-        anim_title.set_hexpand(True)
+        ah_lbl = make_label(
+            "Click an animation to start it live in the background (Brightness updates live).",
+            "ps-muted", wrap=True,
+        )
+        ah_lbl.set_hexpand(True)
         self.anim_card_pill = make_pill("○ IDLE", "muted")
         self.kb_stop_btn = Gtk.Button(label="Stop Anim")
         self.kb_stop_btn.add_css_class("ps-btn-danger")
-        self.kb_stop_btn.set_sensitive(self.client is not None)
+        self.kb_stop_btn.set_sensitive(False)
         self.kb_stop_btn.connect(
             "clicked",
             lambda _b: self._run_action("stop animation", lambda: self.client._run("bg", "stop"))
             if self.client else None,
         )
-        anim_hdr.append(anim_title)
+        anim_hdr.append(ah_lbl)
         anim_hdr.append(self.anim_card_pill)
         anim_hdr.append(self.kb_stop_btn)
-        anims_card.append(anim_hdr)
-        anims_card.append(make_label(
-            "Click an animation to start it live in the background.",
-            "ps-muted", wrap=True,
-        ))
+        anim_view.append(anim_hdr)
 
         aflow = Gtk.FlowBox()
         aflow.set_selection_mode(Gtk.SelectionMode.NONE)
         aflow.set_row_spacing(8)
         aflow.set_column_spacing(8)
-        aflow.set_max_children_per_line(4)
-        for name in sorted(self.client.list_animations() if self.client else {}):
+        aflow.set_max_children_per_line(5)
+        aflow.set_homogeneous(True)
+        anims = sorted(self.client.list_animations() if self.client else {})
+        if not anims:
+            anim_view.append(make_label("No live animations available (module offline).", "ps-muted"))
+        for name in anims:
             btn = Gtk.Button(label=name.replace("_", " ").title())
             btn.add_css_class("ps-btn-chip")
             btn.connect(
@@ -539,12 +530,17 @@ class LightingPage(Gtk.ScrolledWindow):
             )
             aflow.append(btn)
             self._anim_btns[name] = btn
-        anims_card.append(aflow)
+        if anims:
+            anim_view.append(aflow)
         self.anim_err_label = make_label("", "ps-muted", wrap=True)
         self.anim_err_label.set_visible(False)
-        anims_card.append(self.anim_err_label)
-        grid.attach(anims_card, 1, 0, 1, 1)
-        return grid
+        anim_view.append(self.anim_err_label)
+        self.kb_cat_stack.add_named(anim_view, "anims")
+
+        box.append(mode_card)
+        self._select_kb_cat("effects")
+        self._update_color_sensitivity()
+        return box
 
     # -------------------------------------------------------------- Tab 2: Rear Lightbar
     def _build_lightbar_tab(self) -> Gtk.Box:
@@ -637,11 +633,20 @@ class LightingPage(Gtk.ScrolledWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
 
         sync_card = make_card("ps-card-flat", spacing=10)
-        sync_card.append(make_label("SYNCHRONIZED PREVIEW (KEYBOARD + LIGHTBAR)", "ps-section-title"))
+        uhdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        ulbl = make_label("SYNCHRONIZED PREVIEW (KEYBOARD + LIGHTBAR)", "ps-section-title")
+        ulbl.set_hexpand(True)
+        uplay_btn = Gtk.Button(label="Pause Preview")
+        uplay_btn.add_css_class("ps-btn-chip")
+        uplay_btn.connect("clicked", self._toggle_play)
+        self._play_buttons.append(uplay_btn)
+        uhdr.append(ulbl)
+        uhdr.append(uplay_btn)
+        sync_card.append(uhdr)
         self.uni_kb_preview = KeyboardPreview(
-            height=210, show_lightbar=False, frame_reader=self._read_live_frame
+            height=188, show_lightbar=False, frame_reader=self._read_live_frame
         )
-        self.uni_lb_preview = LightbarPreview(height=74)
+        self.uni_lb_preview = LightbarPreview(height=62)
         sync_card.append(self.uni_kb_preview)
         sync_card.append(self.uni_lb_preview)
         box.append(sync_card)
@@ -811,10 +816,6 @@ class LightingPage(Gtk.ScrolledWindow):
         )
 
     def update_snapshot(self, snap: dict[str, Any]) -> None:
-        profile = snap.get("profile")
-        for pkey, lbl in self._mode_pills.items():
-            lbl.set_opacity(1.0 if pkey == profile else 0.36)
-
         # Sync KeyboardPreview to real hardware state (including real per-key RGB frame!)
         kb_live = snap.get("kb_live") or {}
         live_mode = (kb_live.get("mode") or "").lower()
@@ -864,7 +865,7 @@ class LightingPage(Gtk.ScrolledWindow):
         available = self.client is not None and snap["lightbar_present"]
         set_pill(
             self.badge_lb,
-            "● LIGHTBAR READY" if available else "○ LIGHTBAR UNAVAILABLE",
+            "● LB READY" if available else "○ LB N/A",
             "green" if available else "muted",
         )
         self.lb_apply_btn.set_sensitive(available)
