@@ -26,9 +26,7 @@ After=graphical-session-pre.target
 
 [Service]
 Type=oneshot
-ExecStart=@PREDATORSENSE_BIN@/predatorsense profile load default
-# Don't fail the unit if the user hasn't saved a default profile yet.
-SuccessExitStatus=1
+ExecStart=@PREDATORSENSE_BIN@/predatorsense profile load default --if-exists
 RemainAfterExit=no
 # When `profile load` resumes an animation, it spawns a detached
 # background process via start_new_session. KillMode=process tells

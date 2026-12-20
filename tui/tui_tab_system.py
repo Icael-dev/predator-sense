@@ -36,7 +36,7 @@ class SystemTabMixin:
         try:
             metrics = self.client.get_system_metrics()
             temperatures = self.client.get_temps()
-            diagnostics = self.client.get_diagnostics()
+            diagnostics = self.client.get_capabilities()
         except Exception as error:
             self.query_one("#system_cpu", Static).update(f"[red]Unable to read metrics:[/] {error}")
             return

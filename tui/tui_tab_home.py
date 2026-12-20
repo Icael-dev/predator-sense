@@ -80,12 +80,18 @@ class HomeTabMixin:
 
         # ---- Power card (pretty profile name lives on the Power mixin)
         pretty = getattr(self, "POWER_LABELS", {}).get(pwr, pwr)
-        top_t = max((temps.get(k, 0) for k in ("cpu_pkg", "cpu", "gpu")), default=0)
-        thue  = "green" if top_t < 60 else "yellow" if top_t < 85 else "red"
+        tvals = [temps[k] for k in ("cpu_pkg", "cpu", "gpu")
+                 if isinstance(temps.get(k), (int, float)) and temps[k] > 0]
+        if tvals:
+            top_t = max(tvals)
+            thue  = "green" if top_t < 60 else "yellow" if top_t < 85 else "red"
+            temp_str = f"[{thue}]{top_t}[/] °C"
+        else:
+            temp_str = "[dim]—[/]"
         f1, f2 = fans.get(1, 0), fans.get(2, 0)
         self.query_one("#card_power", Static).update(
             f"[b]{pretty}[/]\n"
-            f"cpu   [{thue}]{top_t}[/] °C\n"
+            f"cpu   {temp_str}\n"
             f"fans  {f1} / {f2} rpm"
         )
 

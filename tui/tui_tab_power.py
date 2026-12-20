@@ -108,14 +108,14 @@ class PowerTabMixin:
     def _power_handle_button(self, bid: str, event) -> bool:
         if bid.startswith("pwr_set_"):
             profile = bid.removeprefix("pwr_set_")
-            self._run_cli(lambda: self.client.set_power_profile(profile))
-            self.call_after_refresh(self._refresh_power)
+            self._run_cli(
+                lambda: self.client.set_power_profile(profile),
+                on_done=self._refresh_power,
+            )
         elif bid == "pwr_detach_ppd":
-            self._run_cli(self.client.detach_ppd)
-            self.call_after_refresh(self._refresh_power)
+            self._run_cli(self.client.detach_ppd, on_done=self._refresh_power)
         elif bid == "pwr_attach_ppd":
-            self._run_cli(self.client.attach_ppd)
-            self.call_after_refresh(self._refresh_power)
+            self._run_cli(self.client.attach_ppd, on_done=self._refresh_power)
         elif bid == "pwr_refresh":
             self._refresh_power()
         elif bid.startswith("ppol_ac_"):
@@ -135,8 +135,9 @@ class PowerTabMixin:
     def _set_power_policy(self, slot: str, profile: str,
                           advanced: bool = False) -> None:
         self._run_cli(
-            lambda: self.client.set_power_policy(slot, profile, advanced))
-        self.call_after_refresh(self._refresh_power_policy)
+            lambda: self.client.set_power_policy(slot, profile, advanced),
+            on_done=self._refresh_power_policy,
+        )
 
     def _set_power_policy_battery(self, profile: str) -> None:
         """Battery slot. Eco/Quiet/Balanced go straight through. The
@@ -191,33 +192,55 @@ class PowerTabMixin:
                 f"[dim]raw:[/] {cur}   "
                 f"[dim]choices:[/] {pretty_choices}"
             )
-            # Report every known power manager that's active — PPD, tuned,
-            # auto-cpufreq, etc. — since any of them revert our profile on
-            # AC change. If any is active we highlight it (it'll fight the
-            # powerwatch daemon); all-masked means we own the profile.
-            import subprocess as _sp
-            units = [
-                ("PPD",          "power-profiles-daemon.service"),
-                ("tuned",        "tuned.service"),
-                ("auto-cpufreq", "auto-cpufreq.service"),
-                ("system76",     "system76-power.service"),
-                ("tlp",          "tlp.service"),
-            ]
-            active = [name for name, unit in units
-                      if _sp.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0]
-            if active:
-                self.query_one("#pwr_ppd", Static).update(
-                    f"managers: [yellow]{', '.join(active)} active[/] "
-                    f"[dim](may revert on AC change — click Detach mgrs)[/]"
-                )
-            else:
-                self.query_one("#pwr_ppd", Static).update(
-                    "managers: [green]none active[/] "
-                    "[dim](predatorsense owns the profile)[/]"
-                )
+            if choices:
+                choice_set = set(choices)
+                for val in self._PWR_PROFILE_ORDER:
+                    for prefix in ("pwr_set_", "ppol_ac_"):
+                        try:
+                            self.query_one(f"#{prefix}{val}", Button).disabled = (val not in choice_set)
+                        except Exception:
+                            pass
+            self._refresh_power_managers_async()
         except Exception as e:
             self.query_one("#pwr_current", Static).update(f"[red]error:[/] {e}")
         self._refresh_power_policy()
+
+    def _refresh_power_managers_async(self) -> None:
+        """Query systemd power managers off the UI thread with timeouts."""
+        import threading
+        from predatorsense_monitor import _systemd_unit_status
+
+        units = (
+            ("PPD",          "power-profiles-daemon.service"),
+            ("tuned",        "tuned.service"),
+            ("auto-cpufreq", "auto-cpufreq.service"),
+            ("system76",     "system76-power.service"),
+            ("tlp",          "tlp.service"),
+        )
+
+        def _probe() -> None:
+            active = [name for name, unit in units
+                      if _systemd_unit_status(unit, user=False) == "active"]
+
+            def _apply() -> None:
+                try:
+                    w = self.query_one("#pwr_ppd", Static)
+                except Exception:
+                    return
+                if active:
+                    w.update(
+                        f"managers: [yellow]{', '.join(active)} active[/] "
+                        f"[dim](may revert on AC change — click Detach mgrs)[/]"
+                    )
+                else:
+                    w.update(
+                        "managers: [green]none active[/] "
+                        "[dim](predatorsense owns the profile)[/]"
+                    )
+
+            self._safe_call_from_thread(_apply)
+
+        threading.Thread(target=_probe, daemon=True).start()
 
     def _refresh_power_policy(self) -> None:
         """Update the AC/battery policy status line + reflect the

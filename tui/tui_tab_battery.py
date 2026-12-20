@@ -48,17 +48,25 @@ class BatteryTabMixin:
 
     def _battery_handle_button(self, bid: str, event) -> bool:
         if bid == "bat_limit_on":
-            self._run_cli(lambda: self.client.set_health_mode(True))
-            self.call_after_refresh(self._refresh_battery)
+            self._run_cli(
+                lambda: self.client.set_health_mode(True),
+                on_done=self._refresh_battery,
+            )
         elif bid == "bat_limit_off":
-            self._run_cli(lambda: self.client.set_health_mode(False))
-            self.call_after_refresh(self._refresh_battery)
+            self._run_cli(
+                lambda: self.client.set_health_mode(False),
+                on_done=self._refresh_battery,
+            )
         elif bid == "bat_calib_on":
-            self._run_cli(lambda: self.client.set_calibration_mode(True))
-            self.call_after_refresh(self._refresh_battery)
+            self._run_cli(
+                lambda: self.client.set_calibration_mode(True),
+                on_done=self._refresh_battery,
+            )
         elif bid == "bat_calib_off":
-            self._run_cli(lambda: self.client.set_calibration_mode(False))
-            self.call_after_refresh(self._refresh_battery)
+            self._run_cli(
+                lambda: self.client.set_calibration_mode(False),
+                on_done=self._refresh_battery,
+            )
         elif bid == "bat_refresh":
             self._refresh_battery()
         else:

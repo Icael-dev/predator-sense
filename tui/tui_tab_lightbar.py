@@ -103,8 +103,17 @@ class LightbarTabMixin:
         kw = self._read_lb_inputs()
         if mode is not None:
             kw["mode"] = mode
-        self._run_cli(lambda: self.client.set_lightbar(**kw))
-        self.call_after_refresh(self._refresh_lightbar)
+        if "mode" not in kw and "hex_color" not in kw:
+            state = self.client.get_lightbar()
+            if state.get("mode"):
+                kw["mode"] = state["mode"]
+            else:
+                self.notify("Pick a mode or enter a colour before applying.", severity="warning")
+                return
+        self._run_cli(
+            lambda: self.client.set_lightbar(**kw),
+            on_done=self._refresh_lightbar,
+        )
 
     def _lightbar_color_picker(self) -> None:
         """Open the colour popup. Uses push_screen+callback (not

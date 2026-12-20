@@ -46,7 +46,9 @@ _monitor_dir = next(
 if _monitor_dir is not None:
     sys.path.insert(0, str(_monitor_dir))
 
-from predatorsense_monitor import SystemMonitor, ThermalAlert, collect_diagnostics
+from predatorsense_monitor import (
+    SystemMonitor, ThermalAlert, collect_capabilities, collect_diagnostics,
+)
 from predatorsense_devices import (
     device_display_name,
     device_num_cells,
@@ -147,16 +149,20 @@ class PredatorSenseClient:
         """Return detected interfaces and their unvalidated hardware status."""
         return collect_diagnostics()
 
+    def get_capabilities(self) -> dict:
+        """Return lightweight capability/source metadata without sampling metrics."""
+        return collect_capabilities()
+
     def get_mode(self) -> str:        return self._read_text("mode")
     def get_color(self) -> str:       return self._read_text("color")
     def get_brightness(self) -> int:
         s = self._read_text("brightness", "0")
         try:    return int(s)
-        except: return 0
+        except ValueError: return 0
     def get_effect_id(self) -> int:
         s = self._read_text("effect_id", "0")
         try:    return int(s)
-        except: return 0
+        except ValueError: return 0
     def get_frame(self) -> bytes:
         return self._read_bin("frame")
 
@@ -391,6 +397,7 @@ class PredatorSenseClient:
                     continue
                 if v != 0:                  # GPU often 0 in D3cold
                     out[lbl] = v // 1000
+        nvme_idx = 0
         for h in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
             try:
                 name = Path(h, "name").read_text().strip()
@@ -403,7 +410,10 @@ class PredatorSenseClient:
                     pass
             elif name == "nvme":
                 try:
-                    out["nvme"] = int(Path(h, "temp1_input").read_text().strip()) // 1000
+                    val = int(Path(h, "temp1_input").read_text().strip()) // 1000
+                    key = "nvme" if nvme_idx == 0 else f"nvme{nvme_idx}"
+                    out[key] = val
+                    nvme_idx += 1
                 except (OSError, ValueError):
                     pass
         return out
@@ -431,15 +441,28 @@ class PredatorSenseClient:
         view even on unusual hardware."""
         info: dict = {}
         import glob
-        bats = sorted(glob.glob("/sys/class/power_supply/BAT*"))
-        if bats:
-            info["device"] = bats[0]
+        bat_path: str | None = None
+        for cand in sorted(glob.glob("/sys/class/power_supply/BAT*")):
+            try:
+                ps_type = Path(cand, "type").read_text().strip()
+            except OSError:
+                ps_type = "Battery"
+            try:
+                scope = Path(cand, "scope").read_text().strip()
+            except OSError:
+                scope = ""
+            if ps_type == "Battery" and scope != "Device":
+                bat_path = cand
+                break
+        if bat_path:
+            info["device"] = bat_path
             for k in ("manufacturer", "model_name", "technology",
                       "status", "capacity",
-                      "voltage_now", "current_now",
-                      "charge_full", "charge_full_design", "charge_now"):
+                      "voltage_now", "current_now", "power_now",
+                      "charge_full", "charge_full_design", "charge_now",
+                      "energy_full", "energy_full_design", "energy_now"):
                 try:
-                    info[k] = Path(bats[0], k).read_text().strip()
+                    info[k] = Path(bat_path, k).read_text().strip()
                 except OSError:
                     pass
         # Our own /sys/class/predatorsense/battery0/* (RW from the predatorsense group):
@@ -483,18 +506,19 @@ class PredatorSenseClient:
             return subprocess.CompletedProcess(
                 args=[], returncode=1, stdout="",
                 stderr="no calibration_mode attr; kernel module loaded?")
-        try:
-            p.write_text("1" if enable else "0")
-        except (PermissionError, OSError) as e:
-            return subprocess.CompletedProcess(
-                args=[], returncode=1, stdout="", stderr=str(e))
+        with self._lock:
+            try:
+                p.write_text("1" if enable else "0")
+            except (PermissionError, OSError) as e:
+                return subprocess.CompletedProcess(
+                    args=[], returncode=1, stdout="", stderr=str(e))
         return subprocess.CompletedProcess(
             args=[], returncode=0, stdout="", stderr="")
 
     # ---- lightbar (rear EC RGB strip)
 
     LIGHTBAR_DIR = Path("/sys/class/predatorsense/lightbar0")
-    LIGHTBAR_MODES = ("off", "breathing", "neon", "rainbow",
+    LIGHTBAR_MODES = ("off", "static", "breathing", "neon", "rainbow",
                       "wave", "ripple", "scanner", "strobe")
 
     def lightbar_present(self) -> bool:
@@ -535,6 +559,9 @@ class PredatorSenseClient:
     def lightbar_off(self) -> subprocess.CompletedProcess:
         return self._run("lightbar", "off")
 
+    def unified_apply(self, name: str) -> subprocess.CompletedProcess:
+        return self._run("unified", "apply", name, timeout=20.0)
+
     # ---- animations + designs catalogue (read filesystem, no CLI)
 
     def list_animations(self) -> dict[str, Path]:
@@ -545,9 +572,13 @@ class PredatorSenseClient:
 
 
 def _list_share_dir(kind: str) -> dict[str, Path]:
-    """{name: path}; user-installed overrides shipped by name."""
+    """{name: path}; precedence: user > /usr/local/share > /usr/share > checkout."""
     out: dict[str, Path] = {}
-    for d in SHARE_DIRS:
+    search_roots = list(reversed(SHARE_DIRS))
+    checkout = _SHARE_DIR / "cli"
+    if checkout.is_dir():
+        search_roots.insert(0, checkout)
+    for d in search_roots:
         p = d / kind
         if not p.is_dir():
             continue
@@ -571,7 +602,10 @@ class KeyboardLayout:
         if keymap_path is None:
             keymap_path = _find_default_keymap(device)
         if keymap_path and keymap_path.exists():
-            data = json.loads(keymap_path.read_text())
+            try:
+                data = json.loads(keymap_path.read_text())
+            except (OSError, json.JSONDecodeError):
+                data = {"keys": {}}
         else:
             data = {"keys": {}}
         if not isinstance(data, dict):

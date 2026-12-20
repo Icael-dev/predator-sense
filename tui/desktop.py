@@ -33,7 +33,7 @@ except (ImportError, ValueError) as error:
 from client import PredatorSenseClient
 from predatorsense_monitor import (
     SystemMonitor,
-    collect_diagnostics,
+    collect_capabilities,
     collect_doctor,
     format_bytes,
     format_doctor,
@@ -298,7 +298,12 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         self.cpu_history: deque[float] = deque(maxlen=36)
         self.temp_history: deque[float] = deque(maxlen=36)
         self._updating_battery = False
+        self._battery_pending = False
+        self._destroyed = False
+        self._telemetry_busy = False
+        self._monitor_lock = threading.Lock()
         self._selected_page = "dashboard"
+        self.connect("destroy", self._on_destroy)
 
         self.client: PredatorSenseClient | None
         try:
@@ -326,8 +331,6 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
             )
 
         header = Gtk.HeaderBar()
-        brand = _label("PREDATOR", "brand-label")
-        header.pack_start(brand)
         title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         title_box.append(_label("Predator", "brand-label"))
         sense_label = _label("Sense", "eyebrow")
@@ -336,7 +339,7 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         header.set_title_widget(title_box)
         refresh_button = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh_button.set_tooltip_text("Refresh telemetry")
-        refresh_button.connect("clicked", lambda _button: self._refresh_all())
+        refresh_button.connect("clicked", self._on_manual_refresh)
         header.pack_end(refresh_button)
         self.set_titlebar(header)
 
@@ -474,6 +477,9 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         if not self.rgb_modes:
             self.rgb_modes = ["off", "static", "breathing", "rainbow"]
         self.rgb_mode_dropdown = Gtk.DropDown.new_from_strings(self.rgb_modes)
+        cur_rgb_mode = self.client.get_mode() if self.client else ""
+        if cur_rgb_mode in self.rgb_modes:
+            self.rgb_mode_dropdown.set_selected(self.rgb_modes.index(cur_rgb_mode))
         self.rgb_color_entry = Gtk.Entry()
         self.rgb_color_entry.set_text(
             self.client.get_color() if self.client and self.client.get_color() else "#00cce6"
@@ -498,12 +504,26 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         lightbar_box.append(_label("REAR LIGHTBAR", "section-title"))
         self.lightbar_modes = list(PredatorSenseClient.LIGHTBAR_MODES)
         self.lightbar_mode_dropdown = Gtk.DropDown.new_from_strings(self.lightbar_modes)
+        cur_lb = (
+            self.client.get_lightbar()
+            if self.client and self.client.lightbar_present() else {}
+        )
+        cur_lb_mode = cur_lb.get("mode", "")
+        if cur_lb_mode in self.lightbar_modes:
+            self.lightbar_mode_dropdown.set_selected(self.lightbar_modes.index(cur_lb_mode))
         self.lightbar_color_entry = Gtk.Entry()
-        self.lightbar_color_entry.set_text("#00cce6")
+        cur_lb_color = cur_lb.get("color", "").lstrip("#")
+        self.lightbar_color_entry.set_text(
+            f"#{cur_lb_color}" if len(cur_lb_color) == 6 else "#00cce6"
+        )
         self.lightbar_color_entry.set_placeholder_text("#RRGGBB")
         self.lightbar_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
         self.lightbar_brightness.set_draw_value(True)
-        self.lightbar_brightness.set_value(180)
+        try:
+            init_lb_bright = int(cur_lb.get("brightness", 180))
+        except (TypeError, ValueError):
+            init_lb_bright = 180
+        self.lightbar_brightness.set_value(max(0, min(255, init_lb_bright)))
         self._append_control(lightbar_box, "Effect", self.lightbar_mode_dropdown)
         self._append_control(lightbar_box, "Color", self.lightbar_color_entry)
         self._append_control(lightbar_box, "Brightness", self.lightbar_brightness)
@@ -640,22 +660,67 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         if key == "diagnostics":
             self._refresh_diagnostics()
 
+    def _on_destroy(self, _widget) -> None:
+        self._destroyed = True
+
+    def _on_manual_refresh(self, _button) -> None:
+        self._refresh_all()
+        if self._selected_page == "diagnostics":
+            self._refresh_diagnostics()
+
     def _refresh_all(self) -> bool:
-        try:
-            metrics = self.client.get_system_metrics() if self.client else self.monitor.snapshot()
-        except Exception as error:
-            self.status_label.set_text(f"Telemetry refresh failed: {error}")
+        if self._destroyed:
+            return False
+        if self._telemetry_busy:
             return True
+        self._telemetry_busy = True
+
+        def collect() -> None:
+            try:
+                with self._monitor_lock:
+                    metrics = (
+                        self.client.get_system_metrics()
+                        if self.client else self.monitor.snapshot()
+                    )
+                temperatures = self.client.get_temps() if self.client else {}
+                fans = self.client.get_fans() if self.client else {}
+                battery = self.client.get_battery_info() if self.client else {}
+                profile = self.client.get_power_profile() if self.client else None
+                on_ac = self.client.on_ac_power() if self.client else None
+                lb_present = self.client.lightbar_present() if self.client else False
+                lightbar = self.client.get_lightbar() if lb_present else {}
+                payload = (metrics, temperatures, fans, battery, profile, on_ac, lb_present, lightbar, None)
+            except Exception as error:
+                payload = ({}, {}, {}, {}, None, None, False, {}, error)
+            GLib.idle_add(self._apply_telemetry, *payload)
+
+        threading.Thread(target=collect, name="predatorsense-telemetry", daemon=True).start()
+        return True
+
+    def _apply_telemetry(
+        self,
+        metrics: dict,
+        temperatures: dict,
+        fans: dict,
+        battery: dict,
+        profile: str | None,
+        on_ac: bool | None,
+        lb_present: bool,
+        lightbar: dict,
+        error: Exception | None,
+    ) -> bool:
+        self._telemetry_busy = False
+        if self._destroyed:
+            return False
+        if error is not None:
+            self.status_label.set_text(f"Telemetry refresh failed: {error}")
+            return False
 
         cpu = metrics.get("cpu_percent")
         memory = metrics.get("memory", {})
         disk = metrics.get("disk", {})
         network = metrics.get("network", {})
         gpus = metrics.get("gpus", [])
-        temperatures = self.client.get_temps() if self.client else {}
-        fans = self.client.get_fans() if self.client else {}
-        battery = self.client.get_battery_info() if self.client else {}
-        profile = self.client.get_power_profile() if self.client else None
 
         if cpu is not None:
             self.cpu_history.append(cpu)
@@ -718,14 +783,18 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         )
 
         self.power_current.set_text(profile or "Unavailable")
+        source_text = (
+            "AC adapter" if on_ac is True
+            else "Battery" if on_ac is False
+            else "Unknown"
+        )
         self.power_detail.set_text(
-            f"Power source: {'AC adapter' if self.client and self.client.on_ac_power() else 'Battery / unknown'}"
+            f"Power source: {source_text}"
             if self.client else self.module_error
         )
 
         self._update_battery(battery)
-        if self.client and self.client.lightbar_present():
-            lightbar = self.client.get_lightbar()
+        if self.client and lb_present:
             self.lightbar_card_detail.set_text(
                 "Current state: " + ", ".join(
                     f"{key} {value}" for key, value in lightbar.items()
@@ -743,7 +812,7 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
                 )
         else:
             self.status_label.set_text(f"Monitoring only · {self.module_error}")
-        return True
+        return False
 
     @staticmethod
     def _set_card(card: tuple[Gtk.Label, Gtk.Label], value: str, detail: str) -> None:
@@ -768,25 +837,31 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         self._set_card(self.battery_cards["design"],
                        _amp_hours(full) if full else "Unavailable",
                        f"Design capacity: {_amp_hours(design)}" if design else "Capacity telemetry")
-        self._updating_battery = True
-        self.battery_limit_switch.set_active(str(health) == "1")
-        self.battery_limit_switch.set_sensitive(self.client is not None and health is not None)
-        self._updating_battery = False
+        if not self._battery_pending:
+            self._updating_battery = True
+            self.battery_limit_switch.set_active(str(health) == "1")
+            self.battery_limit_switch.set_sensitive(self.client is not None and health is not None)
+            self._updating_battery = False
 
     def _refresh_diagnostics(self) -> bool:
+        if self._destroyed:
+            return False
+
         def collect() -> None:
             try:
                 doctor = collect_doctor()
-                diagnostics = collect_diagnostics()
-                result = (format_doctor(doctor), diagnostics, None)
+                capabilities = collect_capabilities()
+                result = (format_doctor(doctor), capabilities, None)
             except Exception as error:
                 result = ("Unable to collect diagnostics.", {}, error)
             GLib.idle_add(self._show_diagnostics, *result)
 
         threading.Thread(target=collect, name="predatorsense-diagnostics", daemon=True).start()
-        return False
+        return True
 
     def _show_diagnostics(self, doctor_text: str, diagnostics: dict, error: Exception | None) -> bool:
+        if self._destroyed:
+            return False
         if error:
             self.diagnostics_report.set_text(f"{doctor_text}\n{error}")
             return False
@@ -819,6 +894,10 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
         threading.Thread(target=run, name="predatorsense-action", daemon=True).start()
 
     def _finish_action(self, title: str, result, error: Exception | None) -> bool:
+        if self._destroyed:
+            return False
+        if title == "battery charge limit":
+            self._battery_pending = False
         if error is not None:
             self.status_label.set_text(f"{title} failed: {error}")
             return False
@@ -843,33 +922,36 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
     def _apply_keyboard(self, _button) -> None:
         if self.client is None:
             return
-        color = self._normalize_color(self.rgb_color_entry)
-        if color is None:
-            self.status_label.set_text("Enter a valid six-digit hex color, for example #00cce6")
-            return
         index = self.rgb_mode_dropdown.get_selected()
         mode = self.rgb_modes[index] if index < len(self.rgb_modes) else "static"
         brightness = int(self.rgb_brightness.get_value())
         if mode == "off":
             operation = self.client.rgb_off
-        elif mode == "static":
-            operation = lambda: self.client.rgb_static(color, brightness=brightness)
         else:
-            operation = lambda: self.client.rgb_effect(
-                mode, hex_color=color, brightness=brightness,
-            )
+            color = self._normalize_color(self.rgb_color_entry)
+            if color is None:
+                self.status_label.set_text("Enter a valid six-digit hex color, for example #00cce6")
+                return
+            if mode == "static":
+                operation = lambda: self.client.rgb_static(color, brightness=brightness)
+            else:
+                operation = lambda: self.client.rgb_effect(
+                    mode, hex_color=color, brightness=brightness,
+                )
         self._start_action("keyboard lighting", operation)
 
     def _apply_lightbar(self, _button) -> None:
         if self.client is None or not self.client.lightbar_present():
             self.status_label.set_text("Lightbar controls are unavailable on this system")
             return
-        color = self._normalize_color(self.lightbar_color_entry)
-        if color is None:
-            self.status_label.set_text("Enter a valid six-digit hex color, for example #00cce6")
-            return
         index = self.lightbar_mode_dropdown.get_selected()
         mode = self.lightbar_modes[index] if index < len(self.lightbar_modes) else "off"
+        color: str | None = None
+        if mode != "off":
+            color = self._normalize_color(self.lightbar_color_entry)
+            if color is None:
+                self.status_label.set_text("Enter a valid six-digit hex color, for example #00cce6")
+                return
         self._start_action(
             "lightbar lighting",
             lambda: self.client.set_lightbar(
@@ -888,6 +970,7 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
     def _on_battery_limit_changed(self, switch: Gtk.Switch, _property) -> None:
         if self._updating_battery or self.client is None:
             return
+        self._battery_pending = True
         enabled = switch.get_active()
         self._start_action(
             "battery charge limit",

@@ -210,6 +210,24 @@ class ColorWheel(Static, can_focus=True):
     def set_value(self, v: float) -> None:
         self.value = max(0.0, min(1.0, v))
 
+    def set_hex(self, hex_str: str) -> None:
+        norm = parse_color(hex_str)
+        if not norm:
+            return
+        r, g, b = hex_to_rgb(norm)
+        import colorsys
+        h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        self._hue = h
+        self._sat = s
+        self.value = v
+        cx, cy, r_max = self._geom()
+        angle = h * 2.0 * math.pi
+        rad = s * r_max
+        sx = int(round(cx + math.cos(angle) * rad))
+        sy = int(round(cy + math.sin(angle) * rad / self.ASPECT))
+        self._sel = (max(0, min(self.WIDTH - 1, sx)), max(0, min(self.HEIGHT - 1, sy)))
+        self.refresh()
+
     def watch_value(self, _old, _new) -> None:
         self.refresh()
 
@@ -476,6 +494,13 @@ class ColorPopup(ModalScreen[str | None]):
                 self.query_one("#in_r", Input).value = str(r)
                 self.query_one("#in_g", Input).value = str(g)
                 self.query_one("#in_b", Input).value = str(b)
+            if src != "wheel":
+                wheel = self.query_one("#wheel", ColorWheel)
+                wheel.set_hex(norm)
+                try:
+                    self.query_one("#val_slider", Slider).value = int(round(wheel.value * 100))
+                except Exception:
+                    pass
         finally:
             self._sync = False
 
@@ -483,6 +508,8 @@ class ColorPopup(ModalScreen[str | None]):
         self._set_color(event.hex, src="wheel")
 
     def on_slider_changed(self, event: Slider.Changed) -> None:
+        if self._sync:
+            return
         if event.slider.id == "val_slider":
             wheel = self.query_one("#wheel", ColorWheel)
             wheel.set_value(event.value / 100)
@@ -579,7 +606,7 @@ class KeyboardView(Static):
             return
         self._last_key = key
         rgb = frame_to_rgb(raw, self.kbd_layout.num_cells)
-        scale = bright / 255.0 if bright > 0 else 1.0
+        scale = bright / 255.0
         rgb = [(int(r * scale), int(g * scale), int(b * scale)) for r, g, b in rgb]
         self.frame_rgb = rgb
         self.refresh()

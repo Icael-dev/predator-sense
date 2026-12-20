@@ -273,7 +273,7 @@ def sparkline(values: Iterable[float]) -> str:
     if high == low:
         return levels[len(levels) // 2] * len(points)
     span = high - low
-    return "".join(levels[min(7, int((value - low) / span * 7))]
+    return "".join(levels[min(7, round((value - low) / span * 7))]
                    for value in points)
 
 
@@ -285,6 +285,10 @@ def _read_optional(path: Path) -> str | None:
 
 
 def _systemd_unit_status(unit: str, user: bool = False) -> str:
+    if user and not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        uid = os.getuid()
+        if not Path(f"/run/user/{uid}/bus").exists():
+            return "unknown"
     command = ["systemctl"]
     if user:
         command.append("--user")
@@ -297,6 +301,41 @@ def _systemd_unit_status(unit: str, user: bool = False) -> str:
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
     return "active" if result.returncode == 0 else "inactive"
+
+
+def _systemd_oneshot_status(unit: str, user: bool = False) -> str:
+    """Return status for a Type=oneshot unit (which is 'inactive' after exiting)."""
+    if user and not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        uid = os.getuid()
+        if not Path(f"/run/user/{uid}/bus").exists():
+            return "unknown"
+    command = ["systemctl"]
+    if user:
+        command.append("--user")
+    command.extend(("show", "-p", "UnitFileState", "-p", "Result", "-p", "ExecMainStatus", unit))
+    try:
+        result = subprocess.run(
+            command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, check=False, timeout=2,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    if result.returncode != 0:
+        return "unknown"
+    props: dict[str, str] = {}
+    for line in result.stdout.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            props[k.strip()] = v.strip()
+    state = props.get("UnitFileState", "")
+    result_str = props.get("Result", "")
+    if state in ("enabled", "enabled-runtime", "static"):
+        if result_str in ("", "success"):
+            return "active"
+        return "failed"
+    if state in ("disabled", "not-found", "masked"):
+        return "inactive"
+    return "unknown"
 
 
 def collect_doctor(*, proc_root: Path = Path("/proc"),
@@ -358,6 +397,9 @@ def collect_doctor(*, proc_root: Path = Path("/proc"),
         *ps_root.glob("lightbar*/apply"),
         *ps_root.glob("gaming*/lcd_overdrive"),
     ] if sysfs_present else []
+    pp_path = sys_root / "firmware/acpi/platform_profile"
+    if pp_path.exists():
+        write_paths.append(pp_path)
     writable = [path for path in write_paths if os.access(path, os.W_OK)]
     if writable:
         add_check("permissions", "pass", f"Write access is available for {len(writable)} control attribute(s).")
@@ -373,17 +415,22 @@ def collect_doctor(*, proc_root: Path = Path("/proc"),
         )
 
     services = (
-        ("predatorsense-perms.service", False,
+        ("predatorsense-perms.service", False, False,
          "Enable the system permissions service with `sudo systemctl enable --now predatorsense-perms.service`."),
-        ("predatorsense-restore.service", True,
+        ("predatorsense-restore.service", True, True,
          "Enable with `systemctl --user enable --now predatorsense-restore.service` if login restoration is desired."),
-        ("predatorsense-powerwatch.service", True,
+        ("predatorsense-powerwatch.service", True, False,
          "Enable with `systemctl --user enable --now predatorsense-powerwatch.service` if AC/battery switching is desired."),
     )
-    for unit, user_service, action in services:
-        state = query(unit, user_service)
+    for unit, user_service, is_oneshot, action in services:
+        if systemd_query is None and is_oneshot:
+            state = _systemd_oneshot_status(unit, user_service)
+        else:
+            state = query(unit, user_service)
         if state == "active":
-            add_check(f"service:{unit}", "pass", f"{unit} is active.")
+            add_check(f"service:{unit}", "pass", f"{unit} is active/enabled.")
+        elif state == "failed":
+            add_check(f"service:{unit}", "warn", f"{unit} last run failed.", action)
         elif state == "inactive":
             add_check(f"service:{unit}", "warn", f"{unit} is inactive.", action)
         else:
@@ -408,11 +455,9 @@ def format_doctor(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def collect_diagnostics(*, proc_root: Path = Path("/proc"),
-                        sys_root: Path = Path("/sys"),
-                        root_path: Path = Path("/"),
-                        sample_interval: float = 0.0) -> dict[str, Any]:
-    """Report detected interfaces, not an assertion of model validation."""
+def collect_capabilities(*, proc_root: Path = Path("/proc"),
+                         sys_root: Path = Path("/sys")) -> dict[str, Any]:
+    """Lightweight capability/source probe without running a full metrics snapshot."""
     proc_root = Path(proc_root)
     sys_root = Path(sys_root)
     ps_root = sys_root / "class/predatorsense"
@@ -432,33 +477,47 @@ def collect_diagnostics(*, proc_root: Path = Path("/proc"),
         except OSError:
             detected = False
         components[name] = "detected" if detected else "not_detected"
-    # Keep a null result for missing files and a string status for every source.
-    monitor = SystemMonitor(proc_root=proc_root, sys_root=sys_root, root_path=root_path)
-    metrics = monitor.snapshot()
-    if sample_interval > 0:
-        time.sleep(sample_interval)
-        metrics = monitor.snapshot()
     dmi = sys_root / "class/dmi/id"
     product_name = _read_optional(dmi / "product_name")
     return {
-        "generated_at": metrics["timestamp"],
         "system": {
             "os": platform.platform(),
             "vendor": _read_optional(dmi / "sys_vendor"),
-            "product_name": _read_optional(dmi / "product_name"),
+            "product_name": product_name,
             "product_version": _read_optional(dmi / "product_version"),
         },
         "compatibility": assess_model(product_name),
         "sources": {
             "cpu": "detected" if (proc_root / "stat").is_file() else "not_detected",
             "memory": "detected" if (proc_root / "meminfo").is_file() else "not_detected",
-            "gpu": "detected" if metrics["gpus"] else "not_detected",
             "predatorsense": {
                 "status": "detected" if ps_root.is_dir() else "not_detected",
                 "validation": "not_assessed",
                 "components": components,
             },
         },
+    }
+
+
+def collect_diagnostics(*, proc_root: Path = Path("/proc"),
+                        sys_root: Path = Path("/sys"),
+                        root_path: Path = Path("/"),
+                        sample_interval: float = 0.0) -> dict[str, Any]:
+    """Report detected interfaces, not an assertion of model validation."""
+    caps = collect_capabilities(proc_root=proc_root, sys_root=sys_root)
+    # Keep a null result for missing files and a string status for every source.
+    monitor = SystemMonitor(proc_root=proc_root, sys_root=sys_root, root_path=root_path)
+    metrics = monitor.snapshot()
+    if sample_interval > 0:
+        time.sleep(sample_interval)
+        metrics = monitor.snapshot()
+    sources = dict(caps["sources"])
+    sources["gpu"] = "detected" if metrics["gpus"] else "not_detected"
+    return {
+        "generated_at": metrics["timestamp"],
+        "system": caps["system"],
+        "compatibility": caps["compatibility"],
+        "sources": sources,
         "metrics": metrics,
     }
 

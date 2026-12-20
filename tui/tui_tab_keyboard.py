@@ -24,16 +24,24 @@ class KeyboardTabMixin:
     """
 
     # Effects that take a single colour and would benefit from the
-    # popup. Palette effects (rainbow / neon / explosion / stars) get
-    # applied directly with the cached last colour as a no-op input.
+    # popup. Palette effects (rainbow / neon / meteor) get applied
+    # directly with the cached last colour as a no-op input.
     COLOR_EFFECTS = {"static", "breathing", "snake", "ripple",
-                     "pulse", "meteor", "aura"}
+                     "rain", "explosion", "pulse", "stars", "meteor", "aura"}
 
     # Debounce window for the global Brightness / Timeout inputs. Timeout
     # has no global sysfs (it's a per-command CLI flag) so we cache it in
     # `last_timeout` for the next effect.
     DEBOUNCE_S = 0.75
     last_timeout = 0
+
+    @staticmethod
+    def _safe_widget_id(prefix: str, name: str) -> str:
+        import hashlib
+        import re
+        slug = re.sub(r"[^a-zA-Z0-9_-]", "_", name).strip("_") or "item"
+        digest = hashlib.blake2b(name.encode("utf-8"), digest_size=3).hexdigest()
+        return f"{prefix}_{slug}_{digest}"
 
     # ---------- compose
 
@@ -101,11 +109,13 @@ class KeyboardTabMixin:
             "brightness / timeout (see Controls)."
         )
         designs = self.client.list_designs()
-        yield ButtonGrid(*[
-            Button(name.replace("_", " ").title(),
-                   id=f"design_{name}")
-            for name in designs
-        ], id="designs_grid")
+        self._design_targets = {}
+        buttons = []
+        for name in designs:
+            bid = self._safe_widget_id("design", name)
+            self._design_targets[bid] = name
+            buttons.append(Button(name.replace("_", " ").title(), id=bid))
+        yield ButtonGrid(*buttons, id="designs_grid")
 
     def _compose_animations(self) -> ComposeResult:
         yield InfoButton(
@@ -113,12 +123,14 @@ class KeyboardTabMixin:
             "replaced by whatever you click next."
         )
         anims = self.client.list_animations()
-        yield ButtonGrid(*[
-            Button(name.replace("_", " ").title(),
-                   id=f"anim_{name}",
-                   variant="success")
-            for name in anims
-        ], id="anims_grid")
+        self._anim_targets = {}
+        buttons = []
+        for name in anims:
+            bid = self._safe_widget_id("anim", name)
+            self._anim_targets[bid] = name
+            buttons.append(Button(name.replace("_", " ").title(),
+                                  id=bid, variant="success"))
+        yield ButtonGrid(*buttons, id="anims_grid")
 
     def _compose_profiles(self) -> ComposeResult:
         yield InfoButton(
@@ -160,17 +172,16 @@ class KeyboardTabMixin:
     # ---------- profile list
 
     async def _reload_profile_list(self) -> None:
-        """Reload the profile ListView.
-
-        ListView.clear() / .append() return awaitables; if we don't await
-        clear() the appends queue up against children that haven't been
-        removed yet, which then explodes on duplicate IDs. Doing this
-        properly = make the function async and await clear.
-        """
+        """Reload the profile ListView without blocking the UI thread."""
+        import asyncio
         lv = self.query_one("#profile_list", ListView)
+        names = await asyncio.to_thread(self.client.profile_list)
         await lv.clear()
-        for name in self.client.profile_list():
-            await lv.append(ListItem(Label(name), id=f"profile_{name}"))
+        self._profile_targets = {}
+        for name in names:
+            item_id = self._safe_widget_id("profile", name)
+            self._profile_targets[item_id] = name
+            await lv.append(ListItem(Label(name), id=item_id))
 
     # ---------- button routing for this tab
 
@@ -185,14 +196,18 @@ class KeyboardTabMixin:
         elif bid.startswith("effect_"):
             self._apply_effect(bid.removeprefix("effect_"))
         elif bid.startswith("design_"):
-            self._apply_design(bid.removeprefix("design_"))
+            name = getattr(self, "_design_targets", {}).get(bid, bid.removeprefix("design_"))
+            self._apply_design(name)
         elif bid.startswith("anim_"):
-            self._apply_animation(bid.removeprefix("anim_"))
+            name = getattr(self, "_anim_targets", {}).get(bid, bid.removeprefix("anim_"))
+            self._apply_animation(name)
         elif bid == "btn_profile_save":
             name = self.query_one("#profile_name", Input).value.strip()
             if name:
-                self._run_cli(lambda: self.client.profile_save(name))
-                await self._reload_profile_list()
+                self._run_cli(
+                    lambda: self.client.profile_save(name),
+                    on_done=lambda: self.run_worker(self._reload_profile_list()),
+                )
         elif bid == "btn_profile_load":
             name = self.query_one("#profile_name", Input).value.strip()
             if name:
@@ -200,8 +215,10 @@ class KeyboardTabMixin:
         elif bid == "btn_profile_delete":
             name = self.query_one("#profile_name", Input).value.strip()
             if name:
-                self._run_cli(lambda: self.client.profile_delete(name))
-                await self._reload_profile_list()
+                self._run_cli(
+                    lambda: self.client.profile_delete(name),
+                    on_done=lambda: self.run_worker(self._reload_profile_list()),
+                )
         elif bid == "btn_profile_refresh":
             await self._reload_profile_list()
         elif bid == "btn_paint_one":
@@ -222,7 +239,9 @@ class KeyboardTabMixin:
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         item_id = event.item.id or ""
         if item_id.startswith("profile_"):
-            name = item_id.removeprefix("profile_")
+            name = getattr(self, "_profile_targets", {}).get(
+                item_id, item_id.removeprefix("profile_")
+            )
             self.query_one("#profile_name", Input).value = name
 
     # ---------- auto-save brightness + timeout
@@ -262,15 +281,11 @@ class KeyboardTabMixin:
                 return
         except Exception:
             pass
-        # Shell out via the same CLI the client uses — picks up the
-        # right cli_path (handles /usr/local/bin vs /usr/bin).
-        r = self.client._run("brightness", str(val), "--apply")
-        if r.returncode != 0:
-            self.notify(f"brightness write failed: "
-                        f"{r.stderr.strip() or r.stdout.strip()}",
-                        severity="error")
-        else:
-            self.notify(f"brightness → {val}", timeout=2)
+        # Shell out off the UI thread so the slider stays responsive.
+        self._run_cli(
+            lambda: self.client._run("brightness", str(val), "--apply"),
+            on_done=lambda: self.notify(f"brightness → {val}", timeout=2),
+        )
 
     def _commit_timeout(self) -> None:
         try:
@@ -315,7 +330,7 @@ class KeyboardTabMixin:
 
     def _run_static(self, col: str) -> None:
         b = self._kb_brightness_value()
-        t = self._int_or("kb_timeout",     0)
+        t = self.last_timeout
         self._run_cli(lambda: self.client.rgb_static(col, brightness=b, timeout=t))
 
     def _apply_effect(self, mode: str) -> None:
@@ -332,19 +347,19 @@ class KeyboardTabMixin:
 
     def _run_effect(self, mode: str, col: str | None) -> None:
         b = self._kb_brightness_value()
-        t = self._int_or("kb_timeout",     0)
+        t = self.last_timeout
         self._run_cli(lambda: self.client.rgb_effect(
             mode, hex_color=col, brightness=b, timeout=t,
         ))
 
     def _apply_design(self, name: str) -> None:
         b = self._kb_brightness_value()
-        t = self._int_or("kb_timeout",     0)
+        t = self.last_timeout
         self._run_cli(lambda: self.client.rgb_design(name, brightness=b, timeout=t))
 
     def _apply_animation(self, name: str) -> None:
         b = self._kb_brightness_value()
-        t = self._int_or("kb_timeout",     0)
+        t = self.last_timeout
         self._run_cli(lambda: self.client.rgb_animate(name, brightness=b, timeout=t))
 
     def _paint_one(self) -> None:
@@ -355,8 +370,12 @@ class KeyboardTabMixin:
         col = self._color_or_warn("paint_color")
         if col is None:
             return
+        h = col.lstrip("#")
+        rgb = (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+        if self.selected_cell is not None and 0 <= self.selected_cell < len(self._paint_buf):
+            self._paint_buf[self.selected_cell] = rgb
         b = self._kb_brightness_value()
-        t = self._int_or("kb_timeout",     0)
+        t = self.last_timeout
         self._run_cli(lambda: self.client.rgb_key(
             self.selected_name, col, brightness=b, timeout=t,
         ))
@@ -372,8 +391,14 @@ class KeyboardTabMixin:
         col = self._color_or_warn("paint_color")
         if col is None:
             return
+        h = col.lstrip("#")
+        rgb = (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+        for n in names:
+            idx = self.kbd_layout.keys.get(n)
+            if idx is not None and 0 <= int(idx) < len(self._paint_buf):
+                self._paint_buf[int(idx)] = rgb
         b = self._kb_brightness_value()
-        t = self._int_or("kb_timeout",     0)
+        t = self.last_timeout
         self._run_cli(lambda: self.client.rgb_keys(
             names, col, brightness=b, timeout=t,
         ))
@@ -381,7 +406,7 @@ class KeyboardTabMixin:
     def _paint_all(self) -> None:
         frame = rgb_to_frame(self._paint_buf, self.kbd_layout.num_cells)
         b = self._kb_brightness_value()
-        t = self._int_or("kb_timeout",     0)
+        t = self.last_timeout
         self._run_cli(lambda: self.client.rgb_perkey(
             frame, brightness=b, timeout=t,
         ))

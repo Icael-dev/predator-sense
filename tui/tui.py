@@ -115,7 +115,6 @@ class PredatorSenseApp(
 
     BINDINGS = [
         Binding("q",      "quit",         "Quit"),
-        Binding("escape", "quit",         "Quit"),
         Binding("ctrl+r", "refresh",      "Refresh"),
         Binding("t",      "cycle_theme",  "Theme"),
         Binding("?",      "help",         "Help"),
@@ -181,22 +180,9 @@ class PredatorSenseApp(
         self.theme = "neon-predatorsense"
         self.title = "predatorsense"
         self.sub_title = self.client.device_name()
-        await self._reload_profile_list()
-        # Live updates for the data-driven tabs. 1Hz is enough for human
-        # eyes and cheap on the EC (each tick = 2 sysfs reads + 1
-        # platform profile read). FanSpinner runs its own 20Hz visual
-        # loop on the rpm value we set here.
+        # Prime only the initially visible tab; other tabs refresh lazily
+        # when activated via on_tabbed_content_tab_activated.
         self._refresh_home()
-        self._refresh_system()
-        self._refresh_power()
-        self._refresh_thermal()
-        self._refresh_battery()
-        # First mount: pull live kernel state into the lightbar inputs.
-        # Subsequent timer ticks ONLY refresh the status line so a
-        # user typing in the brightness/speed inputs doesn't get
-        # their value clobbered every 5s.
-        self._refresh_lightbar(sync_inputs=True)
-        self._refresh_unified()
         # Only run a tab's recurring refresh while that tab is actually
         # visible — reading sysfs + updating widgets for hidden tabs every
         # 1-5s is pure waste (and part of what made the UI stutter). The
@@ -231,7 +217,7 @@ class PredatorSenseApp(
                 fn()
         return run
 
-    def on_tabbed_content_tab_activated(self, event) -> None:
+    async def on_tabbed_content_tab_activated(self, event) -> None:
         # The tab we just switched to may be up to one interval stale (its
         # timer only fires while active), so refresh it once, now.
         tab = self._current_tab()
@@ -240,15 +226,19 @@ class PredatorSenseApp(
                 self._refresh_home()
             elif tab == "system":
                 self._refresh_system()
+            elif tab == "keyboard":
+                self._refresh_preview()
+                await self._reload_profile_list()
             elif tab == "power":
                 self._refresh_thermal()
                 self._refresh_power()
             elif tab == "battery":
                 self._refresh_battery()
             elif tab == "lightbar":
-                self._refresh_lightbar()
+                self._refresh_lightbar(sync_inputs=not getattr(self, "_lb_synced", False))
+                self._lb_synced = True
             elif tab == "unified":
-                self._refresh_unified()
+                await self._refresh_unified()
         except Exception:
             pass
 
@@ -272,11 +262,12 @@ class PredatorSenseApp(
         bid = event.button.id or ""
         if await self._kb_handle_button(bid, event):
             return
+        if await self._unified_handle_button(bid, event):
+            return
         for handler in (
             self._power_handle_button,
             self._battery_handle_button,
             self._lightbar_handle_button,
-            self._unified_handle_button,
         ):
             if handler(bid, event):
                 return
@@ -316,7 +307,15 @@ class PredatorSenseApp(
             _cb,
         )
 
-    def _run_cli(self, fn) -> None:
+    def _safe_call_from_thread(self, fn, *args, **kwargs) -> None:
+        if not self.is_running:
+            return
+        try:
+            self.call_from_thread(fn, *args, **kwargs)
+        except RuntimeError:
+            pass
+
+    def _run_cli(self, fn, *, on_done=None) -> None:
         """Run a state-changing CLI call in a worker thread so the UI
         stays responsive while subprocess + the kernel module work.
         """
@@ -325,19 +324,26 @@ class PredatorSenseApp(
                 r = fn()
                 if r.returncode != 0:
                     msg = r.stderr.strip() or r.stdout.strip() or f"exit {r.returncode}"
-                    self.call_from_thread(self.notify,
-                        f"CLI failed: {msg}", severity="error")
+                    self._safe_call_from_thread(
+                        self.notify, f"CLI failed: {msg}", severity="error"
+                    )
             except Exception as e:
-                self.call_from_thread(self.notify,
-                    f"CLI exception: {e}", severity="error")
+                self._safe_call_from_thread(
+                    self.notify, f"CLI exception: {e}", severity="error"
+                )
             finally:
-                self.call_from_thread(self._refresh_preview)
+                self._safe_call_from_thread(self._refresh_preview)
+                if on_done is not None:
+                    self._safe_call_from_thread(on_done)
         import threading
         threading.Thread(target=_go, daemon=True).start()
 
     def _refresh_preview(self) -> None:
-        view = self.query_one("#kbview", KeyboardView)
-        view._poll()
+        try:
+            view = self.query_one("#kbview", KeyboardView)
+            view._poll()
+        except Exception:
+            pass
 
     def _refresh_livestat(self) -> None:
         """Update the slim status strip above the footer."""
@@ -345,22 +351,42 @@ class PredatorSenseApp(
             pwr = self.client.get_power_profile() or "?"
             pretty = getattr(self, "POWER_LABELS", {}).get(pwr, pwr)
             temps = self.client.get_temps()
-            top_t = max((temps.get(k, 0) for k in ("cpu_pkg", "cpu")), default=0)
+            vals = [temps[k] for k in ("cpu_pkg", "cpu")
+                    if isinstance(temps.get(k), (int, float)) and temps[k] > 0]
+            top_t = f"{max(vals)}°" if vals else "—"
             bri = self.client.get_brightness()
             ac = self.client.on_ac_power()
             plug = "AC" if ac is True else "BAT" if ac is False else "—"
             self.query_one("#livestat", Static).update(
-                f"[#f7b32b]{pretty}[/]  ·  [#00e5ff]{top_t}°[/]  ·  "
+                f"[#f7b32b]{pretty}[/]  ·  [#00e5ff]{top_t}[/]  ·  "
                 f"bright [#f5e8ff]{bri}[/]  ·  [dim]{plug}[/]   "
             )
         except Exception:
-            self.query_one("#livestat", Static).update("[dim]status unavailable[/]")
+            try:
+                self.query_one("#livestat", Static).update("[dim]status unavailable[/]")
+            except Exception:
+                pass
 
     # ---------- global key actions
 
     async def action_refresh(self) -> None:
+        tab = self._current_tab()
         self._refresh_preview()
-        await self._reload_profile_list()
+        if tab == "home":
+            self._refresh_home()
+        elif tab == "system":
+            self._refresh_system()
+        elif tab == "keyboard":
+            await self._reload_profile_list()
+        elif tab == "power":
+            self._refresh_thermal()
+            self._refresh_power()
+        elif tab == "battery":
+            self._refresh_battery()
+        elif tab == "lightbar":
+            self._refresh_lightbar(sync_inputs=True)
+        elif tab == "unified":
+            await self._refresh_unified()
 
     def action_cycle_theme(self) -> None:
         try:

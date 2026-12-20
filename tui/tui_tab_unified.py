@@ -29,24 +29,30 @@ class UnifiedTabMixin:
                 yield Button("Refresh list", id="uni_refresh")
                 yield Button("Open profiles dir", id="uni_open_dir")
 
-    def _unified_handle_button(self, bid: str, event) -> bool:
+    async def _unified_handle_button(self, bid: str, event) -> bool:
         if bid.startswith("uni_apply_"):
-            self._apply_unified(bid.removeprefix("uni_apply_"))
+            name = getattr(self, "_uni_targets", {}).get(bid, bid.removeprefix("uni_apply_"))
+            self._apply_unified(name)
         elif bid == "uni_refresh":
-            self._refresh_unified()
+            await self._refresh_unified()
         elif bid == "uni_open_dir":
             import subprocess
             d = _real_home() / ".config" / "predatorsense" / "designs" / "unified"
             d.mkdir(parents=True, exist_ok=True)
             try:
-                subprocess.Popen(["xdg-open", str(d)])
+                subprocess.Popen(
+                    ["xdg-open", str(d)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
             except Exception:
                 self.notify(f"Open: {d}", timeout=4)
         else:
             return False
         return True
 
-    def _refresh_unified(self) -> None:
+    async def _refresh_unified(self) -> None:
         """Rebuild the Unified tab's theme buttons by scanning
         ~/.config/predatorsense/designs/unified and the shipped
         directory. Idempotent — safe to call repeatedly."""
@@ -55,11 +61,11 @@ class UnifiedTabMixin:
         except Exception:
             return
         # Drop everything currently in the container then re-populate.
-        box.remove_children()
+        await box.remove_children()
         themes = self._list_unified_themes()
         if not themes:
-            box.mount(Static("[yellow]no unified themes found "
-                              "(install missing?)[/]"))
+            await box.mount(Static("[yellow]no unified themes found "
+                                   "(install missing?)[/]"))
             self.query_one("#uni_status", Static).update(
                 "no themes available")
             return
@@ -74,6 +80,7 @@ class UnifiedTabMixin:
             if n not in ordered:
                 ordered.append(n)
         # 4 buttons per row.
+        self._uni_targets = {}
         row: list[Button] = []
         for name in ordered:
             variant = "primary"
@@ -83,15 +90,17 @@ class UnifiedTabMixin:
                 variant = "warning"
             elif name not in SHIPPED_ORDER:
                 variant = "success"     # user-saved themes stand out
-            row.append(Button(name, id=f"uni_apply_{name}",
-                              variant=variant))
+            bid = self._safe_widget_id("uni_apply", name)
+            self._uni_targets[bid] = name
+            row.append(Button(name, id=bid, variant=variant))
             if len(row) == 4:
-                box.mount(Horizontal(*row, classes="btn-row"))
+                await box.mount(Horizontal(*row, classes="btn-row"))
                 row = []
         if row:
-            box.mount(Horizontal(*row, classes="btn-row"))
+            await box.mount(Horizontal(*row, classes="btn-row"))
+        noun = "theme" if len(themes) == 1 else "themes"
         self.query_one("#uni_status", Static).update(
-            f"  {len(themes)} themes available")
+            f"  {len(themes)} {noun} available")
 
     def _list_unified_themes(self) -> dict:
         """Mirror _list_unified() from the CLI."""
@@ -116,12 +125,7 @@ class UnifiedTabMixin:
         return out
 
     def _apply_unified(self, name: str) -> None:
-        self._run_cli(lambda: self._client_unified_apply(name))
-        self.call_after_refresh(self._refresh_lightbar)
-
-    def _client_unified_apply(self, name: str):
-        """Shell out via the main CLI. Mirrors client.py shape."""
-        import subprocess
-        return subprocess.run(
-            [self.client.cli_path, "unified", "apply", name],
-            capture_output=True, text=True, timeout=20)
+        self._run_cli(
+            lambda: self.client.unified_apply(name),
+            on_done=self._refresh_lightbar,
+        )

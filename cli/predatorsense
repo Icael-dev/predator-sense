@@ -31,6 +31,7 @@ import re
 import select
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -231,16 +232,34 @@ def parse_timeout(v) -> int:
     return t
 
 
+def parse_brightness(v) -> int:
+    try:
+        b = int(v)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError("brightness must be an integer 0..255")
+    if not (0 <= b <= 255):
+        raise argparse.ArgumentTypeError("brightness must be 0..255")
+    return b
+
+
+def parse_timeout_nonneg(v) -> int:
+    try:
+        t = int(v)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError("timeout must be a non-negative integer")
+    if t < 0:
+        raise argparse.ArgumentTypeError("timeout must be >= 0")
+    return t
+
+
 def _add_timeout_arg(parser, default=DEFAULT_TIMEOUT_S):
     parser.add_argument(
         "--timeout", type=parse_timeout, default=default,
-        help=(f"override how long the LEDs stay lit, in seconds (0..{TIMEOUT_MAX_S}). "
+        help=(f"inactivity timeout in seconds (0..{TIMEOUT_MAX_S}). "
               f"Default 0 means 'no override' -- static modes use the EC's natural "
               f"idle (dim after ~60s, wake on keypress); animations run forever. "
-              f"For static modes, a positive value runs a keepalive for N seconds "
-              f"then hands off to the EC. For animations, a positive value stops "
-              f"the animation at N seconds and turns the LEDs off cleanly (no "
-              f"wake-on-keypress, since you explicitly asked for shutoff)."),
+              f"With a positive value, the background worker turns LEDs off after N "
+              f"seconds of keyboard inactivity and wakes them on the next keypress."),
     )
 
 # Modes supported by the kernel (kept in sync with predatorsense.h).
@@ -825,7 +844,8 @@ def _turn_off(dev: Path) -> None:
 # the invoking user). When the worker can't open any event devices we
 # silently degrade to "no wake-on-keypress" instead of crashing.
 
-_INPUT_EVENT_SIZE = 24       # struct input_event on x86_64 (sec, usec, type, code, value)
+_INPUT_EVENT_FMT = "llHHI"
+_INPUT_EVENT_SIZE = struct.calcsize(_INPUT_EVENT_FMT)
 _EV_KEY = 1
 # Keyboard-backlight brightness keys (linux/input-event-codes.h). In
 # per-key / direct mode the keyboard MCU ignores its own Fn brightness
@@ -872,9 +892,9 @@ def _drain_kbd_events_ex(fds: list[int]) -> tuple[bool, int]:
             chunk = data[i:i + _INPUT_EVENT_SIZE]
             if len(chunk) < _INPUT_EVENT_SIZE:
                 break
-            ev_type  = int.from_bytes(chunk[16:18], "little")
-            ev_code  = int.from_bytes(chunk[18:20], "little")
-            ev_value = int.from_bytes(chunk[20:24], "little", signed=True)
+            ev_type, ev_code, ev_value = struct.unpack(_INPUT_EVENT_FMT, chunk)[2:]
+            if ev_value >= 0x80000000:
+                ev_value -= 0x100000000
             if ev_type != _EV_KEY:
                 continue
             if ev_value == 1:
@@ -916,7 +936,11 @@ def _restore_static_default(dev: Path) -> None:
     fhex = snap.get("frame_hex")
     if fhex:
         try:
-            write_bin_attr(dev, "frame", bytes.fromhex(fhex))
+            frame = bytes.fromhex(fhex)
+            num_cells = device_num_cells(dev)
+            if (snap.get("device_id") == device_usb_id(dev)
+                    and num_cells is not None and len(frame) == num_cells * 3):
+                write_bin_attr(dev, "frame", frame)
         except (ValueError, SystemExit):
             pass
     for k in ("mode", "color", "brightness", "effect_id"):
@@ -1215,9 +1239,9 @@ def cmd_apply(_: argparse.Namespace) -> None:
 
 
 def cmd_rgb_static(args: argparse.Namespace) -> None:
-    stop_background()
     r, g, b = parse_rgb(args.color)
     dev = find_device()
+    stop_background()
     write_text_attr(dev, "mode", "static")
     write_text_attr(dev, "color", rgb_hex(r, g, b))
     if args.brightness is not None:
@@ -1231,15 +1255,18 @@ def cmd_rgb_effect(args: argparse.Namespace) -> None:
     if args.name not in MODES or args.name in ("off", "static", "perkey"):
         die(f"effect must be one of: "
             f"{' '.join(m for m in MODES if m not in ('off', 'static', 'perkey'))}")
-    stop_background()
-    dev = find_device()
-    write_text_attr(dev, "mode", args.name)
+    color_hex = None
     if args.color is not None:
         if args.name not in COLOUR_MODES:
             print(f"note: {args.name!r} uses a hardcoded palette; "
                   f"the colour you set won't be honoured.", file=sys.stderr)
-        parse_rgb(args.color)
-        write_text_attr(dev, "color", args.color)
+        r, g, b = parse_rgb(args.color)
+        color_hex = rgb_hex(r, g, b)
+    dev = find_device()
+    stop_background()
+    write_text_attr(dev, "mode", args.name)
+    if color_hex is not None:
+        write_text_attr(dev, "color", color_hex)
     if args.brightness is not None:
         write_text_attr(dev, "brightness", str(args.brightness))
     commit(dev)
@@ -1248,8 +1275,8 @@ def cmd_rgb_effect(args: argparse.Namespace) -> None:
 
 
 def cmd_rgb_off(_: argparse.Namespace) -> None:
-    stop_background()
     dev = find_device()
+    stop_background()
     write_text_attr(dev, "mode", "off")
     commit(dev)
     save_default(dev, timeout=0)
@@ -1257,10 +1284,11 @@ def cmd_rgb_off(_: argparse.Namespace) -> None:
 
 
 def cmd_rgb_fill(args: argparse.Namespace) -> None:
-    stop_background()
     r, g, b = parse_rgb(args.color)
     dev = find_device()
-    write_bin_attr(dev, "frame", frame_from_solid(r, g, b, keyboard_num_cells(dev)))
+    num_cells = keyboard_num_cells(dev)
+    stop_background()
+    write_bin_attr(dev, "frame", frame_from_solid(r, g, b, num_cells))
     write_text_attr(dev, "mode", "perkey")
     if args.brightness is not None:
         write_text_attr(dev, "brightness", str(args.brightness))
@@ -1270,9 +1298,9 @@ def cmd_rgb_fill(args: argparse.Namespace) -> None:
 
 
 def cmd_rgb_perkey(args: argparse.Namespace) -> None:
-    stop_background()
     dev = find_device()
     data = parse_frame_arg(args.data, keyboard_num_cells(dev))
+    stop_background()
     write_bin_attr(dev, "frame", data)
     write_text_attr(dev, "mode", "perkey")
     if args.brightness is not None:
@@ -1291,11 +1319,11 @@ def cmd_rgb_image(args: argparse.Namespace) -> None:
         die("`predatorsense rgb image` needs Pillow.\n"
             "  Arch:    sudo pacman -S python-pillow")
     try:
-        img = Image.open(args.path).convert("RGB")
+        with Image.open(args.path) as raw_img:
+            img = raw_img.convert("RGB").resize((num_cells, 1), Image.LANCZOS)
     except (FileNotFoundError, OSError) as e:
         die(f"cannot open {args.path}: {e}")
     # Each horizontal pixel maps to one cell in the detected device's frame.
-    img = img.resize((num_cells, 1), Image.LANCZOS)
     buf = bytearray()
     for x in range(num_cells):
         r, g, b = img.getpixel((x, 0))
@@ -1456,11 +1484,11 @@ def cmd_rgb_design(args: argparse.Namespace) -> None:
 
 
 def cmd_rgb_key(args: argparse.Namespace) -> None:
-    stop_background()
     r, g, b = parse_rgb(args.color)
     dev = find_device()
     km = load_keymap(dev=dev)
     cells = resolve_key_names([args.name], km)
+    stop_background()
     if args.brightness is not None:
         write_text_attr(dev, "brightness", str(args.brightness))
     apply_cell_edits(dev, [(cells[0], r, g, b)])
@@ -1469,7 +1497,6 @@ def cmd_rgb_key(args: argparse.Namespace) -> None:
 
 
 def cmd_rgb_keys(args: argparse.Namespace) -> None:
-    stop_background()
     names = [n.strip() for n in args.names.split(",") if n.strip()]
     if not names:
         die("no key names given")
@@ -1477,6 +1504,7 @@ def cmd_rgb_keys(args: argparse.Namespace) -> None:
     dev = find_device()
     km = load_keymap(dev=dev)
     cells = resolve_key_names(names, km)
+    stop_background()
     if args.brightness is not None:
         write_text_attr(dev, "brightness", str(args.brightness))
     apply_cell_edits(dev, [(c, r, g, b) for c in cells])
@@ -1902,6 +1930,10 @@ def cmd_power_policy_set(args: argparse.Namespace) -> None:
     """Set the policy for one slot (args.slot is 'ac' or 'battery')."""
     slot = args.slot
     raw = _resolve_profile(args.profile)
+    choices = _profile_choices()
+    if choices and raw not in choices:
+        die(f"unknown profile {args.profile!r} (resolved to {raw!r}); "
+            f"available: {', '.join(choices)}")
     if slot == "battery" and not _profile_is_battery_safe(raw):
         if not getattr(args, "advanced", False):
             die(f"{args.profile!r} (resolves to {raw!r}) is not allowed on "
@@ -2143,7 +2175,7 @@ def cmd_power_rgb_set(args: argparse.Namespace) -> None:
     parse_rgb(colour)         # parse_rgb -> die() on invalid; no extra check needed
     # Allow either the friendly alias OR the raw name; canonicalise to
     # the raw platform_profile name so the lookup later matches.
-    raw = PROFILE_ALIASES.get(profile, profile)
+    raw = _resolve_profile(profile)
     cfg = _read_power_rgb()
     cfg["mappings"][raw] = colour if colour.startswith("#") else "#" + colour
     # Setting a mapping implies the user wants it applied. Always
@@ -2599,6 +2631,23 @@ def cmd_lightbar_speed(args: argparse.Namespace) -> None:
     print(f"lightbar speed: {v}")
 
 
+def _read_int_attr(path: Path, default: int) -> int:
+    try:
+        return int(_read_first_line(path))
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_lb_hex_rgb(raw: str, default: tuple[int, int, int] = (0xff, 0, 0)) -> tuple[int, int, int]:
+    cleaned = raw.strip().lstrip("#")
+    if len(cleaned) != 6:
+        return default
+    try:
+        return int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16)
+    except ValueError:
+        return default
+
+
 def cmd_lightbar_set(args: argparse.Namespace) -> None:
     """Atomic update — single write to /set."""
     _require_lightbar()
@@ -2607,12 +2656,9 @@ def cmd_lightbar_set(args: argparse.Namespace) -> None:
 
     # Read current state for defaults
     current_mode = _read_first_line(_lb_path("mode")) or "breathing"
-    current_b = int(_read_first_line(_lb_path("brightness")) or "100")
-    current_s = int(_read_first_line(_lb_path("speed")) or "5")
-    cur_hex = _read_first_line(_lb_path("color")) or "ff0000"
-    cur_r = int(cur_hex[0:2], 16)
-    cur_g = int(cur_hex[2:4], 16)
-    cur_b = int(cur_hex[4:6], 16)
+    current_b = _read_int_attr(_lb_path("brightness"), 100)
+    current_s = _read_int_attr(_lb_path("speed"), 5)
+    cur_r, cur_g, cur_b = _parse_lb_hex_rgb(_read_first_line(_lb_path("color")))
 
     if args.mode is not None:
         name = _validate_lb_mode(args.mode)
@@ -2829,18 +2875,28 @@ def cmd_unified_save(args: argparse.Namespace) -> None:
     unified-theme JSON under ~/.config/predatorsense/designs/unified/.
     """
     dev = find_device()
+    kb_color = read_text_attr(dev, "color").lstrip("#")
     kb = {
         "mode":  read_text_attr(dev, "mode"),
-        "color": "#" + read_text_attr(dev, "color"),
-        "brightness": int(read_text_attr(dev, "brightness") or "200"),
+        "color": f"#{kb_color}" if kb_color else "",
+        "brightness": _read_int_attr(dev / "brightness", 200),
     }
     lb = _snapshot_lightbar()
     if lb is not None:
+        lb_color = str(lb.get("color", "ff0000")).lstrip("#")
+        try:
+            lb_bright = int(lb.get("brightness", "100"))
+        except (TypeError, ValueError):
+            lb_bright = 100
+        try:
+            lb_speed = int(lb.get("speed", "5"))
+        except (TypeError, ValueError):
+            lb_speed = 5
         lb_out = {
             "mode":       lb.get("mode"),
-            "color":      "#" + lb.get("color", "ff0000"),
-            "brightness": int(lb.get("brightness", "100")),
-            "speed":      int(lb.get("speed", "5")),
+            "color":      f"#{lb_color}",
+            "brightness": lb_bright,
+            "speed":      lb_speed,
         }
     else:
         lb_out = None
@@ -2924,7 +2980,7 @@ def _apply_unified_step(state: dict) -> None:
                     if bright is not None:
                         write_text_attr(dev, "brightness", str(int(bright)))
                 commit(dev)
-            except OSError as e:
+            except (OSError, SystemExit) as e:
                 sys.stderr.write(f"keyboard step failed: {e}\n")
 
     lb = state.get("lightbar")
@@ -3070,28 +3126,32 @@ def _list_lb_animations() -> dict[str, Path]:
 
 
 def _apply_lb_step(state: dict) -> None:
-    """Push one frame of animation state to the kernel."""
-    # Order matters: mode + speed/brightness first (cheap single
-    # WMI call), then per-zone overrides.
-    if any(k in state for k in ("mode", "color", "brightness", "speed")):
-        args = ["lightbar", "set"]
-        if "mode" in state:
-            args += ["--mode", str(state["mode"])]
-        if "color" in state:
-            args += ["--color", str(state["color"])]
-        if "brightness" in state:
-            args += ["--brightness", str(int(state["brightness"]))]
-        if "speed" in state:
-            args += ["--speed", str(int(state["speed"]))]
-        # Run silently — animation steps shouldn't print every frame.
-        try:
-            subprocess.run([sys.argv[0], *args],
-                           stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=2)
-        except Exception:
-            pass
-    # Note: `zone_colors` is ignored because per-zone WMBH access is not
-    # implemented by this backend. Animations should set the global color.
+    """Push one frame of animation state directly to the kernel (no fork/autosave)."""
+    if not PREDATORSENSE_LIGHTBAR_DIR.exists():
+        return
+    if not any(k in state for k in ("mode", "color", "brightness", "speed")):
+        return
+    cur_mode = _read_first_line(_lb_path("mode")) or "static"
+    mode_name = str(state.get("mode", cur_mode)).strip().lower()
+    if mode_name not in LB_MODE_IDS:
+        return
+    mode_id = LB_MODE_IDS[mode_name]
+    try:
+        bright = max(0, min(255, int(state["brightness"]))) if "brightness" in state else _read_int_attr(_lb_path("brightness"), 100)
+    except (TypeError, ValueError):
+        bright = _read_int_attr(_lb_path("brightness"), 100)
+    try:
+        speed = max(0, min(255, int(state["speed"]))) if "speed" in state else _read_int_attr(_lb_path("speed"), 5)
+    except (TypeError, ValueError):
+        speed = _read_int_attr(_lb_path("speed"), 5)
+    if "color" in state:
+        r, g, b = _parse_lb_hex_rgb(str(state["color"]))
+    else:
+        r, g, b = _parse_lb_hex_rgb(_read_first_line(_lb_path("color")))
+    try:
+        _lb_path("set").write_text(f"{mode_id} {bright} {speed} {r} {g} {b}")
+    except OSError:
+        pass
 
 
 def cmd_lightbar_anim(args: argparse.Namespace) -> None:
@@ -3227,7 +3287,7 @@ def _acer_hwmon_channels(hwm: Path, prefix: str):
             paths.append((int(match.group(1)), path))
     for index, path in sorted(paths):
         value = _read_first_line(path)
-        if value is None:
+        if not value:
             continue
         label = _read_first_line(hwm / f"{prefix}{index}_label") or f"{prefix}{index}"
         yield index, label, value
@@ -3299,8 +3359,15 @@ def cmd_profile_load(args: argparse.Namespace) -> None:
     safe_name = _safe_name(args.name, "profile")
     src = _resolve_child_file(PROFILE_DIR, f"{safe_name}.json")
     if src is None:
+        if getattr(args, "if_exists", False):
+            return
         die(f"profile not found: {PROFILE_DIR / f'{safe_name}.json'}")
-    snap = json.loads(src.read_text())
+    try:
+        snap = json.loads(src.read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        die(f"bad profile {src}: {e}")
+    if not isinstance(snap, dict):
+        die(f"bad profile {src}: expected a JSON object")
 
     # Power profile policy is global, not tied to a single RGB profile.
     # The restore service loads the 'default' profile at login, so
@@ -3381,14 +3448,14 @@ def cmd_profile_load(args: argparse.Namespace) -> None:
             pass
     for k in PROFILE_KEYS:
         v = snap.get(k)
-        if v:
+        if v is not None and str(v) != "":
             try:
                 write_text_attr(dev, k, str(v))
-            except (PermissionError, OSError) as e:
+            except (PermissionError, OSError, SystemExit) as e:
                 sys.stderr.write(f"profile load: skip {k}: {e}\n")
     try:
         commit(dev)
-    except (PermissionError, OSError) as e:
+    except (PermissionError, OSError, SystemExit) as e:
         sys.stderr.write(f"profile load: commit failed: {e}\n")
     # Spawn a keepalive worker honouring the saved timeout. With
     # timeout=0 it runs forever; otherwise it exits + turns off LEDs at
@@ -3504,61 +3571,61 @@ def build_parser() -> argparse.ArgumentParser:
 
     rs = rgb.add_parser("static", help="solid colour, every key the same")
     rs.add_argument("color", help="#RRGGBB")
-    rs.add_argument("--brightness", type=int)
+    rs.add_argument("--brightness", type=parse_brightness)
     _add_timeout_arg(rs)
     rs.set_defaults(func=cmd_rgb_static)
 
     re_ = rgb.add_parser("effect", help="run a named effect")
     re_.add_argument("name", help=f"one of: {' '.join(m for m in MODES if m not in ('off','static','perkey'))}")
     re_.add_argument("--color")
-    re_.add_argument("--brightness", type=int)
+    re_.add_argument("--brightness", type=parse_brightness)
     _add_timeout_arg(re_)
     re_.set_defaults(func=cmd_rgb_effect)
 
     rfill = rgb.add_parser("fill", help="per-key buffer: every key the same colour")
     rfill.add_argument("color", help="#RRGGBB")
-    rfill.add_argument("--brightness", type=int)
+    rfill.add_argument("--brightness", type=parse_brightness)
     _add_timeout_arg(rfill)
     rfill.set_defaults(func=cmd_rgb_fill)
 
     rpk = rgb.add_parser("perkey", help="per-key buffer from hex or a device-sized RGB file")
     rpk.add_argument("data",
                      help="raw RGB file, hex string, or @path/to/file; length must match the detected cell count")
-    rpk.add_argument("--brightness", type=int)
+    rpk.add_argument("--brightness", type=parse_brightness)
     _add_timeout_arg(rpk)
     rpk.set_defaults(func=cmd_rgb_perkey)
 
     ri = rgb.add_parser("image", help="paint a PNG / JPG / etc. across the detected cells (needs Pillow)")
     ri.add_argument("path", help="path to image file")
-    ri.add_argument("--brightness", type=int)
+    ri.add_argument("--brightness", type=parse_brightness)
     _add_timeout_arg(ri)
     ri.set_defaults(func=cmd_rgb_image)
 
     rd = rgb.add_parser("design", help="apply a one-shot static design (.json or .py)")
     rd.add_argument("name", nargs="?", help="design name (or path/to/file)")
     rd.add_argument("--list", action="store_true", help="list installed designs and exit")
-    rd.add_argument("--brightness", type=int)
+    rd.add_argument("--brightness", type=parse_brightness)
     _add_timeout_arg(rd)
     rd.set_defaults(func=cmd_rgb_design)
 
     rk = rgb.add_parser("key", help="paint one named key (requires a keymap)")
     rk.add_argument("name", help="key name as recorded by `map discover`")
     rk.add_argument("color", help="#RRGGBB")
-    rk.add_argument("--brightness", type=int)
+    rk.add_argument("--brightness", type=parse_brightness)
     _add_timeout_arg(rk)
     rk.set_defaults(func=cmd_rgb_key)
 
     rks = rgb.add_parser("keys", help="paint several named keys at once")
     rks.add_argument("names", help="comma-separated key names, e.g. 'W,A,S,D'")
     rks.add_argument("color", help="#RRGGBB")
-    rks.add_argument("--brightness", type=int)
+    rks.add_argument("--brightness", type=parse_brightness)
     _add_timeout_arg(rks)
     rks.set_defaults(func=cmd_rgb_keys)
 
     ra = rgb.add_parser("animate", help="run a custom animation script")
     ra.add_argument("name", nargs="?", help="animation name (or path/to/file.py)")
     ra.add_argument("--list", action="store_true", help="list installed animations and exit")
-    ra.add_argument("--brightness", type=int)
+    ra.add_argument("--brightness", type=parse_brightness)
     _add_timeout_arg(ra)
     ra.set_defaults(func=cmd_rgb_animate)
 
@@ -3608,7 +3675,11 @@ def build_parser() -> argparse.ArgumentParser:
     prof = sub.add_parser("profile", help="save / load named profiles").add_subparsers(dest="prof_cmd", required=True)
 
     ps = prof.add_parser("save"); ps.add_argument("name"); ps.set_defaults(func=cmd_profile_save)
-    pl = prof.add_parser("load"); pl.add_argument("name"); pl.set_defaults(func=cmd_profile_load)
+    pl = prof.add_parser("load")
+    pl.add_argument("name")
+    pl.add_argument("--if-exists", action="store_true",
+                    help="exit 0 silently when the named profile does not exist")
+    pl.set_defaults(func=cmd_profile_load)
     prof.add_parser("list").set_defaults(func=cmd_profile_list)
     pd = prof.add_parser("delete"); pd.add_argument("name"); pd.set_defaults(func=cmd_profile_delete)
     psh = prof.add_parser("show",
@@ -3823,7 +3894,7 @@ def build_parser() -> argparse.ArgumentParser:
     lba.add_argument("name",
                      help="animation name (without .py), an absolute "
                           "path to a .py file, or 'list'")
-    lba.add_argument("--timeout", type=int, default=0,
+    lba.add_argument("--timeout", type=parse_timeout_nonneg, default=0,
                      help="stop after N seconds (0 = run forever)")
     lba.set_defaults(func=cmd_lightbar_anim)
 
@@ -3859,7 +3930,7 @@ def build_parser() -> argparse.ArgumentParser:
     una.add_argument("name",
                      help="animation name (without .py), an absolute "
                           "path to a .py file, or 'list'")
-    una.add_argument("--timeout", type=int, default=0,
+    una.add_argument("--timeout", type=parse_timeout_nonneg, default=0,
                      help="stop after N seconds (0 = run forever)")
     una.set_defaults(func=cmd_unified_anim)
 
