@@ -1013,7 +1013,7 @@ def _write_sysfs_values(
         ps = str(p)
         if not ps.startswith("/sys/") or ".." in Path(ps).parts:
             return subprocess.CompletedProcess([], 1, "", f"Refusing unexpected path: {ps}")
-        if not re.fullmatch(r"[0-9,]{1,12}", val):
+        if not re.fullmatch(r"(auto|max|manual|[0-9,]{1,12})", val):
             return subprocess.CompletedProcess([], 1, "", f"Invalid fan value: {val!r}")
         script_parts.append(f'printf "%s\\n" "${{{idx * 2 - 1}}}" > "${{{idx * 2}}}"')
         args.extend([val, ps])
@@ -1028,9 +1028,35 @@ def _write_sysfs_values(
 def detect_fan_control(
     *,
     sys_root: Path = Path("/sys"),
+    gaming_sysfs: Path = GAMING_SYSFS,
     linuwu_paths: tuple[Path, ...] = _LINUWU_FAN_PATHS,
 ) -> dict[str, Any]:
-    """Detect real, writable manual fan control (hwmon acer PWM or linuwu_sense)."""
+    """Detect real, writable manual fan control (predatorsense WMBH, hwmon PWM, or linuwu_sense)."""
+    gm_mode = gaming_sysfs / "fan_mode"
+    gm_speed = gaming_sysfs / "fan_speed"
+    if gm_mode.exists() and gm_speed.exists():
+        raw_mode = (_read_text(gm_mode) or "auto").lower()
+        mode = raw_mode if raw_mode in ("auto", "max", "manual") else "auto"
+        raw_spd = _read_text(gm_speed) or ""
+        cpu_pct = gpu_pct = 0
+        m = re.match(r"^\s*(\d+)\s*,\s*(\d+)\s*$", raw_spd)
+        if m:
+            cpu_pct, gpu_pct = int(m.group(1)), int(m.group(2))
+        return {
+            "available": True,
+            "backend": "predatorsense-wmbh",
+            "hwmon_name": "gaming0",
+            "mode": mode,
+            "cpu_pct": cpu_pct,
+            "gpu_pct": gpu_pct,
+            "has_gpu_pwm": True,
+            "paths": {
+                "fan_mode": str(gm_mode),
+                "fan_speed": str(gm_speed),
+            },
+            "reason": None,
+        }
+
     hwmon_dir = sys_root / "class/hwmon"
     if hwmon_dir.is_dir():
         for h in sorted(hwmon_dir.iterdir()):
@@ -1100,8 +1126,8 @@ def detect_fan_control(
         "has_gpu_pwm": False,
         "paths": {},
         "reason": (
-            "Stock acer-wmi exposes read-only RPM tachometers on this kernel (no pwm1/pwm2 nodes). "
-            "PH16-71 manual fan control requires acer-wmi predator_v4 .pwm=1 (or linuwu-sense)."
+            "No fan control sysfs exposed yet. Rebuild/install the updated predatorsense kernel module "
+            "(sudo make module-install) and reboot to activate WMBH fan control."
         ),
     }
 
@@ -1121,6 +1147,13 @@ def set_fan_control_mode(
     paths = fan_info.get("paths") or {}
     c = max(0, min(100, int(round(cpu_pct))))
     g = max(0, min(100, int(round(gpu_pct))))
+
+    if backend == "predatorsense-wmbh":
+        if mode in ("auto", "max"):
+            return _write_sysfs_values([(Path(paths["fan_mode"]), mode)], runner=runner)
+        if mode == "manual":
+            return _write_sysfs_values([(Path(paths["fan_speed"]), f"{c},{g}")], runner=runner)
+        return subprocess.CompletedProcess([], 1, "", f"Unknown fan mode: {mode!r}")
 
     if backend == "hwmon-pwm":
         pairs: list[tuple[Path, str]] = []

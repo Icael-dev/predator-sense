@@ -36,6 +36,8 @@
  */
 
 #include <linux/acpi.h>
+#include <linux/bitfield.h>
+#include <linux/bits.h>
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/module.h>
@@ -62,6 +64,11 @@ struct predatorsense_gaming {
 	u8  lb_brightness;  /* 0..255 */
 	u8  lb_dir;         /* direction byte; semantics TBD */
 	u8  lb_r, lb_g, lb_b;
+
+	/* Cached fan control state (passive until first userspace write). */
+	u8  fan_mode;       /* WMBH_FAN_MODE_{AUTO,TURBO,CUSTOM} */
+	u8  fan_cpu_pct;    /* 0..100 */
+	u8  fan_gpu_pct;    /* 0..100 */
 };
 
 static struct predatorsense_gaming *the_gaming;
@@ -289,9 +296,165 @@ static DEVICE_ATTR_RW(_name)
 DEFINE_BOOL_ATTR(lcd_overdrive, lcd_overdrive_read, lcd_overdrive_write);
 DEFINE_BOOL_ATTR(boot_sound,    boot_sound_read,    boot_sound_write);
 
+static int wmbh_set_fan_behavior(struct predatorsense_gaming *g, u8 mode)
+{
+	u64 v = WMBH_FAN_BM_CPU | WMBH_FAN_BM_GPU |
+		FIELD_PREP(WMBH_FAN_CPU_MODE_MASK, mode) |
+		FIELD_PREP(WMBH_FAN_GPU_MODE_MASK, mode);
+	int err = wmbh_set_u64(g, WMBH_SET_FAN_BEHAVIOR, v);
+
+	if (!err) {
+		mutex_lock(&g->lock);
+		g->fan_mode = mode;
+		if (mode == WMBH_FAN_MODE_AUTO) {
+			g->fan_cpu_pct = 0;
+			g->fan_gpu_pct = 0;
+		} else if (mode == WMBH_FAN_MODE_TURBO) {
+			g->fan_cpu_pct = 100;
+			g->fan_gpu_pct = 100;
+		}
+		mutex_unlock(&g->lock);
+	}
+	return err;
+}
+
+static int wmbh_set_single_fan_speed(struct predatorsense_gaming *g,
+				     u8 fan_id, u8 pct)
+{
+	u64 v = FIELD_PREP(WMBH_FAN_SPEED_ID_MASK, fan_id) |
+		FIELD_PREP(WMBH_FAN_SPEED_VAL_MASK, pct);
+
+	return wmbh_set_u64(g, WMBH_SET_FAN_SPEED, v);
+}
+
+static const char *fan_mode_name(u8 mode)
+{
+	switch (mode) {
+	case WMBH_FAN_MODE_AUTO:
+		return "auto";
+	case WMBH_FAN_MODE_TURBO:
+		return "max";
+	case WMBH_FAN_MODE_CUSTOM:
+		return "manual";
+	default:
+		return "auto";
+	}
+}
+
+static ssize_t fan_mode_show(struct device *dev,
+			     struct device_attribute *attr, char *buf)
+{
+	struct predatorsense_gaming *g = dev_get_drvdata(dev);
+	u8 mode;
+
+	mutex_lock(&g->lock);
+	mode = g->fan_mode;
+	mutex_unlock(&g->lock);
+	return sysfs_emit(buf, "%s\n", fan_mode_name(mode));
+}
+
+static ssize_t fan_mode_store(struct device *dev,
+			      struct device_attribute *attr,
+			      const char *buf, size_t count)
+{
+	struct predatorsense_gaming *g = dev_get_drvdata(dev);
+	u8 mode;
+	int err;
+
+	if (sysfs_streq(buf, "auto"))
+		mode = WMBH_FAN_MODE_AUTO;
+	else if (sysfs_streq(buf, "max") || sysfs_streq(buf, "turbo"))
+		mode = WMBH_FAN_MODE_TURBO;
+	else if (sysfs_streq(buf, "manual") || sysfs_streq(buf, "custom"))
+		mode = WMBH_FAN_MODE_CUSTOM;
+	else
+		return -EINVAL;
+
+	err = wmbh_set_fan_behavior(g, mode);
+	return err ? err : count;
+}
+static DEVICE_ATTR_RW(fan_mode);
+
+static ssize_t fan_speed_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct predatorsense_gaming *g = dev_get_drvdata(dev);
+	u64 raw_cpu, raw_gpu;
+	u8 cpu_pct, gpu_pct;
+
+	mutex_lock(&g->lock);
+	cpu_pct = g->fan_cpu_pct;
+	gpu_pct = g->fan_gpu_pct;
+	mutex_unlock(&g->lock);
+
+	/* Prefer live firmware readback when GET_FAN_SPEED succeeds. */
+	if (wmbh_get_u64(g, WMBH_GET_FAN_SPEED, WMBH_FAN_ID_CPU, &raw_cpu) == 0 &&
+	    (raw_cpu & 0xff) <= 100)
+		cpu_pct = (u8)(raw_cpu & 0xff);
+	if (wmbh_get_u64(g, WMBH_GET_FAN_SPEED, WMBH_FAN_ID_GPU, &raw_gpu) == 0 &&
+	    (raw_gpu & 0xff) <= 100)
+		gpu_pct = (u8)(raw_gpu & 0xff);
+
+	return sysfs_emit(buf, "%u,%u\n", cpu_pct, gpu_pct);
+}
+
+static ssize_t fan_speed_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct predatorsense_gaming *g = dev_get_drvdata(dev);
+	char tmp[32];
+	char *comma;
+	unsigned int cpu_pct, gpu_pct;
+	int err;
+
+	if (count == 0 || count >= sizeof(tmp))
+		return -EINVAL;
+	memcpy(tmp, buf, count);
+	tmp[count] = '\0';
+	strim(tmp);
+
+	comma = strchr(tmp, ',');
+	if (!comma)
+		return -EINVAL;
+	*comma = '\0';
+
+	if (kstrtouint(strim(tmp), 10, &cpu_pct) ||
+	    kstrtouint(strim(comma + 1), 10, &gpu_pct))
+		return -EINVAL;
+	if (cpu_pct > 100 || gpu_pct > 100)
+		return -ERANGE;
+
+	if (cpu_pct == 0 && gpu_pct == 0) {
+		err = wmbh_set_fan_behavior(g, WMBH_FAN_MODE_AUTO);
+		return err ? err : count;
+	}
+
+	err = wmbh_set_fan_behavior(g, WMBH_FAN_MODE_CUSTOM);
+	if (err)
+		return err;
+
+	err = wmbh_set_single_fan_speed(g, WMBH_FAN_ID_CPU, (u8)cpu_pct);
+	if (err)
+		return err;
+
+	err = wmbh_set_single_fan_speed(g, WMBH_FAN_ID_GPU, (u8)gpu_pct);
+	if (err)
+		return err;
+
+	mutex_lock(&g->lock);
+	g->fan_cpu_pct = (u8)cpu_pct;
+	g->fan_gpu_pct = (u8)gpu_pct;
+	mutex_unlock(&g->lock);
+	return count;
+}
+static DEVICE_ATTR_RW(fan_speed);
+
 static struct attribute *predatorsense_gaming_attrs[] = {
 	&dev_attr_lcd_overdrive.attr,
 	&dev_attr_boot_sound.attr,
+	&dev_attr_fan_mode.attr,
+	&dev_attr_fan_speed.attr,
 	NULL,
 };
 
@@ -704,6 +867,9 @@ static int predatorsense_gaming_probe(struct wmi_device *wdev, const void *ctx)
 	g->lb_brightness = 100;
 	g->lb_dir        = 1;
 	g->lb_r = 0xff; g->lb_g = 0x00; g->lb_b = 0x00;
+	g->fan_mode      = WMBH_FAN_MODE_AUTO;
+	g->fan_cpu_pct   = 0;
+	g->fan_gpu_pct   = 0;
 
 	if (!predatorsense_class) {
 		err = -ENODEV;
@@ -748,6 +914,8 @@ static void predatorsense_gaming_remove(struct wmi_device *wdev)
 
 	if (!g)
 		return;
+	if (g->fan_mode == WMBH_FAN_MODE_CUSTOM)
+		wmbh_set_fan_behavior(g, WMBH_FAN_MODE_AUTO);
 	if (g->lightbar_dev)
 		device_unregister(g->lightbar_dev);
 	device_unregister(g->class_dev);

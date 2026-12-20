@@ -21,12 +21,12 @@ ACTION=="add|change", SUBSYSTEM=="predatorsense", \
         chgrp predatorsense mode color brightness effect_id apply frame \
             speed direction set modes \
             health_mode calibration_mode charge_control_end_threshold \
-            lcd_overdrive boot_sound \
+            lcd_overdrive boot_sound fan_mode fan_speed \
             2>/dev/null; \
         chmod g+w mode color brightness effect_id apply frame \
             speed direction set \
             health_mode calibration_mode charge_control_end_threshold \
-            lcd_overdrive boot_sound \
+            lcd_overdrive boot_sound fan_mode fan_speed \
             2>/dev/null; \
     fi' sh /sys$env{DEVPATH}"
 

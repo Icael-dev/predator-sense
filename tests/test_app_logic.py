@@ -364,10 +364,25 @@ class AppDataTests(unittest.TestCase):
             ro_hw.mkdir(parents=True)
             (ro_hw / "name").write_text("acer\n")
             (ro_hw / "fan1_input").write_text("2000\n")
-            info_ro = app_data.detect_fan_control(sys_root=root / "ro", linuwu_paths=())
+            no_gm = root / "no_gaming"
+            info_ro = app_data.detect_fan_control(sys_root=root / "ro", gaming_sysfs=no_gm, linuwu_paths=())
             self.assertFalse(info_ro["available"])
             self.assertEqual(info_ro["mode"], "readonly")
             self.assertNotEqual(app_data.set_fan_control_mode("max", info_ro).returncode, 0)
+
+            # 1b. predatorsense-wmbh backend (gaming0/fan_mode + fan_speed)
+            gm = root / "gaming0"
+            gm.mkdir()
+            (gm / "fan_mode").write_text("auto\n")
+            (gm / "fan_speed").write_text("0,0\n")
+            info_wmbh = app_data.detect_fan_control(sys_root=root / "ro", gaming_sysfs=gm, linuwu_paths=())
+            self.assertTrue(info_wmbh["available"])
+            self.assertEqual(info_wmbh["backend"], "predatorsense-wmbh")
+            self.assertEqual(info_wmbh["mode"], "auto")
+            self.assertEqual(app_data.set_fan_control_mode("max", info_wmbh).returncode, 0)
+            self.assertEqual((gm / "fan_mode").read_text().strip(), "max")
+            self.assertEqual(app_data.set_fan_control_mode("manual", info_wmbh, cpu_pct=55, gpu_pct=75).returncode, 0)
+            self.assertEqual((gm / "fan_speed").read_text().strip(), "55,75")
 
             # 2. hwmon PWM backend
             rw_hw = root / "rw/class/hwmon/hwmon0"
@@ -377,7 +392,7 @@ class AppDataTests(unittest.TestCase):
             (rw_hw / "pwm1").write_text("128\n")
             (rw_hw / "pwm2_enable").write_text("2\n")
             (rw_hw / "pwm2").write_text("128\n")
-            info_pwm = app_data.detect_fan_control(sys_root=root / "rw", linuwu_paths=())
+            info_pwm = app_data.detect_fan_control(sys_root=root / "rw", gaming_sysfs=no_gm, linuwu_paths=())
             self.assertTrue(info_pwm["available"])
             self.assertEqual(info_pwm["backend"], "hwmon-pwm")
             self.assertEqual(info_pwm["mode"], "auto")
@@ -391,7 +406,7 @@ class AppDataTests(unittest.TestCase):
             # 3. linuwu-sense backend
             lin = root / "fan_speed"
             lin.write_text("0,0\n")
-            info_lin = app_data.detect_fan_control(sys_root=root / "ro", linuwu_paths=(lin,))
+            info_lin = app_data.detect_fan_control(sys_root=root / "ro", gaming_sysfs=no_gm, linuwu_paths=(lin,))
             self.assertTrue(info_lin["available"])
             self.assertEqual(info_lin["backend"], "linuwu-sense")
             self.assertEqual(info_lin["mode"], "auto")

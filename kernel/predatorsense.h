@@ -120,6 +120,10 @@ enum predatorsense_mode {
  */
 #define WMBH_SET_PROFILE_SETTING 0x08   /* in u64 out u32 */
 #define WMBH_GET_PROFILE_SETTING 0x09   /* in u32 out u64 */
+#define WMBH_SET_FAN_BEHAVIOR    0x0E   /* in u64 out u32 (SetGamingFanBehavior) */
+#define WMBH_GET_FAN_BEHAVIOR    0x0F   /* in u32 out u64 (GetGamingFanBehavior) */
+#define WMBH_SET_FAN_SPEED       0x10   /* in u64 out u32 (SetGamingFanSpeed) */
+#define WMBH_GET_FAN_SPEED       0x11   /* in u32 out u64 (GetGamingFanSpeed) */
 #define WMBH_SET_KB_BACKLIGHT    0x14   /* in UInt8Array (16B) out u32  --
                                          * despite the name, this method
                                          * drives an EC-attached lightbar
@@ -128,6 +132,22 @@ enum predatorsense_mode {
                                          */
 #define WMBH_SET_MISC_SETTING    0x16   /* in u64 out u32 */
 #define WMBH_GET_MISC_SETTING    0x17   /* in u32 out u64 */
+
+/* SetGamingFanBehavior (method 14) bitfields — matches mainline acer-wmi.c */
+#define WMBH_FAN_BM_CPU          BIT(0)
+#define WMBH_FAN_BM_GPU          BIT(3)
+#define WMBH_FAN_CPU_MODE_MASK   GENMASK_ULL(17, 16)
+#define WMBH_FAN_GPU_MODE_MASK   GENMASK_ULL(23, 22)
+
+#define WMBH_FAN_MODE_AUTO       0x01
+#define WMBH_FAN_MODE_TURBO      0x02
+#define WMBH_FAN_MODE_CUSTOM     0x03
+
+/* SetGamingFanSpeed (method 16) / GetGamingFanSpeed (method 17) */
+#define WMBH_FAN_ID_CPU          0x01
+#define WMBH_FAN_ID_GPU          0x04
+#define WMBH_FAN_SPEED_ID_MASK   GENMASK_ULL(7, 0)
+#define WMBH_FAN_SPEED_VAL_MASK  GENMASK_ULL(15, 8)
 
 /* WMBH method 6 (SetGamingRgbKb) WAS the documented per-zone path but
  * the tested firmware returns FAIL_TO_GET_DATA for every input
