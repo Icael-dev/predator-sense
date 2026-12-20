@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Main libadwaita window with NavigationSplitView, ToastOverlay, and async polling."""
+"""Main libadwaita window styled after predator-sense2 with dynamic mode accents."""
 from __future__ import annotations
 
 import threading
@@ -29,7 +29,7 @@ from app.pages.diagnostics import DiagnosticsPage
 from app.pages.lighting import LightingPage
 from app.pages.performance import PerformancePage
 from app.pages.power import PowerPage
-from app.theme import APP_CSS
+from app.theme import accent_hex_for, build_css
 from app.widgets import make_label
 
 NAV_ITEMS = (
@@ -47,11 +47,13 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         super().__init__(application=app)
         self.version = read_app_version()
         self.set_title("PredatorSense")
-        self.set_default_size(1240, 820)
+        self.set_default_size(1280, 840)
         self.add_css_class("ps-window")
 
         self._destroyed = False
         self._busy = False
+        self._active_profile: str | None = None
+        self._css_provider: Gtk.CssProvider | None = None
         self._monitor_lock = threading.Lock()
         self.monitor = SystemMonitor()
         self.thermal_alert = ThermalAlert()
@@ -64,7 +66,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
             self.client = None
             self.device_name = "Monitoring only"
 
-        self._apply_css()
+        self._init_css()
         self._build_ui()
 
         self._poll_telemetry()
@@ -72,15 +74,33 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         GLib.timeout_add_seconds(2, self._poll_telemetry)
         GLib.timeout_add_seconds(12, self._poll_diagnostics)
 
-    def _apply_css(self) -> None:
+    def _init_css(self) -> None:
         display = Gdk.Display.get_default()
         if display is None:
             return
-        provider = Gtk.CssProvider()
-        provider.load_from_data(APP_CSS.encode("utf-8"))
+        self._css_provider = Gtk.CssProvider()
+        self._css_provider.load_from_data(build_css(None).encode("utf-8"))
         Gtk.StyleContext.add_provider_for_display(
-            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            display, self._css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
+
+    def _apply_accent(self, profile: str | None) -> None:
+        key = profile or "default"
+        if key == self._active_profile:
+            return
+        self._active_profile = key
+        if self._css_provider is not None:
+            self._css_provider.load_from_data(build_css(key).encode("utf-8"))
+        hex_color = accent_hex_for(key)
+        for page in (
+            self.page_dashboard,
+            self.page_performance,
+            self.page_lighting,
+            self.page_power,
+            self.page_battery,
+            self.page_diagnostics,
+        ):
+            page.set_accent(hex_color)
 
     def _build_ui(self) -> None:
         self.toast_overlay = Adw.ToastOverlay()
@@ -88,18 +108,21 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
 
         split = Adw.NavigationSplitView()
         split.set_min_sidebar_width(210)
-        split.set_max_sidebar_width(240)
+        split.set_max_sidebar_width(236)
         self.toast_overlay.set_child(split)
 
         # ---- Sidebar
         sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         sidebar_box.add_css_class("ps-sidebar")
 
-        brand = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        brand.add_css_class("ps-brand")
-        brand.append(make_label("PREDATOR", "ps-brand-title"))
-        brand.append(make_label("CONTROL CENTER", "ps-brand-sub"))
-        sidebar_box.append(brand)
+        brand_pad = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        brand_pad.set_margin_top(14)
+        brand_pad.set_margin_bottom(10)
+        brand_pad.set_margin_start(14)
+        brand_pad.set_margin_end(14)
+        brand_pad.append(make_label("PREDATOR", "ps-brand-bar"))
+        brand_pad.append(make_label("CONTROL CENTER", "ps-eyebrow"))
+        sidebar_box.append(brand_pad)
 
         self.nav_list = Gtk.ListBox()
         self.nav_list.add_css_class("ps-nav-list")
@@ -122,20 +145,36 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         spacer.set_vexpand(True)
         sidebar_box.append(spacer)
 
-        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         footer.add_css_class("ps-sidebar-footer")
+        if self.client is not None:
+            status_lbl = make_label("● Module active", "ps-status-dot-ok")
+        else:
+            status_lbl = make_label("● Monitoring only", "ps-status-dot-warn")
+        footer.append(status_lbl)
         footer.append(make_label(self.device_name, "ps-muted", wrap=True))
         footer.append(make_label(f"v{self.version} · Arch Linux", "ps-muted"))
         sidebar_box.append(footer)
 
         split.set_sidebar(Adw.NavigationPage.new(sidebar_box, "PredatorSense"))
 
-        # ---- Content area with HeaderBar
+        # ---- Content area with predator-sense2 HeaderBar
         content_toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         header.add_css_class("ps-headerbar")
-        self.header_title = make_label("Dashboard", "ps-section-title")
-        header.set_title_widget(self.header_title)
+
+        wordmark = make_label("PREDATOR", "ps-brand-bar")
+        wordmark.set_margin_start(10)
+        header.pack_start(wordmark)
+
+        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        title_box.set_valign(Gtk.Align.CENTER)
+        title_box.append(make_label("Predator", "ps-header-pred"))
+        title_box.append(make_label("Sense", "ps-header-sense"))
+        self.header_page_lbl = make_label("  ·  Dashboard", "ps-muted")
+        self.header_page_lbl.set_valign(Gtk.Align.CENTER)
+        title_box.append(self.header_page_lbl)
+        header.set_title_widget(title_box)
 
         refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh_btn.set_tooltip_text("Refresh telemetry")
@@ -150,8 +189,10 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.stack.set_vexpand(True)
 
         self.page_dashboard = DashboardPage(
-            on_set_profile=lambda p: self._run_action(f"profile {p}", lambda: self.client.set_power_profile(p))
-            if self.client else None
+            on_set_profile=(
+                (lambda p: self._run_action(f"profile {p}", lambda: self.client.set_power_profile(p)))
+                if self.client else None
+            )
         )
         self.page_performance = PerformancePage()
         self.page_lighting = LightingPage(self.client, self._run_action, self._toast)
@@ -182,7 +223,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         key = row._ps_key
         self.stack.set_visible_child_name(key)
         title = next((t for k, t, _ in NAV_ITEMS if k == key), key.title())
-        self.header_title.set_text(title)
+        self.header_page_lbl.set_text(f"  ·  {title}")
+        self.set_title(f"PredatorSense — {title}")
         if key == "diagnostics":
             self._poll_diagnostics()
 
@@ -255,6 +297,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self._busy = False
         if self._destroyed or err is not None or not snap:
             return False
+
+        self._apply_accent(snap.get("profile"))
 
         temps = snap["temps"]
         active = [float(v) for k, v in temps.items() if k in ("cpu", "cpu_pkg", "gpu") and v > 0]

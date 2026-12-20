@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Lighting Studio page: Keyboard RGB, Designs, Animations, Lightbar, and Unified Scenes."""
+"""Lighting Studio page inspired by predator-sense2: live backlit keyboard + lightbar
+preview, clickable effect tile grid, circular color swatches, and unified scenes."""
 from __future__ import annotations
 
 from typing import Any, Callable
@@ -10,15 +11,63 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk
 
-from app.data import PredatorSenseClient, parse_color
-from app.widgets import make_card, make_label
+from app.data import POWER_LABELS, PredatorSenseClient, parse_color
+from app.theme import PROFILE_ACCENTS
+from app.widgets import FacetedCard, KeyboardPreview, make_label
+
+_EFFECT_ICONS: dict[str, str] = {
+    "off": "⏻",
+    "static": "◆",
+    "breathing": "◉",
+    "breath": "◉",
+    "wave": "≈",
+    "neon": "◈",
+    "rainbow": "✦",
+    "shifting": "⇄",
+    "zoom": "◎",
+    "aura": "✧",
+}
+
+_SWATCH_COLORS: tuple[str, ...] = (
+    "#00cce6",
+    "#148bf9",
+    "#56f2ce",
+    "#6fcf52",
+    "#facc15",
+    "#fa6616",
+    "#fd164c",
+    "#a855f7",
+    "#f8fafc",
+)
+
+_MODE_ORDER: tuple[str, ...] = (
+    "low-power",
+    "quiet",
+    "balanced",
+    "balanced-performance",
+    "performance",
+)
 
 
 def _rgba_to_hex(rgba: Gdk.RGBA) -> str:
-    return f"#{int(round(rgba.red * 255)):02x}{int(round(rgba.green * 255)):02x}{int(round(rgba.blue * 255)):02x}"
+    return (
+        f"#{int(round(rgba.red * 255)):02x}"
+        f"{int(round(rgba.green * 255)):02x}"
+        f"{int(round(rgba.blue * 255)):02x}"
+    )
 
 
-def _make_color_picker(initial_hex: str) -> tuple[Gtk.Box, Gtk.Entry, Gtk.ColorDialogButton | None]:
+def _apply_swatch_css(widget: Gtk.Widget, hex_color: str) -> None:
+    provider = Gtk.CssProvider()
+    css = f"button.ps-swatch {{ background-color: {hex_color}; background-image: none; }}"
+    provider.load_from_data(css.encode("utf-8"))
+    widget.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def _make_color_picker(
+    initial_hex: str,
+    on_change: Callable[[str], None] | None = None,
+) -> tuple[Gtk.Box, Gtk.Entry, Gtk.ColorDialogButton | None]:
     """Return a row containing a synced native color button (GTK 4.10+) and hex Entry."""
     row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     entry = Gtk.Entry()
@@ -27,6 +76,8 @@ def _make_color_picker(initial_hex: str) -> tuple[Gtk.Box, Gtk.Entry, Gtk.ColorD
     entry.set_hexpand(True)
 
     btn = None
+    syncing = {"active": False}
+
     if hasattr(Gtk, "ColorDialogButton") and hasattr(Gtk, "ColorDialog"):
         dialog = Gtk.ColorDialog(with_alpha=False)
         btn = Gtk.ColorDialogButton(dialog=dialog)
@@ -34,22 +85,27 @@ def _make_color_picker(initial_hex: str) -> tuple[Gtk.Box, Gtk.Entry, Gtk.ColorD
         if rgba.parse(initial_hex):
             btn.set_rgba(rgba)
 
-        syncing = {"active": False}
-
         def _on_rgba(_w, _p) -> None:
             if syncing["active"]:
                 return
             syncing["active"] = True
             try:
-                entry.set_text(_rgba_to_hex(btn.get_rgba()))
+                hx = _rgba_to_hex(btn.get_rgba())
+                entry.set_text(hx)
+                if on_change is not None:
+                    on_change(hx)
             finally:
                 syncing["active"] = False
 
-        def _on_entry(_w) -> None:
-            if syncing["active"]:
-                return
-            norm = parse_color(entry.get_text())
-            if norm:
+        btn.connect("notify::rgba", _on_rgba)
+        row.append(btn)
+
+    def _on_entry(_w) -> None:
+        if syncing["active"]:
+            return
+        norm = parse_color(entry.get_text())
+        if norm:
+            if btn is not None:
                 parsed = Gdk.RGBA()
                 if parsed.parse(norm):
                     syncing["active"] = True
@@ -57,11 +113,10 @@ def _make_color_picker(initial_hex: str) -> tuple[Gtk.Box, Gtk.Entry, Gtk.ColorD
                         btn.set_rgba(parsed)
                     finally:
                         syncing["active"] = False
+            if on_change is not None:
+                on_change(norm)
 
-        btn.connect("notify::rgba", _on_rgba)
-        entry.connect("changed", _on_entry)
-        row.append(btn)
-
+    entry.connect("changed", _on_entry)
     row.append(entry)
     return row, entry, btn
 
@@ -79,66 +134,104 @@ class LightingPage(Gtk.ScrolledWindow):
         self.client = client
         self._run_action = run_action
         self._notify = notify
+        self._accent = "#00cce6"
+        self._faceted_cards: list[FacetedCard] = []
+        self._effect_btns: dict[str, Gtk.Button] = {}
+        self._mode_pills: dict[str, Gtk.Label] = {}
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        root.set_margin_top(20)
+        self.kb_modes = (
+            self.client.available_modes()
+            if self.client
+            else ["off", "static", "breathing", "rainbow"]
+        )
+        if not self.kb_modes:
+            self.kb_modes = ["off", "static", "breathing", "rainbow"]
+        cur_mode = (self.client.get_mode() if self.client else "") or self.kb_modes[0]
+        self._selected_kb_mode = cur_mode if cur_mode in self.kb_modes else self.kb_modes[0]
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        root.set_margin_top(18)
         root.set_margin_bottom(24)
-        root.set_margin_start(24)
-        root.set_margin_end(24)
+        root.set_margin_start(22)
+        root.set_margin_end(22)
         self.set_child(root)
 
-        root.append(make_label("LIGHTING STUDIO", "ps-eyebrow"))
-        root.append(make_label("Keyboard RGB & Rear Lightbar", "ps-hero-title"))
-        root.append(make_label(
-            "Hardware settings change only when you press an Apply button or select a scene.",
-            "ps-muted", wrap=True,
-        ))
+        # ---- Title + inline power-mode indicator strip (psense-5.png vibe)
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        hleft = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        hleft.set_hexpand(True)
+        hleft.append(make_label("LIGHTING STUDIO", "ps-eyebrow"))
+        hleft.append(make_label("Keyboard RGB & Rear Lightbar", "ps-hero-title"))
+        head.append(hleft)
 
-        top_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
-        top_grid.set_column_homogeneous(True)
-        top_grid.attach(self._build_keyboard_card(), 0, 0, 1, 1)
-        top_grid.attach(self._build_lightbar_card(), 1, 0, 1, 1)
-        root.append(top_grid)
+        strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        strip.set_valign(Gtk.Align.CENTER)
+        for pkey in _MODE_ORDER:
+            pal = PROFILE_ACCENTS.get(pkey, PROFILE_ACCENTS["default"])
+            lbl = make_label(f"● {POWER_LABELS.get(pkey, pkey)}", "ps-muted")
+            prov = Gtk.CssProvider()
+            prov.load_from_data(f"label {{ color: {pal['hex']}; font-size: 11px; }}".encode("utf-8"))
+            lbl.get_style_context().add_provider(prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            lbl.set_opacity(0.42)
+            strip.append(lbl)
+            self._mode_pills[pkey] = lbl
+        head.append(strip)
+        root.append(head)
 
+        # ---- Main row: wide glowing preview (left) + Effects & Color panel (right)
+        main_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        main_row.set_hexpand(True)
+
+        preview_card = self._build_preview_card()
+        preview_card.set_hexpand(True)
+        main_row.append(preview_card)
+
+        controls_card = self._build_effects_card()
+        controls_card.set_size_request(356, -1)
+        main_row.append(controls_card)
+        root.append(main_row)
+
+        # ---- Rear lightbar card
+        root.append(self._build_lightbar_card())
+
+        # ---- Unified scenes & keyboard designs/animations
         if self.client is not None:
             root.append(self._build_scenes_card())
             root.append(self._build_presets_card())
 
+        self._sync_preview()
+
+    def set_accent(self, hex_color: str) -> None:
+        self._accent = hex_color
+        for card in self._faceted_cards:
+            card.set_accent(hex_color)
+
     def _control_row(self, parent: Gtk.Box, label_text: str, widget: Gtk.Widget) -> None:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         lbl = make_label(label_text, "ps-muted")
-        lbl.set_size_request(90, -1)
+        lbl.set_size_request(112, -1)
         widget.set_hexpand(True)
         row.append(lbl)
         row.append(widget)
         parent.append(row)
 
-    def _build_keyboard_card(self) -> Gtk.Box:
-        card = make_card("ps-card", spacing=12)
-        card.append(make_label("KEYBOARD RGB", "ps-section-title"))
+    def _build_preview_card(self) -> FacetedCard:
+        card = FacetedCard("KEYBOARD & REAR LIGHTBAR PREVIEW", accent=self._accent, spacing=12)
+        self._faceted_cards.append(card)
 
-        self.kb_modes = self.client.available_modes() if self.client else ["off", "static", "breathing", "rainbow"]
-        if not self.kb_modes:
-            self.kb_modes = ["off", "static", "breathing", "rainbow"]
-        self.kb_mode_dd = Gtk.DropDown.new_from_strings(self.kb_modes)
-        cur_mode = self.client.get_mode() if self.client else ""
-        if cur_mode in self.kb_modes:
-            self.kb_mode_dd.set_selected(self.kb_modes.index(cur_mode))
-
-        cur_color = (self.client.get_color() if self.client else "") or "#00d9ff"
-        color_row, self.kb_color_entry, _ = _make_color_picker(cur_color)
+        self.preview = KeyboardPreview(height=188)
+        card.content.append(self.preview)
 
         self.kb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
         self.kb_brightness.set_draw_value(True)
         self.kb_brightness.set_value(self.client.get_brightness() if self.client else 180)
+        self.kb_brightness.connect("value-changed", lambda _s: self._sync_preview())
 
         self.kb_timeout = Gtk.SpinButton.new_with_range(0, 60, 5)
         self.kb_timeout.set_tooltip_text("Inactivity timeout in seconds (0 = disabled)")
 
-        self._control_row(card, "Mode", self.kb_mode_dd)
-        self._control_row(card, "Color", color_row)
-        self._control_row(card, "Brightness", self.kb_brightness)
-        self._control_row(card, "Timeout (s)", self.kb_timeout)
+        self._control_row(card.content, "Keyboard Brightness", self.kb_brightness)
+        self._control_row(card.content, "Idle Timeout (s)", self.kb_timeout)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.kb_apply_btn = Gtk.Button(label="Apply Keyboard")
@@ -146,32 +239,96 @@ class LightingPage(Gtk.ScrolledWindow):
         self.kb_apply_btn.connect("clicked", self._on_apply_keyboard)
         self.kb_off_btn = Gtk.Button(label="LEDs Off")
         self.kb_off_btn.add_css_class("ps-btn-danger")
-        self.kb_off_btn.connect("clicked", lambda _b: self._run_action("keyboard off", self.client.rgb_off) if self.client else None)
+        self.kb_off_btn.connect(
+            "clicked",
+            lambda _b: self._run_action("keyboard off", self.client.rgb_off) if self.client else None,
+        )
         self.kb_stop_btn = Gtk.Button(label="Stop Anim")
         self.kb_stop_btn.add_css_class("ps-btn-chip")
-        self.kb_stop_btn.connect("clicked", lambda _b: self._run_action("stop animation", lambda: self.client._run("bg", "stop")) if self.client else None)
-        actions.append(self.kb_apply_btn)
-        actions.append(self.kb_off_btn)
-        actions.append(self.kb_stop_btn)
-        card.append(actions)
-
+        self.kb_stop_btn.connect(
+            "clicked",
+            lambda _b: self._run_action("stop animation", lambda: self.client._run("bg", "stop"))
+            if self.client else None,
+        )
         for btn in (self.kb_apply_btn, self.kb_off_btn, self.kb_stop_btn):
             btn.set_sensitive(self.client is not None)
+            actions.append(btn)
+        card.content.append(actions)
         return card
 
-    def _build_lightbar_card(self) -> Gtk.Box:
-        card = make_card("ps-card", spacing=12)
-        card.append(make_label("REAR LIGHTBAR", "ps-section-title"))
+    def _build_effects_card(self) -> FacetedCard:
+        card = FacetedCard("EFFECTS & COLOR", accent=self._accent, spacing=12)
+        self._faceted_cards.append(card)
+
+        card.content.append(make_label("EFFECT", "ps-section-title"))
+        eflow = Gtk.FlowBox()
+        eflow.set_selection_mode(Gtk.SelectionMode.NONE)
+        eflow.set_row_spacing(8)
+        eflow.set_column_spacing(8)
+        eflow.set_max_children_per_line(3)
+        eflow.set_homogeneous(True)
+
+        for mode in self.kb_modes:
+            btn = Gtk.Button()
+            btn.add_css_class("ps-effect-tile")
+            if mode == self._selected_kb_mode:
+                btn.add_css_class("active")
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            inner.set_halign(Gtk.Align.CENTER)
+            inner.set_valign(Gtk.Align.CENTER)
+            icon_lbl = make_label(_EFFECT_ICONS.get(mode.lower(), "◈"), "", xalign=0.5)
+            txt_lbl = make_label(mode.replace("_", " ").title(), "ps-muted", xalign=0.5)
+            inner.append(icon_lbl)
+            inner.append(txt_lbl)
+            btn.set_child(inner)
+            btn.connect("clicked", self._on_effect_clicked, mode)
+            eflow.append(btn)
+            self._effect_btns[mode] = btn
+        card.content.append(eflow)
+
+        card.content.append(make_label("COLOR PALETTE", "ps-section-title"))
+        swatch_row = Gtk.FlowBox()
+        swatch_row.set_selection_mode(Gtk.SelectionMode.NONE)
+        swatch_row.set_row_spacing(6)
+        swatch_row.set_column_spacing(6)
+        swatch_row.set_max_children_per_line(9)
+        for hx in _SWATCH_COLORS:
+            sw = Gtk.Button()
+            sw.add_css_class("ps-swatch")
+            sw.set_tooltip_text(hx)
+            _apply_swatch_css(sw, hx)
+            sw.connect("clicked", self._on_swatch_clicked, hx)
+            swatch_row.append(sw)
+        card.content.append(swatch_row)
+
+        cur_color = (self.client.get_color() if self.client else "") or "#00cce6"
+        color_row, self.kb_color_entry, _ = _make_color_picker(
+            cur_color, on_change=lambda _c: self._sync_preview()
+        )
+        card.content.append(color_row)
+
+        card.content.append(make_label(
+            "Settings apply only when you press Apply or select a scene.",
+            "ps-muted", wrap=True,
+        ))
+        return card
+
+    def _build_lightbar_card(self) -> FacetedCard:
+        card = FacetedCard("REAR LIGHTBAR", accent=self._accent, simple=True, spacing=10)
+        self._faceted_cards.append(card)
 
         self.lb_modes = list(PredatorSenseClient.LIGHTBAR_MODES)
         self.lb_mode_dd = Gtk.DropDown.new_from_strings(self.lb_modes)
         cur_lb = self.client.get_lightbar() if self.client and self.client.lightbar_present() else {}
         if cur_lb.get("mode") in self.lb_modes:
             self.lb_mode_dd.set_selected(self.lb_modes.index(cur_lb["mode"]))
+        self.lb_mode_dd.connect("notify::selected", lambda _w, _p: self._sync_preview())
 
         raw_col = str(cur_lb.get("color", "")).lstrip("#")
-        init_col = f"#{raw_col}" if len(raw_col) == 6 else "#00d9ff"
-        color_row, self.lb_color_entry, _ = _make_color_picker(init_col)
+        init_col = f"#{raw_col}" if len(raw_col) == 6 else "#00cce6"
+        lb_color_row, self.lb_color_entry, _ = _make_color_picker(
+            init_col, on_change=lambda _c: self._sync_preview()
+        )
 
         self.lb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
         self.lb_brightness.set_draw_value(True)
@@ -179,6 +336,7 @@ class LightingPage(Gtk.ScrolledWindow):
             self.lb_brightness.set_value(max(0, min(255, int(cur_lb.get("brightness", 180)))))
         except (TypeError, ValueError):
             self.lb_brightness.set_value(180)
+        self.lb_brightness.connect("value-changed", lambda _s: self._sync_preview())
 
         self.lb_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
         self.lb_speed.set_draw_value(True)
@@ -187,29 +345,40 @@ class LightingPage(Gtk.ScrolledWindow):
         except (TypeError, ValueError):
             self.lb_speed.set_value(5)
 
-        self._control_row(card, "Mode", self.lb_mode_dd)
-        self._control_row(card, "Color", color_row)
-        self._control_row(card, "Brightness", self.lb_brightness)
-        self._control_row(card, "Speed", self.lb_speed)
+        grid = Gtk.Grid(column_spacing=16, row_spacing=8)
+        grid.set_column_homogeneous(True)
+        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._control_row(left_col, "Mode", self.lb_mode_dd)
+        self._control_row(left_col, "Color", lb_color_row)
+        self._control_row(right_col, "Brightness", self.lb_brightness)
+        self._control_row(right_col, "Speed", self.lb_speed)
+        grid.attach(left_col, 0, 0, 1, 1)
+        grid.attach(right_col, 1, 0, 1, 1)
+        card.content.append(grid)
 
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.lb_apply_btn = Gtk.Button(label="Apply Lightbar")
         self.lb_apply_btn.add_css_class("ps-btn-primary")
         self.lb_apply_btn.connect("clicked", self._on_apply_lightbar)
         self.lb_off_btn = Gtk.Button(label="Off")
         self.lb_off_btn.add_css_class("ps-btn-danger")
-        self.lb_off_btn.connect("clicked", lambda _b: self._run_action("lightbar off", self.client.lightbar_off) if self.client else None)
+        self.lb_off_btn.connect(
+            "clicked",
+            lambda _b: self._run_action("lightbar off", self.client.lightbar_off) if self.client else None,
+        )
+        self.lb_state_label = make_label("State: waiting…", "ps-muted", wrap=True)
+        self.lb_state_label.set_hexpand(True)
+        self.lb_state_label.set_xalign(1.0)
         actions.append(self.lb_apply_btn)
         actions.append(self.lb_off_btn)
-        card.append(actions)
-
-        self.lb_state_label = make_label("State: waiting…", "ps-muted", wrap=True)
-        card.append(self.lb_state_label)
+        actions.append(self.lb_state_label)
+        card.content.append(actions)
         return card
 
-    def _build_scenes_card(self) -> Gtk.Box:
-        card = make_card("ps-card", spacing=10)
-        card.append(make_label("UNIFIED SCENES (KEYBOARD + LIGHTBAR)", "ps-section-title"))
+    def _build_scenes_card(self) -> FacetedCard:
+        card = FacetedCard("UNIFIED SCENES (KEYBOARD + LIGHTBAR)", accent=self._accent, simple=True, spacing=10)
+        self._faceted_cards.append(card)
         flow = Gtk.FlowBox()
         flow.set_selection_mode(Gtk.SelectionMode.NONE)
         flow.set_row_spacing(8)
@@ -221,17 +390,20 @@ class LightingPage(Gtk.ScrolledWindow):
         for name in sorted(themes):
             btn = Gtk.Button(label=name.replace("-", " ").title())
             btn.add_css_class("ps-btn-chip")
-            btn.connect("clicked", lambda _b, n=name: self._run_action(f"scene {n}", lambda: self.client.unified_apply(n)))
+            btn.connect(
+                "clicked",
+                lambda _b, n=name: self._run_action(f"scene {n}", lambda: self.client.unified_apply(n)),
+            )
             flow.append(btn)
-        card.append(flow)
+        card.content.append(flow)
         return card
 
-    def _build_presets_card(self) -> Gtk.Box:
-        grid = Gtk.Grid(column_spacing=14, row_spacing=14)
+    def _build_presets_card(self) -> Gtk.Grid:
+        grid = Gtk.Grid(column_spacing=12, row_spacing=12)
         grid.set_column_homogeneous(True)
 
-        designs_card = make_card("ps-card", spacing=10)
-        designs_card.append(make_label("KEYBOARD DESIGNS", "ps-section-title"))
+        designs_card = FacetedCard("KEYBOARD DESIGNS", accent=self._accent, simple=True, spacing=10)
+        self._faceted_cards.append(designs_card)
         dflow = Gtk.FlowBox()
         dflow.set_selection_mode(Gtk.SelectionMode.NONE)
         dflow.set_row_spacing(8)
@@ -252,11 +424,11 @@ class LightingPage(Gtk.ScrolledWindow):
                 ),
             )
             dflow.append(btn)
-        designs_card.append(dflow)
+        designs_card.content.append(dflow)
         grid.attach(designs_card, 0, 0, 1, 1)
 
-        anims_card = make_card("ps-card", spacing=10)
-        anims_card.append(make_label("KEYBOARD ANIMATIONS", "ps-section-title"))
+        anims_card = FacetedCard("KEYBOARD ANIMATIONS", accent=self._accent, simple=True, spacing=10)
+        self._faceted_cards.append(anims_card)
         aflow = Gtk.FlowBox()
         aflow.set_selection_mode(Gtk.SelectionMode.NONE)
         aflow.set_row_spacing(8)
@@ -277,14 +449,37 @@ class LightingPage(Gtk.ScrolledWindow):
                 ),
             )
             aflow.append(btn)
-        anims_card.append(aflow)
+        anims_card.content.append(aflow)
         grid.attach(anims_card, 1, 0, 1, 1)
         return grid
+
+    def _on_effect_clicked(self, _btn, mode: str) -> None:
+        self._selected_kb_mode = mode
+        for m, b in self._effect_btns.items():
+            (b.add_css_class if m == mode else b.remove_css_class)("active")
+        self._sync_preview()
+
+    def _on_swatch_clicked(self, _btn, hex_color: str) -> None:
+        self.kb_color_entry.set_text(hex_color)
+        self._sync_preview()
+
+    def _sync_preview(self) -> None:
+        kb_col = parse_color(self.kb_color_entry.get_text()) or self._accent
+        lb_col = parse_color(self.lb_color_entry.get_text()) or self._accent
+        lb_mode = self.lb_modes[self.lb_mode_dd.get_selected()] if self.lb_modes else "static"
+        self.preview.set_state(
+            kb_mode=self._selected_kb_mode,
+            kb_color=kb_col,
+            kb_bright=int(self.kb_brightness.get_value()),
+            lb_mode=lb_mode,
+            lb_color=lb_col,
+            lb_bright=int(self.lb_brightness.get_value()),
+        )
 
     def _on_apply_keyboard(self, _btn) -> None:
         if self.client is None:
             return
-        mode = self.kb_modes[self.kb_mode_dd.get_selected()]
+        mode = self._selected_kb_mode
         bright = int(self.kb_brightness.get_value())
         timeout = int(self.kb_timeout.get_value())
         if mode == "off":
@@ -292,12 +487,18 @@ class LightingPage(Gtk.ScrolledWindow):
             return
         color = parse_color(self.kb_color_entry.get_text())
         if color is None:
-            self._notify("Enter a valid hex color like #00d9ff")
+            self._notify("Enter a valid hex color like #00cce6")
             return
         if mode == "static":
-            self._run_action("keyboard lighting", lambda: self.client.rgb_static(color, brightness=bright, timeout=timeout))
+            self._run_action(
+                "keyboard lighting",
+                lambda: self.client.rgb_static(color, brightness=bright, timeout=timeout),
+            )
         else:
-            self._run_action("keyboard effect", lambda: self.client.rgb_effect(mode, hex_color=color, brightness=bright, timeout=timeout))
+            self._run_action(
+                "keyboard effect",
+                lambda: self.client.rgb_effect(mode, hex_color=color, brightness=bright, timeout=timeout),
+            )
 
     def _on_apply_lightbar(self, _btn) -> None:
         if self.client is None or not self.client.lightbar_present():
@@ -308,7 +509,7 @@ class LightingPage(Gtk.ScrolledWindow):
         if mode != "off":
             color = parse_color(self.lb_color_entry.get_text())
             if color is None:
-                self._notify("Enter a valid hex color like #00d9ff")
+                self._notify("Enter a valid hex color like #00cce6")
                 return
         self._run_action(
             "lightbar lighting",
@@ -321,6 +522,10 @@ class LightingPage(Gtk.ScrolledWindow):
         )
 
     def update_snapshot(self, snap: dict[str, Any]) -> None:
+        profile = snap.get("profile")
+        for pkey, lbl in self._mode_pills.items():
+            lbl.set_opacity(1.0 if pkey == profile else 0.36)
+
         available = self.client is not None and snap["lightbar_present"]
         self.lb_apply_btn.set_sensitive(available)
         self.lb_off_btn.set_sensitive(available)

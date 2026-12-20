@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from app.widgets import make_card, make_label, make_pill
+from app.widgets import FacetedCard, make_label, make_pill
 
 
 class DiagnosticsPage(Gtk.ScrolledWindow):
@@ -17,16 +17,18 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
         super().__init__()
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.add_css_class("ps-page")
+        self._accent = "#00cce6"
+        self._faceted_cards: list[FacetedCard] = []
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        root.set_margin_top(20)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        root.set_margin_top(18)
         root.set_margin_bottom(24)
-        root.set_margin_start(24)
-        root.set_margin_end(24)
+        root.set_margin_start(22)
+        root.set_margin_end(22)
         self.set_child(root)
 
         hrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        hleft = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        hleft = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         hleft.set_hexpand(True)
         hleft.append(make_label("HEALTH & DIAGNOSTICS", "ps-eyebrow"))
         hleft.append(make_label("System Checks & Worker Logs", "ps-hero-title"))
@@ -39,37 +41,48 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
         root.append(hrow)
 
         # ---- Doctor checks list
-        checks_card = make_card("ps-card", spacing=8)
-        checks_card.append(make_label("DOCTOR CHECKS", "ps-section-title"))
+        checks_card = FacetedCard("DOCTOR CHECKS", accent=self._accent, simple=True, spacing=8)
+        self._faceted_cards.append(checks_card)
         self.checks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.checks_box.append(make_label("Collecting checks…", "ps-muted"))
-        checks_card.append(self.checks_box)
+        checks_card.content.append(self.checks_box)
         root.append(checks_card)
 
         # ---- Background worker logs
-        log_card = make_card("ps-card", spacing=8)
-        log_card.append(make_label("BACKGROUND RGB WORKER LOG", "ps-section-title"))
+        log_card = FacetedCard("BACKGROUND RGB WORKER LOG", accent=self._accent, simple=True, spacing=8)
+        self._faceted_cards.append(log_card)
         self.log_view = Gtk.TextView()
         self.log_view.set_editable(False)
         self.log_view.set_monospace(True)
         self.log_view.add_css_class("ps-log-view")
         self.log_view.set_size_request(-1, 140)
-        log_card.append(self.log_view)
+        log_card.content.append(self.log_view)
         root.append(log_card)
 
         # ---- Raw report
-        raw_card = make_card("ps-card", spacing=8)
-        raw_card.append(make_label("INTERFACES & RAW REPORT", "ps-section-title"))
+        raw_card = FacetedCard("INTERFACES & RAW REPORT", accent=self._accent, simple=True, spacing=8)
+        self._faceted_cards.append(raw_card)
         self.raw_view = Gtk.TextView()
         self.raw_view.set_editable(False)
         self.raw_view.set_monospace(True)
         self.raw_view.add_css_class("ps-log-view")
         self.raw_view.set_size_request(-1, 180)
-        raw_card.append(self.raw_view)
+        raw_card.content.append(self.raw_view)
         root.append(raw_card)
 
-    def update_report(self, doctor: dict[str, Any], doctor_text: str,
-                      caps: dict[str, Any], bg_log: str, error: Exception | None) -> None:
+    def set_accent(self, hex_color: str) -> None:
+        self._accent = hex_color
+        for card in self._faceted_cards:
+            card.set_accent(hex_color)
+
+    def update_report(
+        self,
+        doctor: dict[str, Any],
+        doctor_text: str,
+        caps: dict[str, Any],
+        bg_log: str,
+        error: Exception | None,
+    ) -> None:
         while (child := self.checks_box.get_first_child()) is not None:
             self.checks_box.remove(child)
 
