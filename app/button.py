@@ -274,6 +274,63 @@ class PredatorButtonMonitor:
                     sys.stderr.write(f"predatorsense-buttond: callback error: {exc}\n")
 
 
+_GUI_ENV_KEYS = (
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_TYPE",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "HYPRLAND_INSTANCE_SIGNATURE",
+)
+
+
+def _build_gui_env(
+    base_env: dict[str, str] | None = None,
+    *,
+    query_fn: Callable[[], str] | None = None,
+    runtime_dir: Path | None = None,
+) -> dict[str, str]:
+    """Ensure graphical session env vars exist even when started before the WM/DE."""
+    env = dict(os.environ if base_env is None else base_env)
+    if env.get("WAYLAND_DISPLAY") or env.get("DISPLAY"):
+        return env
+
+    raw = ""
+    if query_fn is not None:
+        raw = query_fn()
+    elif shutil.which("systemctl"):
+        try:
+            res = subprocess.run(
+                ["systemctl", "--user", "show-environment"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            if res.returncode == 0:
+                raw = res.stdout or ""
+        except (OSError, subprocess.TimeoutExpired):
+            raw = ""
+
+    for line in raw.splitlines():
+        key, sep, val = line.partition("=")
+        if sep and key in _GUI_ENV_KEYS and val and not env.get(key):
+            env[key] = val
+
+    # Fallback: discover an active Wayland socket in XDG_RUNTIME_DIR.
+    if not env.get("WAYLAND_DISPLAY"):
+        rt = runtime_dir
+        if rt is None and env.get("XDG_RUNTIME_DIR"):
+            rt = Path(env["XDG_RUNTIME_DIR"])
+        if rt is not None and rt.is_dir():
+            for cand in sorted(rt.glob("wayland-[0-9]*")):
+                if cand.is_socket():
+                    env["WAYLAND_DISPLAY"] = cand.name
+                    break
+    return env
+
+
 def _toggle_app(_node: Path) -> None:
     app_bin = shutil.which("predatorsense-app")
     if app_bin:
@@ -281,15 +338,23 @@ def _toggle_app(_node: Path) -> None:
     else:
         main_py = Path(__file__).resolve().parent / "main.py"
         cmd = [sys.executable, str(main_py), "--toggle"]
+    env = _build_gui_env()
+    if not env.get("WAYLAND_DISPLAY") and not env.get("DISPLAY"):
+        sys.stderr.write(
+            "predatorsense-buttond: no DISPLAY/WAYLAND_DISPLAY available; cannot launch app\n"
+        )
+        return
     try:
         subprocess.Popen(
             cmd,
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
             close_fds=True,
         )
+        sys.stderr.write("predatorsense-buttond: button pressed -> toggled app\n")
     except OSError as exc:
         sys.stderr.write(f"predatorsense-buttond: failed to launch app: {exc}\n")
 

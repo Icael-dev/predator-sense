@@ -96,6 +96,32 @@ class PredatorButtonTests(unittest.TestCase):
         mon._read_loop(42, fake_node)
         self.assertEqual(events, [fake_node])
 
+    def test_build_gui_env_imports_from_systemd_user(self):
+        base = {"PATH": "/usr/bin", "XDG_RUNTIME_DIR": "/run/user/1000"}
+        fake_out = (
+            "PATH=/usr/local/bin:/usr/bin\n"
+            "DISPLAY=:1\n"
+            "WAYLAND_DISPLAY=wayland-1\n"
+            "XDG_CURRENT_DESKTOP=Hyprland\n"
+            "UNRELATED=ignored\n"
+        )
+        env = button._build_gui_env(base, query_fn=lambda: fake_out, runtime_dir=Path("/nonexistent"))
+        self.assertEqual(env["DISPLAY"], ":1")
+        self.assertEqual(env["WAYLAND_DISPLAY"], "wayland-1")
+        self.assertEqual(env["XDG_CURRENT_DESKTOP"], "Hyprland")
+        self.assertNotIn("UNRELATED", env)
+
+        # Already set env is preserved untouched without calling query_fn
+        called = {"n": 0}
+        def _fail_query():
+            called["n"] += 1
+            return ""
+        env2 = button._build_gui_env(
+            {"WAYLAND_DISPLAY": "wayland-0"}, query_fn=_fail_query
+        )
+        self.assertEqual(env2["WAYLAND_DISPLAY"], "wayland-0")
+        self.assertEqual(called["n"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

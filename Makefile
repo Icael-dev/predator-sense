@@ -162,7 +162,7 @@ install:
 	    if [ -n "$$UID_" ] && [ -S "/run/user/$$UID_/bus" ]; then \
 	        sudo -u "$$SUDO_USER" XDG_RUNTIME_DIR="/run/user/$$UID_" \
 	            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$$UID_/bus" \
-	            sh -c 'systemctl --user daemon-reload && systemctl --user enable --now predatorsense-button.service' 2>/dev/null || \
+	            sh -c 'systemctl --user daemon-reload && systemctl --user enable --now predatorsense-button.service && systemctl --user restart predatorsense-button.service' 2>/dev/null || \
 	            printf '$(Y)note:$(N) enable button listener manually: systemctl --user enable --now predatorsense-button\n'; \
 	    fi; \
 	fi
