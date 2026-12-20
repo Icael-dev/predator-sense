@@ -499,6 +499,18 @@ scrollbar slider:hover {
     background-color: #ACCENT_HEX#;
 }
 
+progressbar trough {
+    background-color: #222731;
+    border-radius: 5px;
+    min-height: 7px;
+}
+
+progressbar progress {
+    background-color: #ACCENT_HEX#;
+    border-radius: 5px;
+    min-height: 7px;
+}
+
 textview.ps-log-view {
     background-color: #0f1116;
     color: #dbe4f3;

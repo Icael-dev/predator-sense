@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Mission-Center × predator-sense2 Performance page with TMOG per-core CPU bars,
-clean flat charts, big-readout thermal gauges, and animated AeroBlade fans."""
+"""Rich Mission-Center × PredatorSense Performance page with smooth glowing charts,
+dynamic 30 FPS per-core CPU bars, full RAM/Swap/ZRAM, all GPUs (zero dGPU wake),
+per-interface Network, Storage I/O & mounts, and full hwmon Thermals & Fan RPM chart."""
 from __future__ import annotations
 
 from collections import deque
@@ -20,11 +21,32 @@ from app.widgets import (
     SparkChart,
     make_card,
     make_label,
+    make_pill,
 )
 
 
+def _kv_cell(grid: Gtk.Grid, label: str, col: int, row: int) -> Gtk.Label:
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.append(make_label(label, "ps-kv-label"))
+    val = make_label("—", "ps-kv-value", wrap=True)
+    box.append(val)
+    grid.attach(box, col, row, 1, 1)
+    return val
+
+
+def _clear_box(container: Gtk.Box) -> None:
+    while (child := container.get_first_child()) is not None:
+        container.remove(child)
+
+
+def _fmt_rate(bps: float | None) -> str:
+    if bps is None:
+        return "Sampling…"
+    return f"{format_bytes(int(round(bps)))}/s"
+
+
 class PerformancePage(Gtk.Box):
-    """Two-pane Mission Center layout with airy flat charts & faceted focal sensors."""
+    """Two-pane Performance view with dynamic charts and comprehensive telemetry."""
 
     def __init__(self):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
@@ -40,15 +62,20 @@ class PerformancePage(Gtk.Box):
 
         self._cpu_hist: deque[float] = deque(maxlen=60)
         self._mem_hist: deque[float] = deque(maxlen=60)
+        self._swap_hist: deque[float] = deque(maxlen=60)
         self._gpu_hist: deque[float] = deque(maxlen=60)
         self._rx_hist: deque[float] = deque(maxlen=60)
         self._tx_hist: deque[float] = deque(maxlen=60)
+        self._disk_r_hist: deque[float] = deque(maxlen=60)
+        self._disk_w_hist: deque[float] = deque(maxlen=60)
         self._temp_hist: deque[float] = deque(maxlen=60)
+        self._fan1_hist: deque[float] = deque(maxlen=60)
+        self._fan2_hist: deque[float] = deque(maxlen=60)
 
         # ---- Left selector list
         list_scroll = Gtk.ScrolledWindow()
         list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        list_scroll.set_size_request(210, -1)
+        list_scroll.set_size_request(214, -1)
         self.selector = Gtk.ListBox()
         self.selector.add_css_class("ps-perf-list")
         self.selector.set_selection_mode(Gtk.SelectionMode.SINGLE)
@@ -57,15 +84,15 @@ class PerformancePage(Gtk.Box):
         self.append(list_scroll)
 
         self._row_subs: dict[str, Gtk.Label] = {}
-        self._items = (
-            ("cpu", "CPU", "Processor & cores"),
-            ("memory", "Memory", "RAM usage"),
-            ("gpu", "GPU", "DRM telemetry"),
-            ("network", "Network", "Live RX / TX"),
-            ("storage", "Storage", "Root filesystem"),
-            ("thermals", "Thermals & Fans", "EC sensors"),
+        items = (
+            ("cpu", "CPU", "Cores, clocks & EPP"),
+            ("memory", "Memory", "RAM, Virtual & ZRAM"),
+            ("gpu", "GPU", "All DRM / NVIDIA GPUs"),
+            ("network", "Network", "Interfaces RX / TX"),
+            ("storage", "Storage", "I/O & partitions"),
+            ("thermals", "Thermals & Fans", "hwmon & RPM curves"),
         )
-        for key, title, sub in self._items:
+        for key, title, sub in items:
             row = Gtk.ListBoxRow()
             row._ps_key = key  # type: ignore[attr-defined]
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -117,125 +144,169 @@ class PerformancePage(Gtk.Box):
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         box.set_margin_start(4)
-        box.set_margin_end(4)
-        box.set_margin_bottom(14)
+        box.set_margin_end(6)
+        box.set_margin_bottom(16)
         box.append(make_label(title, "ps-hero-title"))
         box.append(make_label(subtitle, "ps-muted", wrap=True))
         scroll.set_child(box)
         self.stack.add_named(scroll, name)
         return box
 
+    # -------------------------------------------------------------- CPU
     def _build_cpu(self) -> None:
-        box = self._pane("cpu", "CPU", "Processor load, per-core hybrid bars, clocks, and Intel EPP.")
+        box = self._pane("cpu", "CPU", "Total load, dynamic P/E per-core bars, clocks, load average & Intel EPP.")
         card = make_card("ps-card-flat", spacing=6)
-        self.cpu_chart = SparkChart("Total Utilization", accent=self._accent, unit="%", height=185)
+        self.cpu_chart = SparkChart("Total Utilization", accent=self._accent, unit="%", height=188)
         card.append(self.cpu_chart)
         box.append(card)
 
         cores_card = make_card("ps-card-flat", spacing=6)
-        self.cpu_cores = CpuCoreBars(height=180)
+        self.cpu_cores = CpuCoreBars(height=196)
         cores_card.append(self.cpu_cores)
         box.append(cores_card)
 
-        stats = make_card("ps-card-flat", spacing=8)
+        stats = make_card("ps-card-flat", spacing=10)
         stats.append(make_label("CPU DETAILS & POLICY", "ps-section-title"))
-        grid = Gtk.Grid(column_spacing=24, row_spacing=8)
+        grid = Gtk.Grid(column_spacing=24, row_spacing=10)
         grid.set_column_homogeneous(True)
-        self._cpu_kv: dict[str, Gtk.Label] = {}
-        defs = (
-            ("freq", "CLOCK (AVG / MAX)", 0, 0),
-            ("topology", "CORES / THREADS", 1, 0),
-            ("driver", "SCALING DRIVER", 0, 1),
-            ("governor", "GOVERNOR", 1, 1),
-            ("epp", "ENERGY PREFERENCE (EPP)", 0, 2),
-            ("uptime", "UPTIME / PROCESSES", 1, 2),
-        )
-        for key, label, col, row in defs:
-            cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            cell.append(make_label(label, "ps-kv-label"))
-            val = make_label("—", "ps-kv-value", wrap=True)
-            cell.append(val)
-            grid.attach(cell, col, row, 1, 1)
-            self._cpu_kv[key] = val
+        self._cpu_kv = {
+            "freq": _kv_cell(grid, "CLOCK (AVG / MAX)", 0, 0),
+            "topology": _kv_cell(grid, "CORES / THREADS", 1, 0),
+            "driver": _kv_cell(grid, "SCALING DRIVER", 0, 1),
+            "governor": _kv_cell(grid, "GOVERNOR", 1, 1),
+            "epp": _kv_cell(grid, "ENERGY PREFERENCE (EPP)", 0, 2),
+            "loadavg": _kv_cell(grid, "LOAD AVG (1 / 5 / 15m)", 1, 2),
+            "uptime": _kv_cell(grid, "UPTIME / PROCESSES", 0, 3),
+            "model": _kv_cell(grid, "MODEL", 1, 3),
+        }
         stats.append(grid)
         box.append(stats)
 
+    # -------------------------------------------------------------- Memory / Virtual / Swap / ZRAM
     def _build_memory(self) -> None:
-        box = self._pane("memory", "Memory", "System RAM utilization.")
-        card = make_card("ps-card-flat")
-        self.mem_chart = SparkChart("RAM Utilization", accent="#a78bfa", unit="%", height=240)
+        box = self._pane("memory", "Memory & Virtual", "Physical RAM, page cache, committed virtual memory, swap & ZRAM.")
+        card = make_card("ps-card-flat", spacing=6)
+        self.mem_chart = SparkChart(
+            "Memory Usage",
+            accent="#a78bfa",
+            secondary_accent="#fb923c",
+            primary_label="RAM",
+            secondary_label="Swap",
+            unit="%",
+            height=205,
+        )
         card.append(self.mem_chart)
         box.append(card)
 
-        # ---- Memory 2-col aligned stats
-        stats = make_card("ps-card-flat", spacing=8)
-        stats.append(make_label("CAPACITY", "ps-section-title"))
-        mem_grid = Gtk.Grid(column_spacing=24, row_spacing=6)
-        mem_grid.set_column_homogeneous(True)
-        self._mem_kv: dict[str, Gtk.Label] = {}
-        for idx, (key, title) in enumerate((("used", "USED"), ("avail", "AVAILABLE"), ("total", "TOTAL"))):
-            c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            c.append(make_label(title, "ps-kv-label"))
-            v = make_label("—", "ps-kv-value")
-            c.append(v)
-            mem_grid.attach(c, idx, 0, 1, 1)
-            self._mem_kv[key] = v
-        stats.append(mem_grid)
+        stats = make_card("ps-card-flat", spacing=10)
+        stats.append(make_label("RAM & VIRTUAL BREAKDOWN", "ps-section-title"))
+        grid = Gtk.Grid(column_spacing=24, row_spacing=10)
+        grid.set_column_homogeneous(True)
+        self._mem_kv = {
+            "used": _kv_cell(grid, "RAM USED", 0, 0),
+            "avail": _kv_cell(grid, "AVAILABLE", 1, 0),
+            "total": _kv_cell(grid, "TOTAL RAM", 2, 0),
+            "cached": _kv_cell(grid, "PAGE CACHE", 0, 1),
+            "buffers": _kv_cell(grid, "BUFFERS", 1, 1),
+            "reclaim": _kv_cell(grid, "RECLAIMABLE", 2, 1),
+            "shmem": _kv_cell(grid, "SHARED (SHMEM)", 0, 2),
+            "dirty": _kv_cell(grid, "DIRTY PAGES", 1, 2),
+            "committed": _kv_cell(grid, "COMMITTED (VIRTUAL)", 2, 2),
+        }
+        stats.append(grid)
         box.append(stats)
 
+        swap_card = make_card("ps-card-flat", spacing=10)
+        swap_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        st = make_label("SWAP & ZRAM", "ps-section-title")
+        st.set_hexpand(True)
+        self.swap_summary_lbl = make_label("—", "ps-kv-value")
+        swap_hdr.append(st)
+        swap_hdr.append(self.swap_summary_lbl)
+        swap_card.append(swap_hdr)
+        self.swaps_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        swap_card.append(self.swaps_box)
+        box.append(swap_card)
+
+    # -------------------------------------------------------------- All GPUs
     def _build_gpu(self) -> None:
-        box = self._pane("gpu", "GPU", "Read-only DRM driver telemetry.")
-        card = make_card("ps-card-flat")
-        self.gpu_chart = SparkChart("Primary GPU", accent="#38bdf8", unit="%", height=240)
+        box = self._pane("gpu", "GPU", "All detected DRM GPUs (Intel iGPU & NVIDIA dGPU — never wakes a suspended dGPU).")
+        card = make_card("ps-card-flat", spacing=6)
+        self.gpu_chart = SparkChart("Primary Active GPU", accent="#38bdf8", unit="%", height=195)
         card.append(self.gpu_chart)
         box.append(card)
 
-        stats = make_card("ps-card-flat", spacing=6)
-        stats.append(make_label("DRM TELEMETRY", "ps-section-title"))
-        self.gpu_details = make_label("Collecting…", "ps-kv-value", wrap=True)
-        stats.append(self.gpu_details)
-        box.append(stats)
+        self.gpus_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.append(self.gpus_box)
 
+    # -------------------------------------------------------------- Network
     def _build_network(self) -> None:
-        box = self._pane("network", "Network", "Combined non-loopback throughput (accent = RX, red = TX).")
-        card = make_card("ps-card-flat")
-        self.net_chart = SparkChart("RX / TX", accent=self._accent, auto_scale=True, unit="KiB/s", height=240)
+        box = self._pane("network", "Network", "Combined throughput and live per-interface statistics.")
+        card = make_card("ps-card-flat", spacing=6)
+        self.net_chart = SparkChart(
+            "Throughput",
+            accent=self._accent,
+            secondary_accent="#f43f5e",
+            primary_label="RX",
+            secondary_label="TX",
+            auto_scale=True,
+            unit="KiB/s",
+            height=205,
+        )
         card.append(self.net_chart)
         box.append(card)
 
-        stats = make_card("ps-card-flat", spacing=8)
-        stats.append(make_label("RATES", "ps-section-title"))
-        net_grid = Gtk.Grid(column_spacing=24, row_spacing=6)
-        net_grid.set_column_homogeneous(True)
-        self._net_kv: dict[str, Gtk.Label] = {}
-        for idx, (key, title) in enumerate((("rx", "DOWNLOAD (RX)"), ("tx", "UPLOAD (TX)"))):
-            c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            c.append(make_label(title, "ps-kv-label"))
-            v = make_label("—", "ps-kv-value")
-            c.append(v)
-            net_grid.attach(c, idx, 0, 1, 1)
-            self._net_kv[key] = v
-        stats.append(net_grid)
-        box.append(stats)
+        tot_card = make_card("ps-card-flat", spacing=10)
+        tot_card.append(make_label("COMBINED RATES", "ps-section-title"))
+        ng = Gtk.Grid(column_spacing=24, row_spacing=6)
+        ng.set_column_homogeneous(True)
+        self._net_kv = {
+            "rx": _kv_cell(ng, "DOWNLOAD (RX)", 0, 0),
+            "tx": _kv_cell(ng, "UPLOAD (TX)", 1, 0),
+        }
+        tot_card.append(ng)
+        box.append(tot_card)
 
+        self.ifaces_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.append(self.ifaces_box)
+
+    # -------------------------------------------------------------- Storage
     def _build_storage(self) -> None:
-        box = self._pane("storage", "Storage", "Root filesystem space usage.")
-        card = make_card("ps-card-flat", spacing=12)
-        self.disk_gauge = CircularGauge("ROOT FS", "%", accent="#4ade80", size=184)
-        self.disk_gauge.set_halign(Gtk.Align.CENTER)
-        card.append(self.disk_gauge)
-        self.disk_details = make_label("Collecting…", "ps-kv-value", wrap=True, xalign=0.5)
-        card.append(self.disk_details)
-        box.append(card)
+        box = self._pane("storage", "Storage", "Physical disk read/write throughput and mounted partitions.")
+        io_card = make_card("ps-card-flat", spacing=6)
+        self.disk_io_chart = SparkChart(
+            "Disk I/O",
+            accent="#4ade80",
+            secondary_accent="#00b0c8",
+            primary_label="Read",
+            secondary_label="Write",
+            auto_scale=True,
+            unit="KiB/s",
+            height=190,
+        )
+        io_card.append(self.disk_io_chart)
+        box.append(io_card)
 
+        disks_card = make_card("ps-card-flat", spacing=10)
+        disks_card.append(make_label("PHYSICAL DRIVES", "ps-section-title"))
+        self.disks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        disks_card.append(self.disks_box)
+        box.append(disks_card)
+
+        mnt_card = make_card("ps-card-flat", spacing=10)
+        mnt_card.append(make_label("MOUNTED FILESYSTEMS", "ps-section-title"))
+        self.mounts_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        mnt_card.append(self.mounts_box)
+        box.append(mnt_card)
+
+    # -------------------------------------------------------------- Thermals & Fans
     def _build_thermals(self) -> None:
-        box = self._pane("thermals", "Thermals & Fans", "Live temperature sensors and tachometer speeds.")
+        box = self._pane("thermals", "Thermals & Fans", "Live EC/hwmon sensors, AeroBlade fans, and RPM history.")
         self.alert_card = make_card("ps-card-ok", spacing=4)
         self.alert_label = make_label("Thermal status normal (warning at 85 °C, clears ≤ 80 °C)", "")
         self.alert_card.append(self.alert_label)
         box.append(self.alert_card)
 
-        # Signature chamfered focal cards for temperature readouts
         self.temp_grid = Gtk.FlowBox()
         self.temp_grid.set_selection_mode(Gtk.SelectionMode.NONE)
         self.temp_grid.set_row_spacing(12)
@@ -254,19 +325,40 @@ class PerformancePage(Gtk.Box):
         self.fans_box.set_homogeneous(True)
         box.append(self.fans_box)
 
-        chart_card = make_card("ps-card-flat")
-        self.temp_chart = SparkChart("Hottest Sensor", accent="#f43f5e", min_val=20, max_val=105, unit="°C", height=185)
-        chart_card.append(self.temp_chart)
-        box.append(chart_card)
+        charts_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
+        charts_grid.set_column_homogeneous(True)
+        tc = make_card("ps-card-flat")
+        self.temp_chart = SparkChart("Hottest Sensor", accent="#f43f5e", min_val=20, max_val=105, unit="°C", height=175)
+        tc.append(self.temp_chart)
+        charts_grid.attach(tc, 0, 0, 1, 1)
+
+        fc = make_card("ps-card-flat")
+        self.fan_chart = SparkChart(
+            "Fan Speeds",
+            accent="#00b0c8",
+            secondary_accent="#a78bfa",
+            primary_label="Fan 1",
+            secondary_label="Fan 2",
+            min_val=0,
+            max_val=6500,
+            unit="RPM",
+            height=175,
+        )
+        fc.append(self.fan_chart)
+        charts_grid.attach(fc, 1, 0, 1, 1)
+        box.append(charts_grid)
+
+        hw_card = make_card("ps-card-flat", spacing=10)
+        hw_card.append(make_label("ALL HWMON SENSORS", "ps-section-title"))
+        self.hwmon_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        hw_card.append(self.hwmon_box)
+        box.append(hw_card)
 
     def _ensure_temp_card(self, name: str) -> tuple[FacetedCard, Gtk.Label, CircularGauge]:
         if name not in self._temp_cards:
             title = name.replace("_", " ").upper()
             card = FacetedCard(
-                title,
-                accent=self._accent,
-                spacing=12,
-                orientation=Gtk.Orientation.HORIZONTAL,
+                title, accent=self._accent, spacing=12, orientation=Gtk.Orientation.HORIZONTAL
             )
             left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             left.set_valign(Gtk.Align.CENTER)
@@ -288,10 +380,9 @@ class PerformancePage(Gtk.Box):
 
     def _ensure_fan_card(self, idx: int) -> tuple[FacetedCard, AeroBladeFan, Gtk.Label]:
         if idx not in self._fan_cards:
+            lbl = "CPU FAN" if idx == 1 else "GPU FAN" if idx == 2 else f"FAN {idx}"
             card = FacetedCard(
-                f"FAN {idx} (READ-ONLY)",
-                accent=self._accent,
-                spacing=12,
+                f"{lbl} (READ-ONLY)", accent=self._accent, spacing=12,
                 orientation=Gtk.Orientation.HORIZONTAL,
             )
             fan = AeroBladeFan(size=106, accent=self._accent)
@@ -308,6 +399,7 @@ class PerformancePage(Gtk.Box):
             self._fan_cards[idx] = (card, fan, rpm_lbl)
         return self._fan_cards[idx]
 
+    # -------------------------------------------------------------- Update
     def update_snapshot(
         self,
         snap: dict[str, Any],
@@ -320,8 +412,14 @@ class PerformancePage(Gtk.Box):
         temps = snap["temps"]
         fans = snap["fans"]
         cpu_detail = snap.get("cpu_detail") or {}
+        loadavg = snap.get("loadavg") or {}
+        mem_d = snap.get("mem_detail") or {}
+        gpus = snap.get("gpus_detail") or metrics.get("gpus", [])
+        stg = snap.get("storage_detail") or {}
+        ifaces = snap.get("net_detail") or []
+        hwmon_temps = snap.get("hwmon_temps") or []
 
-        # CPU
+        # ---- CPU
         cpu = metrics.get("cpu_percent")
         if cpu is not None:
             self._cpu_hist.append(float(cpu))
@@ -329,7 +427,6 @@ class PerformancePage(Gtk.Box):
         else:
             self._row_subs["cpu"].set_text("Unavailable")
         self.cpu_chart.set_data(self._cpu_hist, accent=self._accent)
-
         self.cpu_cores.set_data(
             cpu_detail.get("per_core_usage") or (),
             is_hybrid=bool(cpu_detail.get("is_hybrid")),
@@ -337,73 +434,135 @@ class PerformancePage(Gtk.Box):
             e_cores=cpu_detail.get("e_cores") or (),
             freqs_mhz=cpu_detail.get("core_freqs_mhz"),
         )
-
-        avg_f = cpu_detail.get("avg_freq_mhz")
-        max_f = cpu_detail.get("max_freq_mhz")
+        avg_f, max_f = cpu_detail.get("avg_freq_mhz"), cpu_detail.get("max_freq_mhz")
         self._cpu_kv["freq"].set_text(
             f"{avg_f:.0f} / {max_f:.0f} MHz" if avg_f is not None and max_f is not None else "—"
         )
-        phys = cpu_detail.get("physical_cores")
-        logi = cpu_detail.get("logical_cpus")
+        phys, logi = cpu_detail.get("physical_cores"), cpu_detail.get("logical_cpus")
         hyb = " (hybrid P/E)" if cpu_detail.get("is_hybrid") else ""
-        self._cpu_kv["topology"].set_text(
-            f"{phys or '?'} cores / {logi or '?'} threads{hyb}"
-        )
+        self._cpu_kv["topology"].set_text(f"{phys or '?'} cores / {logi or '?'} threads{hyb}")
         self._cpu_kv["driver"].set_text(cpu_detail.get("scaling_driver") or "—")
         self._cpu_kv["governor"].set_text(cpu_detail.get("scaling_governor") or "—")
         self._cpu_kv["epp"].set_text(cpu_detail.get("epp") or "—")
+        if loadavg:
+            self._cpu_kv["loadavg"].set_text(
+                f"{loadavg['load_1m']:.2f} / {loadavg['load_5m']:.2f} / {loadavg['load_15m']:.2f}"
+            )
+        else:
+            self._cpu_kv["loadavg"].set_text("—")
         uptime = metrics.get("uptime_seconds")
         procs = metrics.get("process_count")
         self._cpu_kv["uptime"].set_text(
-            f"{f'{uptime / 3600:.2f} h' if uptime is not None else '—'}  ·  {procs if procs is not None else '—'} procs"
+            f"{f'{uptime / 3600:.2f} h' if uptime is not None else '—'} · {procs if procs is not None else '—'} procs"
         )
+        self._cpu_kv["model"].set_text(cpu_detail.get("model_name") or "—")
 
-        # Memory
-        mem = metrics.get("memory", {})
-        mem_pct = mem.get("used_percent")
+        # ---- Memory / Virtual / Swap / ZRAM
+        mem_pct = mem_d.get("used_percent")
+        swap_pct = mem_d.get("swap_percent", 0.0)
         if mem_pct is not None:
             self._mem_hist.append(float(mem_pct))
+            self._swap_hist.append(float(swap_pct or 0.0))
             self._row_subs["memory"].set_text(f"{mem_pct:.1f}%")
         else:
             self._row_subs["memory"].set_text("Unavailable")
-        self.mem_chart.set_data(self._mem_hist)
-        tot = mem.get("total_bytes")
-        avail = mem.get("available_bytes")
-        used = (tot - avail) if tot is not None and avail is not None else None
-        self._mem_kv["used"].set_text(format_bytes(used))
-        self._mem_kv["avail"].set_text(format_bytes(avail))
-        self._mem_kv["total"].set_text(format_bytes(tot))
+        self.mem_chart.set_data(self._mem_hist, secondary=self._swap_hist)
+        self._mem_kv["used"].set_text(format_bytes(mem_d.get("used_bytes")))
+        self._mem_kv["avail"].set_text(format_bytes(mem_d.get("available_bytes")))
+        self._mem_kv["total"].set_text(format_bytes(mem_d.get("total_bytes")))
+        self._mem_kv["cached"].set_text(format_bytes(mem_d.get("cached_bytes")))
+        self._mem_kv["buffers"].set_text(format_bytes(mem_d.get("buffers_bytes")))
+        self._mem_kv["reclaim"].set_text(format_bytes(mem_d.get("reclaimable_bytes")))
+        self._mem_kv["shmem"].set_text(format_bytes(mem_d.get("shmem_bytes")))
+        self._mem_kv["dirty"].set_text(format_bytes(mem_d.get("dirty_bytes")))
+        self._mem_kv["committed"].set_text(format_bytes(mem_d.get("committed_bytes")))
 
-        # GPU
-        gpus = metrics.get("gpus", [])
-        if gpus:
-            g0 = gpus[0]
-            util = g0.get("utilization_percent")
-            if util is not None:
-                self._gpu_hist.append(float(util))
-                self._row_subs["gpu"].set_text(f"{util:.0f}%")
-            else:
-                self._row_subs["gpu"].set_text(g0.get("driver") or "Detected")
-            lines = []
-            for gpu in gpus:
-                freq = gpu.get("frequency_mhz")
-                power = gpu.get("power_watts")
-                lines.append(
-                    f"{gpu.get('card', 'gpu')}  driver={gpu.get('driver') or 'n/a'}  "
-                    f"util={gpu.get('utilization_percent', 'n/a')}%  "
-                    f"freq={f'{freq:g} MHz' if freq is not None else 'n/a'}  "
-                    f"power={f'{power:.1f} W' if power is not None else 'n/a'}"
-                )
-            self.gpu_details.set_text("\n".join(lines))
+        st_tot, st_used = mem_d.get("swap_total_bytes"), mem_d.get("swap_used_bytes")
+        self.swap_summary_lbl.set_text(
+            f"{format_bytes(st_used)} / {format_bytes(st_tot)} ({swap_pct:.1f}%)" if st_tot else "No swap"
+        )
+        _clear_box(self.swaps_box)
+        for sw in mem_d.get("swaps") or []:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            lbl = make_label(f"{sw['name']} ({sw['type']}, prio {sw['priority']})", "ps-kv-value")
+            lbl.set_hexpand(True)
+            row.append(lbl)
+            row.append(make_label(
+                f"{format_bytes(sw['used_bytes'])} / {format_bytes(sw['size_bytes'])}",
+                "ps-muted",
+            ))
+            self.swaps_box.append(row)
+        zram = mem_d.get("zram")
+        if zram:
+            div = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            div.add_css_class("ps-divider")
+            self.swaps_box.append(div)
+            zrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            zrow.append(make_pill(f"ZRAM · {zram['algorithm'].upper()}", "cyan"))
+            ratio_s = f" · ratio {zram['ratio']:.2f}×" if zram.get("ratio") else ""
+            zrow.append(make_label(
+                f"Orig {format_bytes(zram.get('orig_bytes'))} → "
+                f"Compr {format_bytes(zram.get('compr_bytes'))}{ratio_s}",
+                "ps-kv-value",
+            ))
+            self.swaps_box.append(zrow)
+
+        # ---- All GPUs
+        _clear_box(self.gpus_box)
+        primary_util = next(
+            (g["utilization_percent"] for g in gpus if g.get("utilization_percent") is not None),
+            None,
+        )
+        if primary_util is not None:
+            self._gpu_hist.append(float(primary_util))
+            self._row_subs["gpu"].set_text(f"{primary_util:.0f}% · {len(gpus)} GPU")
         else:
-            self._row_subs["gpu"].set_text("Unavailable")
-            self.gpu_details.set_text("No DRM GPU telemetry exposed.")
+            self._row_subs["gpu"].set_text(f"{len(gpus)} detected" if gpus else "Unavailable")
         self.gpu_chart.set_data(self._gpu_hist)
 
-        # Network
+        for g in gpus:
+            gcard = make_card("ps-card-flat", spacing=10)
+            ghdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            gtitle = make_label(g.get("name") or g.get("card", "GPU"), "ps-section-title")
+            gtitle.set_hexpand(True)
+            rt = g.get("runtime_status", "unknown")
+            ghdr.append(gtitle)
+            ghdr.append(make_pill(f"{g.get('driver') or 'n/a'}", "cyan"))
+            ghdr.append(make_pill(rt.upper(), "green" if rt == "active" else "muted"))
+            gcard.append(ghdr)
+
+            gg = Gtk.Grid(column_spacing=24, row_spacing=8)
+            gg.set_column_homogeneous(True)
+            util = g.get("utilization_percent")
+            _kv_cell(gg, "UTILIZATION", 0, 0).set_text(f"{util:.0f}%" if util is not None else "—")
+            vu, vt = g.get("vram_used_bytes"), g.get("vram_total_bytes")
+            _kv_cell(gg, "VRAM", 1, 0).set_text(
+                f"{format_bytes(vu)} / {format_bytes(vt)}" if vt else "Shared / n/a"
+            )
+            clk = g.get("clock_mhz")
+            mclk = g.get("max_clock_mhz")
+            clk_s = (
+                f"{clk:.0f} / {mclk:.0f} MHz" if clk is not None and mclk is not None
+                else f"{clk:.0f} MHz" if clk is not None else "—"
+            )
+            _kv_cell(gg, "CORE CLOCK", 2, 0).set_text(clk_s)
+            tc = g.get("temp_c")
+            _kv_cell(gg, "TEMPERATURE", 0, 1).set_text(f"{tc:.0f} °C" if tc is not None else "—")
+            pw = g.get("power_watts")
+            _kv_cell(gg, "POWER", 1, 1).set_text(f"{pw:.1f} W" if pw is not None else "—")
+            mc = g.get("mem_clock_mhz")
+            _kv_cell(gg, "MEM CLOCK", 2, 1).set_text(f"{mc:.0f} MHz" if mc is not None else "—")
+            gcard.append(gg)
+            self.gpus_box.append(gcard)
+
+        if not gpus:
+            c = make_card("ps-card-flat")
+            c.append(make_label("No DRM GPU devices detected.", "ps-muted"))
+            self.gpus_box.append(c)
+
+        # ---- Network
         net = metrics.get("network", {})
-        rx = net.get("rx_bytes_per_second")
-        tx = net.get("tx_bytes_per_second")
+        rx, tx = net.get("rx_bytes_per_second"), net.get("tx_bytes_per_second")
         if rx is not None and tx is not None:
             self._rx_hist.append(float(rx) / 1024.0)
             self._tx_hist.append(float(tx) / 1024.0)
@@ -414,23 +573,85 @@ class PerformancePage(Gtk.Box):
             self._row_subs["network"].set_text("Sampling…")
         self.net_chart.set_data(self._rx_hist, secondary=self._tx_hist, accent=self._accent)
 
-        # Storage
-        disk = metrics.get("disk", {})
-        dpct = disk.get("used_percent")
-        self.disk_gauge.set_value(dpct, "used")
-        self._row_subs["storage"].set_text(f"{dpct:.1f}%" if dpct is not None else "Unavailable")
-        self.disk_details.set_text(
-            f"Used  : {format_bytes(disk.get('used_bytes'))}\n"
-            f"Total : {format_bytes(disk.get('total_bytes'))}"
-        )
+        _clear_box(self.ifaces_box)
+        if not ifaces:
+            c = make_card("ps-card-flat")
+            c.append(make_label("No active non-loopback interfaces.", "ps-muted"))
+            self.ifaces_box.append(c)
+        for iface in ifaces:
+            ic = make_card("ps-card-flat", spacing=8)
+            ih = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            inm = make_label(iface["name"], "ps-section-title")
+            inm.set_hexpand(True)
+            ih.append(inm)
+            if iface.get("signal_dbm") is not None:
+                ih.append(make_pill(f"{iface['signal_dbm']} dBm", "cyan"))
+            st = iface.get("state", "unknown")
+            ih.append(make_pill(st.upper(), "green" if st == "up" else "muted"))
+            ic.append(ih)
+            ig = Gtk.Grid(column_spacing=20, row_spacing=4)
+            ig.set_column_homogeneous(True)
+            _kv_cell(ig, "RX RATE", 0, 0).set_text(_fmt_rate(iface.get("rx_bps")))
+            _kv_cell(ig, "TX RATE", 1, 0).set_text(_fmt_rate(iface.get("tx_bps")))
+            _kv_cell(ig, "TOTAL RX", 2, 0).set_text(format_bytes(iface.get("rx_bytes")))
+            _kv_cell(ig, "TOTAL TX", 3, 0).set_text(format_bytes(iface.get("tx_bytes")))
+            ic.append(ig)
+            self.ifaces_box.append(ic)
 
-        # Thermals & Fans
+        # ---- Storage
+        rbps, wbps = stg.get("read_bps"), stg.get("write_bps")
+        if rbps is not None and wbps is not None:
+            self._disk_r_hist.append(float(rbps) / 1024.0)
+            self._disk_w_hist.append(float(wbps) / 1024.0)
+        self.disk_io_chart.set_data(self._disk_r_hist, secondary=self._disk_w_hist)
+
+        _clear_box(self.disks_box)
+        for d in stg.get("disks") or []:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            lbl = make_label(f"{d['name']} · {d['model']}", "ps-kv-value")
+            lbl.set_hexpand(True)
+            row.append(lbl)
+            row.append(make_label(
+                f"R {_fmt_rate(d.get('read_bps'))}  ·  W {_fmt_rate(d.get('write_bps'))}  ·  {format_bytes(d.get('size_bytes'))}",
+                "ps-muted",
+            ))
+            self.disks_box.append(row)
+
+        _clear_box(self.mounts_box)
+        mounts = stg.get("mounts") or []
+        if mounts:
+            self._row_subs["storage"].set_text(f"{mounts[0]['used_percent']:.1f}% ({mounts[0]['mount']})")
+        else:
+            self._row_subs["storage"].set_text("Unavailable")
+        for m in mounts:
+            mcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            mh = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            ml = make_label(f"{m['mount']}  ({m['source']} · {m['fstype']})", "ps-kv-value")
+            ml.set_hexpand(True)
+            mh.append(ml)
+            mh.append(make_label(
+                f"{format_bytes(m['used_bytes'])} / {format_bytes(m['total_bytes'])} ({m['used_percent']:.1f}%)",
+                "ps-muted",
+            ))
+            pbar = Gtk.ProgressBar()
+            pbar.set_fraction(max(0.0, min(1.0, m["used_percent"] / 100.0)))
+            mcol.append(mh)
+            mcol.append(pbar)
+            self.mounts_box.append(mcol)
+
+        # ---- Thermals & Fans
         if hottest is not None:
             self._temp_hist.append(float(hottest))
             self._row_subs["thermals"].set_text(f"{hottest:.0f} °C")
         else:
             self._row_subs["thermals"].set_text("Unavailable")
         self.temp_chart.set_data(self._temp_hist)
+
+        if 1 in fans:
+            self._fan1_hist.append(float(fans[1]))
+        if 2 in fans:
+            self._fan2_hist.append(float(fans[2]))
+        self.fan_chart.set_data(self._fan1_hist, secondary=self._fan2_hist)
 
         self.alert_card.remove_css_class("ps-card-alert")
         self.alert_card.remove_css_class("ps-card-ok")
@@ -455,3 +676,21 @@ class PerformancePage(Gtk.Box):
             _card, fan, rpm_lbl = self._ensure_fan_card(idx)
             fan.set_rpm(float(rpm))
             rpm_lbl.set_text(f"{int(rpm)} RPM")
+
+        _clear_box(self.hwmon_box)
+        if not hwmon_temps:
+            self.hwmon_box.append(make_label("No hwmon sensors exposed.", "ps-muted"))
+        else:
+            hg = Gtk.Grid(column_spacing=24, row_spacing=6)
+            hg.set_column_homogeneous(True)
+            for i, s in enumerate(hwmon_temps):
+                col = i % 2
+                row = i // 2
+                rbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                k = make_label(f"{s['chip']} · {s['label']}", "ps-kv-label")
+                k.set_hexpand(True)
+                v = make_label(f"{s['temp_c']:.1f} °C", "ps-kv-value", xalign=1.0)
+                rbox.append(k)
+                rbox.append(v)
+                hg.attach(rbox, col, row, 1, 1)
+            self.hwmon_box.append(hg)

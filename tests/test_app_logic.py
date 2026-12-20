@@ -202,6 +202,82 @@ class AppDataTests(unittest.TestCase):
                 st2 = app_data.read_bg_status()
             self.assertIsNone(st2["last_error"])
 
+    def test_read_memory_details_and_zram(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = root / "proc"
+            sysr = root / "sys"
+            proc.mkdir()
+            (sysr / "block/zram0").mkdir(parents=True)
+            (proc / "meminfo").write_text(
+                "MemTotal:       16000000 kB\n"
+                "MemAvailable:    4000000 kB\n"
+                "Cached:          3000000 kB\n"
+                "Buffers:          500000 kB\n"
+                "Shmem:           1000000 kB\n"
+                "SReclaimable:     300000 kB\n"
+                "Dirty:              4096 kB\n"
+                "Committed_AS:   20000000 kB\n"
+                "SwapTotal:       8000000 kB\n"
+                "SwapFree:        6000000 kB\n"
+            )
+            (proc / "swaps").write_text(
+                "Filename\tType\tSize\tUsed\tPriority\n"
+                "/dev/zram0\tpartition\t8000000\t2000000\t100\n"
+            )
+            (sysr / "block/zram0/comp_algorithm").write_text("lzo [zstd] lz4\n")
+            (sysr / "block/zram0/mm_stat").write_text("4000000 1000000 1200000 0 0 0 0\n")
+
+            d = app_data.read_memory_details(proc_root=proc, sys_root=sysr)
+            self.assertAlmostEqual(d["used_percent"], 75.0)
+            self.assertAlmostEqual(d["swap_percent"], 25.0)
+            self.assertEqual(d["zram"]["algorithm"], "zstd")
+            self.assertAlmostEqual(d["zram"]["ratio"], 4.0)
+            self.assertEqual(len(d["swaps"]), 1)
+
+    def test_read_all_gpus_skips_nvidia_smi_when_suspended(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sysr = Path(tmp) / "sys"
+            for name, vid, rt in (("card0", "0x10de", "suspended"), ("card1", "0x8086", "active")):
+                dev = sysr / f"class/drm/{name}/device"
+                dev.mkdir(parents=True)
+                (dev / "vendor").write_text(f"{vid}\n")
+                (dev / "power").mkdir()
+                (dev / "power/runtime_status").write_text(f"{rt}\n")
+                drv = sysr / f"drivers/{'nvidia' if vid == '0x10de' else 'i915'}"
+                drv.mkdir(parents=True, exist_ok=True)
+                (dev / "driver").symlink_to(drv)
+            with mock.patch.object(app_data, "_query_nvidia_smi") as m_nv:
+                gpus = app_data.read_all_gpus(sys_root=sysr)
+            m_nv.assert_not_called()
+            self.assertEqual(len(gpus), 2)
+            self.assertEqual(gpus[0]["runtime_status"], "suspended")
+
+    def test_read_loadavg_and_hwmon_temps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = root / "proc"
+            sysr = root / "sys"
+            proc.mkdir()
+            (proc / "loadavg").write_text("1.25 0.90 0.75 2/500 1234\n")
+            la = app_data.read_loadavg(proc)
+            self.assertAlmostEqual(la["load_1m"], 1.25)
+            self.assertEqual(la["tasks"], 500)
+
+            h = sysr / "class/hwmon/hwmon0"
+            h.mkdir(parents=True)
+            (h / "name").write_text("coretemp\n")
+            (h / "temp1_input").write_text("55000\n")
+            (h / "temp1_label").write_text("Package id 0\n")
+            (h / "temp2_input").write_text("52000\n")
+            (h / "temp2_label").write_text("Core 0\n")
+            (h / "temp3_input").write_text("60000\n")
+            (h / "temp3_label").write_text("Core 1\n")
+            temps = app_data.read_all_hwmon_temps(sysr)
+            labels = {t["label"]: t["temp_c"] for t in temps}
+            self.assertEqual(labels["Package id 0"], 55.0)
+            self.assertEqual(labels["Peak Core (2 cores)"], 60.0)
+
 
 if __name__ == "__main__":
     unittest.main()

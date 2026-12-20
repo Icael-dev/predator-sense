@@ -15,7 +15,9 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 from app.button import probe_button_status
 from app.data import (
     CpuTelemetryTracker,
+    NetworkDetailsTracker,
     PredatorSenseClient,
+    StorageTracker,
     SystemMonitor,
     ThermalAlert,
     collect_capabilities,
@@ -60,6 +62,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self._monitor_lock = threading.Lock()
         self.monitor = SystemMonitor()
         self.cpu_tracker = CpuTelemetryTracker()
+        self.storage_tracker = StorageTracker()
+        self.net_tracker = NetworkDetailsTracker()
         self.thermal_alert = ThermalAlert()
         self.connect("destroy", self._on_destroy)
 
@@ -291,7 +295,13 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         def worker() -> None:
             try:
                 with self._monitor_lock:
-                    snap = collect_snapshot(self.client, self.monitor, self.cpu_tracker)
+                    snap = collect_snapshot(
+                        self.client,
+                        self.monitor,
+                        self.cpu_tracker,
+                        self.storage_tracker,
+                        self.net_tracker,
+                    )
                 err = None
             except Exception as exc:
                 snap = {}

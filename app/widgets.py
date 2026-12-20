@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
+import cairo
 import gi
 
 gi.require_version("Gdk", "4.0")
@@ -915,32 +916,52 @@ class LightbarPreview(Gtk.DrawingArea):
 
 
 class SparkChart(Gtk.DrawingArea):
-    """Mission-Center-style live scrolling area chart with crisp gridlines."""
+    """Smooth glowing scrolling area chart with Bezier curves, multi-stop gradient,
+    Y-axis ticks, legend pills, and interactive hover crosshair."""
 
     def __init__(
         self,
         title: str = "",
         *,
         accent: str = "#00b0c8",
+        secondary_accent: str = "#f43f5e",
+        primary_label: str = "",
+        secondary_label: str = "",
         min_val: float = 0.0,
         max_val: float = 100.0,
         auto_scale: bool = False,
         unit: str = "%",
-        height: int = 150,
+        height: int = 160,
     ):
         super().__init__()
         self.title = title
         self.accent = accent
+        self.secondary_accent = secondary_accent
+        self.primary_label = primary_label
+        self.secondary_label = secondary_label
         self.min_val = min_val
         self.max_val = max_val
         self.auto_scale = auto_scale
         self.unit = unit
         self._values: list[float] = []
         self._secondary: list[float] = []
-        self.secondary_accent = "#f43f5e"
+        self._hover_x: float | None = None
         self.set_hexpand(True)
         self.set_content_height(height)
         self.set_draw_func(self._draw)
+
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", self._on_motion)
+        motion.connect("leave", self._on_leave)
+        self.add_controller(motion)
+
+    def _on_motion(self, _ctrl, x: float, _y: float) -> None:
+        self._hover_x = x
+        self.queue_draw()
+
+    def _on_leave(self, _ctrl) -> None:
+        self._hover_x = None
+        self.queue_draw()
 
     def set_data(
         self,
@@ -958,63 +979,79 @@ class SparkChart(Gtk.DrawingArea):
             self.unit = unit
         self.queue_draw()
 
+    def _trace_smooth_curve(self, cr, coords: Sequence[tuple[float, float]]) -> None:
+        cr.move_to(*coords[0])
+        if len(coords) == 2:
+            cr.line_to(*coords[1])
+            return
+        for i in range(len(coords) - 1):
+            x1, y1 = coords[i]
+            x2, y2 = coords[i + 1]
+            cx = (x1 + x2) * 0.5
+            cr.curve_to(cx, y1, cx, y2, x2, y2)
+
     def _draw_series(self, cr, pts: Sequence[float], x0: float, y0: float,
                      w: float, h: float, lo: float, hi: float,
-                     color_hex: str, fill_alpha: float) -> None:
+                     color_hex: str, fill_alpha: float) -> list[tuple[float, float]]:
         if len(pts) < 2 or hi <= lo:
-            return
+            return []
         step = w / max(1, len(pts) - 1)
         coords = [
             (x0 + i * step, y0 + h - max(0.0, min(1.0, (v - lo) / (hi - lo))) * h)
             for i, v in enumerate(pts)
         ]
+        r, g, b, _ = hex_to_rgba(color_hex)
 
+        # Smooth multi-stop vertical area gradient
         cr.new_path()
         cr.move_to(coords[0][0], y0 + h)
-        for px, py in coords:
-            cr.line_to(px, py)
+        cr.line_to(*coords[0])
+        if len(coords) == 2:
+            cr.line_to(*coords[1])
+        else:
+            for i in range(len(coords) - 1):
+                x1, y1 = coords[i]
+                x2, y2 = coords[i + 1]
+                cx = (x1 + x2) * 0.5
+                cr.curve_to(cx, y1, cx, y2, x2, y2)
         cr.line_to(coords[-1][0], y0 + h)
         cr.close_path()
-        cr.set_source_rgba(*hex_to_rgba(color_hex, fill_alpha))
+
+        grad = cairo.LinearGradient(0.0, y0, 0.0, y0 + h)
+        grad.add_color_stop_rgba(0.0, r, g, b, fill_alpha * 1.45)
+        grad.add_color_stop_rgba(0.55, r, g, b, fill_alpha * 0.55)
+        grad.add_color_stop_rgba(1.0, r, g, b, 0.01)
+        cr.set_source(grad)
         cr.fill()
 
+        # Soft outer glow stroke
         cr.new_path()
-        cr.move_to(*coords[0])
-        for px, py in coords[1:]:
-            cr.line_to(px, py)
-        cr.set_line_width(2.0)
-        cr.set_source_rgba(*hex_to_rgba(color_hex, 0.96))
+        self._trace_smooth_curve(cr, coords)
+        cr.set_line_width(4.5)
+        cr.set_source_rgba(r, g, b, 0.16)
         cr.stroke()
 
-        # Crisp live endpoint indicator ring
-        last_x, last_y = coords[-1]
-        cr.arc(last_x, last_y, 4.2, 0, 2 * math.pi)
-        cr.set_source_rgba(*hex_to_rgba(color_hex, 0.26))
+        # Crisp core line
+        cr.new_path()
+        self._trace_smooth_curve(cr, coords)
+        cr.set_line_width(2.0)
+        cr.set_source_rgba(r, g, b, 0.98)
+        cr.stroke()
+
+        # Live glowing endpoint ring
+        lx, ly = coords[-1]
+        cr.arc(lx, ly, 5.2, 0, 2 * math.pi)
+        cr.set_source_rgba(r, g, b, 0.25)
         cr.fill()
-        cr.arc(last_x, last_y, 2.4, 0, 2 * math.pi)
-        cr.set_source_rgba(*hex_to_rgba(color_hex, 1.0))
+        cr.arc(lx, ly, 2.7, 0, 2 * math.pi)
+        cr.set_source_rgba(min(1.0, r + 0.25), min(1.0, g + 0.25), min(1.0, b + 0.25), 1.0)
         cr.fill()
+        return coords
 
     def _draw(self, _area, cr, width: int, height: int) -> None:
-        pad_l, pad_r, pad_t, pad_b = 10.0, 10.0, 24.0, 10.0
-        w = max(10.0, width - pad_l - pad_r)
-        h = max(10.0, height - pad_t - pad_b)
-
-        cr.set_source_rgba(0.059, 0.067, 0.086, 1.0)
-        cr.rectangle(pad_l, pad_t, w, h)
-        cr.fill()
-
-        cr.set_line_width(1.0)
-        cr.set_source_rgba(0.58, 0.64, 0.72, 0.08)
-        for i in range(5):
-            gy = pad_t + h * (i / 4.0)
-            cr.move_to(pad_l, gy)
-            cr.line_to(pad_l + w, gy)
-        for i in range(7):
-            gx = pad_l + w * (i / 6.0)
-            cr.move_to(gx, pad_t)
-            cr.line_to(gx, pad_t + h)
-        cr.stroke()
+        pad_l, pad_r, pad_t, pad_b = 34.0, 10.0, 26.0, 10.0
+        w = max(20.0, width - pad_l - pad_r)
+        h = max(20.0, height - pad_t - pad_b)
 
         all_vals = [*self._values, *self._secondary]
         lo = self.min_val
@@ -1022,26 +1059,103 @@ class SparkChart(Gtk.DrawingArea):
         if self.auto_scale and all_vals:
             lo = 0.0
             peak = max(all_vals)
-            hi = peak * 1.15 if peak > 0 else 1.0
+            hi = peak * 1.18 if peak > 0 else 10.0
 
-        self._draw_series(cr, self._values, pad_l, pad_t, w, h, lo, hi, self.accent, 0.16)
+        # Chart plot area
+        cr.set_source_rgba(0.055, 0.063, 0.082, 1.0)
+        cr.rectangle(pad_l, pad_t, w, h)
+        cr.fill()
+
+        # Horizontal + vertical grid & Y-axis ticks
+        cr.set_line_width(1.0)
+        cr.select_font_face("Sans", 0, 0)
+        cr.set_font_size(8.5)
+        for i in range(5):
+            frac = i / 4.0
+            gy = pad_t + h * frac
+            cr.set_source_rgba(0.58, 0.64, 0.72, 0.08)
+            cr.move_to(pad_l, gy)
+            cr.line_to(pad_l + w, gy)
+            cr.stroke()
+            if i in (0, 2, 4):
+                tick_val = hi - (hi - lo) * frac
+                tstr = f"{tick_val:.0f}" if hi >= 10 else f"{tick_val:.1f}"
+                ext = cr.text_extents(tstr)
+                cr.set_source_rgba(0.50, 0.57, 0.67, 0.72)
+                cr.move_to(pad_l - ext.width - 6.0, gy + 3.0)
+                cr.show_text(tstr)
+        for i in range(7):
+            gx = pad_l + w * (i / 6.0)
+            cr.set_source_rgba(0.58, 0.64, 0.72, 0.06)
+            cr.move_to(gx, pad_t)
+            cr.line_to(gx, pad_t + h)
+            cr.stroke()
+
+        c1 = self._draw_series(cr, self._values, pad_l, pad_t, w, h, lo, hi, self.accent, 0.22)
         if self._secondary:
             self._draw_series(
                 cr, self._secondary, pad_l, pad_t, w, h, lo, hi,
-                self.secondary_accent, 0.12,
+                self.secondary_accent, 0.14,
             )
 
+        # Hover vertical crosshair + value readout
+        if self._hover_x is not None and pad_l <= self._hover_x <= pad_l + w and c1:
+            rel = (self._hover_x - pad_l) / w
+            idx = max(0, min(len(self._values) - 1, int(round(rel * (len(self._values) - 1)))))
+            hx, hy = c1[idx]
+            cr.set_line_width(1.0)
+            cr.set_source_rgba(0.88, 0.92, 0.98, 0.28)
+            cr.move_to(hx, pad_t)
+            cr.line_to(hx, pad_t + h)
+            cr.stroke()
+            cr.arc(hx, hy, 4.0, 0, 2 * math.pi)
+            cr.set_source_rgba(*hex_to_rgba(self.accent, 1.0))
+            cr.fill()
+
+            unit_s = f" {self.unit}" if self.unit else ""
+            tip = f"{self._values[idx]:.1f}{unit_s}"
+            if self._secondary and idx < len(self._secondary):
+                tip += f"  /  {self._secondary[idx]:.1f}{unit_s}"
+            cr.select_font_face("Sans", 0, 1)
+            cr.set_font_size(9.5)
+            te = cr.text_extents(tip)
+            tx = min(pad_l + w - te.width - 10.0, max(pad_l + 6.0, hx + 8.0))
+            ty = max(pad_t + 16.0, hy - 8.0)
+            cr.set_source_rgba(0.08, 0.10, 0.13, 0.92)
+            cr.rectangle(tx - 4.0, ty - 11.0, te.width + 8.0, 15.0)
+            cr.fill()
+            cr.set_source_rgba(0.95, 0.97, 0.99, 0.98)
+            cr.move_to(tx, ty)
+            cr.show_text(tip)
+
+        # Subtle plot border
         cr.set_line_width(1.0)
         cr.set_source_rgba(0.58, 0.64, 0.72, 0.16)
         cr.rectangle(pad_l, pad_t, w, h)
         cr.stroke()
 
+        # Header title + optional legend pills
         cr.select_font_face("Sans", 0, 1)
         cr.set_font_size(10.0)
-        cr.set_source_rgba(0.58, 0.64, 0.72, 0.92)
-        cr.move_to(pad_l, 15.0)
-        cr.show_text(self.title.upper())
+        cr.set_source_rgba(0.62, 0.68, 0.76, 0.95)
+        cr.move_to(pad_l, 15.5)
+        title_s = self.title.upper()
+        cr.show_text(title_s)
+        tx_leg = pad_l + cr.text_extents(title_s).x_advance + 14.0
+        for lbl, col in ((self.primary_label, self.accent), (self.secondary_label, self.secondary_accent)):
+            if not lbl:
+                continue
+            cr.set_source_rgba(*hex_to_rgba(col, 0.95))
+            cr.arc(tx_leg + 4.0, 12.0, 3.2, 0, 2 * math.pi)
+            cr.fill()
+            cr.select_font_face("Sans", 0, 0)
+            cr.set_font_size(9.0)
+            cr.set_source_rgba(0.75, 0.80, 0.88, 0.88)
+            cr.move_to(tx_leg + 11.0, 15.0)
+            cr.show_text(lbl)
+            tx_leg += cr.text_extents(lbl).x_advance + 22.0
 
+        # Right-aligned current value & min/avg/max summary
         if self._values:
             cur = self._values[-1]
             mn = min(self._values)
@@ -1051,38 +1165,101 @@ class SparkChart(Gtk.DrawingArea):
             stats_text = f"min {mn:.0f}  avg {avg:.0f}  max {mx:.0f}{unit_s}"
             cur_text = f"{cur:.1f}{unit_s}"
 
+            cr.select_font_face("Sans", 0, 1)
+            cr.set_font_size(10.5)
             ext = cr.text_extents(cur_text)
             cr.set_source_rgba(*hex_to_rgba(self.accent, 0.98))
             cur_x = pad_l + w - ext.width - ext.x_bearing
-            cr.move_to(cur_x, 15.0)
+            cr.move_to(cur_x, 15.5)
             cr.show_text(cur_text)
 
             cr.select_font_face("Sans", 0, 0)
-            cr.set_font_size(9.5)
+            cr.set_font_size(9.0)
             sext = cr.text_extents(stats_text)
-            if cur_x - sext.width - 14.0 > pad_l + 95.0:
+            if cur_x - sext.width - 14.0 > tx_leg + 6.0:
                 cr.set_source_rgba(0.52, 0.59, 0.69, 0.78)
                 cr.move_to(cur_x - sext.width - 14.0, 15.0)
                 cr.show_text(stats_text)
 
 
 class CpuCoreBars(Gtk.DrawingArea):
-    """TMOG-inspired vertical per-logical-CPU bar chart with hybrid P/E topology."""
+    """Dynamic smooth-animated vertical per-logical-CPU bar chart with hybrid P/E topology."""
 
-    def __init__(self, *, height: int = 186):
+    def __init__(self, *, height: int = 196):
         super().__init__()
-        self._values: list[float] = []
+        self._targets: list[float] = []
+        self._display: list[float] = []
         self._peaks: list[float] = []
         self._p_cores: set[int] = set()
         self._e_cores: set[int] = set()
         self._is_hybrid = False
         self._freqs_mhz: dict[int, float] = {}
         self._accent = "#00b0c8"
+        self._hovered_idx: int | None = None
+        self._timer_id = 0
         self.set_hexpand(True)
         self.set_content_height(height)
         self.set_has_tooltip(True)
         self.connect("query-tooltip", self._on_query_tooltip)
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
         self.set_draw_func(self._draw)
+
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", self._on_motion)
+        motion.connect("leave", self._on_leave)
+        self.add_controller(motion)
+
+    def _on_map(self, _w) -> None:
+        if self._timer_id == 0:
+            self._timer_id = GLib.timeout_add(33, self._tick)
+
+    def _on_unmap(self, _w) -> None:
+        if self._timer_id != 0:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = 0
+
+    def _tick(self) -> bool:
+        dirty = False
+        for i, target in enumerate(self._targets):
+            diff = target - self._display[i]
+            if abs(diff) > 0.15:
+                self._display[i] += diff * 0.22
+                dirty = True
+            elif abs(diff) > 0.0:
+                self._display[i] = target
+                dirty = True
+            # Smooth decaying peak-hold cap
+            floor = max(target, self._display[i])
+            if self._peaks[i] > floor + 0.1:
+                self._peaks[i] = max(floor, self._peaks[i] - 0.35)
+                dirty = True
+        if dirty:
+            self.queue_draw()
+        return True
+
+    def _hit_index(self, x: float) -> int | None:
+        n = len(self._targets)
+        if n == 0:
+            return None
+        width = max(1, self.get_width())
+        pad_l, pad_r = 30.0, 10.0
+        plot_w = max(1.0, width - pad_l - pad_r)
+        rel = (x - pad_l) / plot_w
+        if rel < 0.0 or rel >= 1.0:
+            return None
+        return min(n - 1, int(rel * n))
+
+    def _on_motion(self, _ctrl, x: float, _y: float) -> None:
+        idx = self._hit_index(x)
+        if idx != self._hovered_idx:
+            self._hovered_idx = idx
+            self.queue_draw()
+
+    def _on_leave(self, _ctrl) -> None:
+        if self._hovered_idx is not None:
+            self._hovered_idx = None
+            self.queue_draw()
 
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color
@@ -1098,11 +1275,15 @@ class CpuCoreBars(Gtk.DrawingArea):
         freqs_mhz: dict[int, float] | None = None,
     ) -> None:
         vals = [max(0.0, min(100.0, float(v))) for v in per_core_usage]
-        if len(vals) != len(self._peaks):
+        if len(vals) != len(self._targets):
+            self._targets = list(vals)
+            self._display = list(vals)
             self._peaks = list(vals)
         else:
-            self._peaks = [max(v, p - 4.0) for v, p in zip(vals, self._peaks)]
-        self._values = vals
+            self._targets = vals
+            for i, v in enumerate(vals):
+                if v > self._peaks[i]:
+                    self._peaks[i] = v
         self._is_hybrid = bool(is_hybrid and p_cores and e_cores)
         self._p_cores = set(p_cores) if self._is_hybrid else set()
         self._e_cores = set(e_cores) if self._is_hybrid else set()
@@ -1110,48 +1291,42 @@ class CpuCoreBars(Gtk.DrawingArea):
         self.queue_draw()
 
     def _on_query_tooltip(self, _w, x: int, _y: int, _kbd: bool, tooltip: Gtk.Tooltip) -> bool:
-        n = len(self._values)
-        if n == 0:
+        idx = self._hit_index(float(x))
+        if idx is None:
             return False
-        width = max(1, self.get_width())
-        pad_l, pad_r = 28.0, 10.0
-        plot_w = max(1.0, width - pad_l - pad_r)
-        rel = (x - pad_l) / plot_w
-        if rel < 0.0 or rel >= 1.0:
-            return False
-        idx = min(n - 1, int(rel * n))
         kind = "P-core" if idx in self._p_cores else "E-core" if idx in self._e_cores else "Core"
         freq = self._freqs_mhz.get(idx)
         freq_s = f" · {freq:.0f} MHz" if freq is not None else ""
-        tooltip.set_text(f"CPU {idx} ({kind}): {self._values[idx]:.1f}%{freq_s}")
+        tooltip.set_text(f"CPU {idx} ({kind}): {self._targets[idx]:.1f}%{freq_s}")
         return True
 
     def _draw(self, _area, cr, width: int, height: int) -> None:
-        pad_l, pad_r, pad_t, pad_b = 28.0, 10.0, 22.0, 20.0
+        pad_l, pad_r, pad_t, pad_b = 30.0, 10.0, 24.0, 20.0
         w = max(20.0, width - pad_l - pad_r)
         h = max(20.0, height - pad_t - pad_b)
 
         # Header + legend
         cr.select_font_face("Sans", 0, 1)
         cr.set_font_size(10.0)
-        cr.set_source_rgba(0.58, 0.64, 0.72, 0.92)
-        cr.move_to(pad_l, 14.0)
-        cr.show_text(f"LOGICAL CORES ({len(self._values)})" if self._values else "LOGICAL CORES")
+        cr.set_source_rgba(0.62, 0.68, 0.76, 0.95)
+        cr.move_to(pad_l, 15.0)
+        cr.show_text(f"LOGICAL CORES ({len(self._targets)})" if self._targets else "LOGICAL CORES")
 
         if self._is_hybrid:
-            lx = pad_l + w - 132.0
+            lx = pad_l + w - 134.0
             for label, hx in (("P-CORE", self._accent), ("E-CORE", "#60a5fa")):
                 cr.set_source_rgba(*hex_to_rgba(hx, 0.95))
-                cr.rectangle(lx, 6.0, 8.0, 8.0)
+                cr.rectangle(lx, 7.0, 8.0, 8.0)
                 cr.fill()
+                cr.select_font_face("Sans", 0, 0)
                 cr.set_source_rgba(0.75, 0.80, 0.87, 0.88)
                 cr.set_font_size(9.0)
-                cr.move_to(lx + 12.0, 13.5)
+                cr.move_to(lx + 12.0, 14.5)
                 cr.show_text(label)
                 lx += 68.0
 
         # Background grid
-        cr.set_source_rgba(0.059, 0.067, 0.086, 1.0)
+        cr.set_source_rgba(0.055, 0.063, 0.082, 1.0)
         cr.rectangle(pad_l, pad_t, w, h)
         cr.fill()
 
@@ -1168,7 +1343,7 @@ class CpuCoreBars(Gtk.DrawingArea):
             cr.move_to(2.0, gy + 3.0)
             cr.show_text(f"{pct}")
 
-        n = len(self._values)
+        n = len(self._display)
         if n == 0:
             cr.set_font_size(11.0)
             cr.set_source_rgba(0.55, 0.62, 0.72, 0.70)
@@ -1177,40 +1352,54 @@ class CpuCoreBars(Gtk.DrawingArea):
             return
 
         slot = w / n
-        gap = max(2.0, min(5.0, slot * 0.22))
+        gap = max(2.0, min(5.0, slot * 0.24))
         bar_w = max(2.0, slot - gap)
 
-        for i, val in enumerate(self._values):
+        for i, val in enumerate(self._display):
             x = pad_l + i * slot + gap / 2.0
             bh = h * (val / 100.0)
             y = pad_t + h - bh
+            is_hov = (i == self._hovered_idx)
 
             if self._is_hybrid and i in self._e_cores:
                 col_hex = "#60a5fa"
             else:
-                col_hex = ramp_color(val / 100.0, self._accent, 0.78, 0.92)
+                col_hex = ramp_color(val / 100.0, self._accent, 0.76, 0.90)
             r, g, b, _ = hex_to_rgba(col_hex)
 
             # Bar background track
-            cr.set_source_rgba(0.58, 0.64, 0.72, 0.06)
+            cr.set_source_rgba(0.58, 0.64, 0.72, 0.11 if is_hov else 0.05)
             cr.rectangle(x, pad_t, bar_w, h)
             cr.fill()
 
-            if bh > 0.5:
-                cr.set_source_rgba(r, g, b, 0.85)
-                cr.rectangle(x, y, bar_w, bh)
+            # Rounded-top vertical gradient bar
+            if bh > 1.0:
+                rad = min(3.0, bar_w * 0.4, bh * 0.45)
+                cr.new_path()
+                cr.move_to(x, pad_t + h)
+                cr.line_to(x, y + rad)
+                cr.arc(x + rad, y + rad, rad, math.pi, 1.5 * math.pi)
+                cr.arc(x + bar_w - rad, y + rad, rad, 1.5 * math.pi, 2.0 * math.pi)
+                cr.line_to(x + bar_w, pad_t + h)
+                cr.close_path()
+
+                grad = cairo.LinearGradient(0.0, y, 0.0, pad_t + h)
+                bright = 1.0 if is_hov else 0.92
+                grad.add_color_stop_rgba(0.0, min(1.0, r + 0.18), min(1.0, g + 0.18), min(1.0, b + 0.18), bright)
+                grad.add_color_stop_rgba(1.0, r * 0.45, g * 0.45, b * 0.45, 0.78)
+                cr.set_source(grad)
                 cr.fill()
 
-            # Peak-hold cap
+            # Smooth decaying peak-hold cap
             peak_y = pad_t + h - h * (self._peaks[i] / 100.0)
-            cr.set_source_rgba(r, g, b, 0.96)
-            cr.rectangle(x, max(pad_t, peak_y - 1.5), bar_w, 2.0)
+            cr.set_source_rgba(min(1.0, r + 0.25), min(1.0, g + 0.25), min(1.0, b + 0.25), 0.98)
+            cr.rectangle(x, max(pad_t, peak_y - 1.8), bar_w, 2.2)
             cr.fill()
 
             # Sparse index labels
-            if n <= 16 or i % 2 == 0:
+            if n <= 16 or i % 2 == 0 or is_hov:
                 cr.set_font_size(8.0)
-                cr.set_source_rgba(0.55, 0.62, 0.72, 0.78)
+                cr.set_source_rgba(0.95, 0.97, 1.0, 0.98) if is_hov else cr.set_source_rgba(0.55, 0.62, 0.72, 0.78)
                 lbl = str(i)
                 ext = cr.text_extents(lbl)
                 cr.move_to(x + bar_w / 2.0 - ext.width / 2.0 - ext.x_bearing, pad_t + h + 13.0)

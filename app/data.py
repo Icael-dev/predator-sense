@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -340,6 +341,437 @@ def detect_power_managers(*, state_query=None) -> list[dict[str, Any]]:
     return results
 
 
+def read_loadavg(proc_root: Path = Path("/proc")) -> dict[str, Any]:
+    """Read /proc/loadavg."""
+    raw = _read_text(proc_root / "loadavg")
+    if not raw:
+        return {}
+    parts = raw.split()
+    if len(parts) < 4:
+        return {}
+    try:
+        l1, l5, l15 = float(parts[0]), float(parts[1]), float(parts[2])
+        run_s, _, tot_s = parts[3].partition("/")
+        return {
+            "load_1m": l1,
+            "load_5m": l5,
+            "load_15m": l15,
+            "running": int(run_s),
+            "tasks": int(tot_s),
+        }
+    except ValueError:
+        return {}
+
+
+def read_memory_details(
+    *,
+    proc_root: Path = Path("/proc"),
+    sys_root: Path = Path("/sys"),
+) -> dict[str, Any]:
+    """Read detailed RAM, virtual committed memory, cache/buffers, swaps, and ZRAM stats."""
+    kv: dict[str, int] = {}
+    mem_text = _read_text(proc_root / "meminfo")
+    if mem_text:
+        for line in mem_text.splitlines():
+            key, sep, rest = line.partition(":")
+            if not sep:
+                continue
+            fields = rest.split()
+            if not fields:
+                continue
+            try:
+                val = int(fields[0])
+            except ValueError:
+                continue
+            unit = fields[1].lower() if len(fields) > 1 else ""
+            kv[key.strip()] = val * 1024 if unit == "kb" else val
+
+    total = kv.get("MemTotal")
+    avail = kv.get("MemAvailable")
+    used = max(0, total - avail) if total is not None and avail is not None else None
+    swap_total = kv.get("SwapTotal")
+    swap_free = kv.get("SwapFree")
+    swap_used = max(0, swap_total - swap_free) if swap_total is not None and swap_free is not None else None
+    swap_pct = round(100.0 * swap_used / swap_total, 1) if swap_total and swap_used is not None else 0.0
+
+    swaps: list[dict[str, Any]] = []
+    swaps_text = _read_text(proc_root / "swaps")
+    if swaps_text:
+        for line in swaps_text.splitlines()[1:]:
+            parts = line.split()
+            if len(parts) < 5:
+                continue
+            try:
+                swaps.append({
+                    "name": parts[0],
+                    "type": parts[1],
+                    "size_bytes": int(parts[2]) * 1024,
+                    "used_bytes": int(parts[3]) * 1024,
+                    "priority": int(parts[4]),
+                })
+            except ValueError:
+                continue
+
+    zram: dict[str, Any] | None = None
+    zdir = sys_root / "block/zram0"
+    if zdir.is_dir():
+        alg_raw = _read_text(zdir / "comp_algorithm") or ""
+        alg_match = re.search(r"\[([^\]]+)\]", alg_raw)
+        alg = alg_match.group(1) if alg_match else (alg_raw.split()[0] if alg_raw else "unknown")
+        mm_raw = _read_text(zdir / "mm_stat") or ""
+        mm_parts = mm_raw.split()
+        orig_b = compr_b = mem_used_b = None
+        if len(mm_parts) >= 3:
+            try:
+                orig_b, compr_b, mem_used_b = int(mm_parts[0]), int(mm_parts[1]), int(mm_parts[2])
+            except ValueError:
+                pass
+        ratio = round(orig_b / compr_b, 2) if orig_b and compr_b and compr_b > 0 else None
+        zram = {
+            "algorithm": alg,
+            "orig_bytes": orig_b,
+            "compr_bytes": compr_b,
+            "mem_used_bytes": mem_used_b,
+            "ratio": ratio,
+        }
+
+    return {
+        "total_bytes": total,
+        "available_bytes": avail,
+        "used_bytes": used,
+        "used_percent": round(100.0 * used / total, 1) if total and used is not None else None,
+        "cached_bytes": kv.get("Cached"),
+        "buffers_bytes": kv.get("Buffers"),
+        "shmem_bytes": kv.get("Shmem"),
+        "reclaimable_bytes": kv.get("SReclaimable"),
+        "dirty_bytes": kv.get("Dirty"),
+        "committed_bytes": kv.get("Committed_AS"),
+        "swap_total_bytes": swap_total,
+        "swap_used_bytes": swap_used,
+        "swap_percent": swap_pct,
+        "swaps": swaps,
+        "zram": zram,
+    }
+
+
+def _query_nvidia_smi() -> list[dict[str, Any]]:
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return []
+    try:
+        res = subprocess.run(
+            [
+                smi,
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,clocks.gr,clocks.mem",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if res.returncode != 0:
+        return []
+    out: list[dict[str, Any]] = []
+    for line in res.stdout.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 8:
+            continue
+        def _f(v: str) -> float | None:
+            try:
+                return float(v)
+            except ValueError:
+                return None
+        mu, mt = _f(parts[2]), _f(parts[3])
+        out.append({
+            "name": parts[0],
+            "utilization_percent": _f(parts[1]),
+            "vram_used_bytes": int(mu * 1024 * 1024) if mu is not None else None,
+            "vram_total_bytes": int(mt * 1024 * 1024) if mt is not None else None,
+            "temp_c": _f(parts[4]),
+            "power_watts": _f(parts[5]),
+            "clock_mhz": _f(parts[6]),
+            "mem_clock_mhz": _f(parts[7]),
+        })
+    return out
+
+
+_VENDOR_NAMES = {"0x10de": "NVIDIA", "0x8086": "Intel", "0x1002": "AMD"}
+
+
+def read_all_gpus(sys_root: Path = Path("/sys"), *, allow_nvidia_smi: bool = True) -> list[dict[str, Any]]:
+    """Read telemetry for all DRM GPUs without waking a suspended dGPU."""
+    drm = sys_root / "class/drm"
+    if not drm.is_dir():
+        return []
+    gpus: list[dict[str, Any]] = []
+    nv_cache: list[dict[str, Any]] | None = None
+    nv_idx = 0
+
+    for card in sorted(drm.glob("card[0-9]*")):
+        if not re.fullmatch(r"card\d+", card.name):
+            continue
+        dev = card / "device"
+        vendor_id = (_read_text(dev / "vendor") or "").lower()
+        if not vendor_id:
+            continue
+        try:
+            driver = (dev / "driver").resolve(strict=True).name
+        except OSError:
+            driver = None
+        rt_status = _read_text(dev / "power/runtime_status") or "unknown"
+        entry: dict[str, Any] = {
+            "card": card.name,
+            "vendor_id": vendor_id,
+            "vendor": _VENDOR_NAMES.get(vendor_id, vendor_id),
+            "device_id": _read_text(dev / "device"),
+            "driver": driver,
+            "runtime_status": rt_status,
+            "name": f"{_VENDOR_NAMES.get(vendor_id, 'GPU')} ({driver or card.name})",
+            "utilization_percent": None,
+            "vram_used_bytes": None,
+            "vram_total_bytes": None,
+            "temp_c": None,
+            "power_watts": None,
+            "clock_mhz": None,
+            "mem_clock_mhz": None,
+            "max_clock_mhz": None,
+        }
+
+        busy = _read_int(dev / "gpu_busy_percent")
+        if busy is not None and 0 <= busy <= 100:
+            entry["utilization_percent"] = float(busy)
+        v_used = _read_int(dev / "mem_info_vram_used")
+        v_tot = _read_int(dev / "mem_info_vram_total")
+        if v_used is not None and v_used >= 0:
+            entry["vram_used_bytes"] = v_used
+        if v_tot is not None and v_tot > 0:
+            entry["vram_total_bytes"] = v_tot
+
+        # Intel i915/xe frequency readback
+        for fpath in (card / "gt/gt0/rps_cur_freq_mhz", dev / "gt_cur_freq_mhz"):
+            fval = _read_int(fpath)
+            if fval is not None and fval > 0:
+                entry["clock_mhz"] = float(fval)
+                break
+        for fpath in (card / "gt/gt0/rps_max_freq_mhz", dev / "gt_max_freq_mhz"):
+            fval = _read_int(fpath)
+            if fval is not None and fval > 0:
+                entry["max_clock_mhz"] = float(fval)
+                break
+
+        # NVIDIA: ONLY call nvidia-smi if dGPU is already active (never wake suspended dGPU!)
+        if vendor_id == "0x10de" and driver == "nvidia" and rt_status == "active" and allow_nvidia_smi:
+            if nv_cache is None:
+                nv_cache = _query_nvidia_smi()
+            if nv_idx < len(nv_cache):
+                nv = nv_cache[nv_idx]
+                nv_idx += 1
+                for k, v in nv.items():
+                    if v is not None:
+                        entry[k] = v
+
+        gpus.append(entry)
+    return gpus
+
+
+class StorageTracker:
+    """Tracks physical disk read/write rates (/proc/diskstats) and mounted partitions."""
+
+    def __init__(self, *, proc_root: Path = Path("/proc"), sys_root: Path = Path("/sys")):
+        self.proc_root = Path(proc_root)
+        self.sys_root = Path(sys_root)
+        self._prev: tuple[float, dict[str, tuple[int, int]]] | None = None
+
+    def read(self) -> dict[str, Any]:
+        disks: dict[str, dict[str, Any]] = {}
+        block_dir = self.sys_root / "block"
+        if block_dir.is_dir():
+            for entry in sorted(block_dir.iterdir()):
+                if entry.name.startswith(("loop", "ram", "zram", "dm-")):
+                    continue
+                sz = _read_int(entry / "size")
+                disks[entry.name] = {
+                    "name": entry.name,
+                    "model": (_read_text(entry / "device/model") or "").strip() or entry.name,
+                    "size_bytes": sz * 512 if sz else None,
+                    "read_bps": None,
+                    "write_bps": None,
+                }
+
+        cur_sectors: dict[str, tuple[int, int]] = {}
+        dstat = _read_text(self.proc_root / "diskstats")
+        if dstat:
+            for line in dstat.splitlines():
+                parts = line.split()
+                if len(parts) < 10:
+                    continue
+                name = parts[2]
+                if name in disks:
+                    try:
+                        cur_sectors[name] = (int(parts[5]), int(parts[9]))
+                    except ValueError:
+                        continue
+
+        now = time.monotonic()
+        total_r = total_w = 0.0
+        has_rate = False
+        if self._prev is not None:
+            prev_t, prev_s = self._prev
+            dt = now - prev_t
+            if dt > 0:
+                for name, (rd, wr) in cur_sectors.items():
+                    if name in prev_s:
+                        prd, pwr = prev_s[name]
+                        if rd >= prd and wr >= pwr:
+                            rbps = (rd - prd) * 512.0 / dt
+                            wbps = (wr - pwr) * 512.0 / dt
+                            disks[name]["read_bps"] = rbps
+                            disks[name]["write_bps"] = wbps
+                            total_r += rbps
+                            total_w += wbps
+                            has_rate = True
+        self._prev = (now, cur_sectors)
+
+        mounts: list[dict[str, Any]] = []
+        seen_src: set[str] = set()
+        mnt_text = _read_text(self.proc_root / "mounts")
+        if mnt_text:
+            for line in mnt_text.splitlines():
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                src, target, fstype = parts[0], parts[1], parts[2]
+                if not src.startswith("/dev/") or src.startswith("/dev/loop"):
+                    continue
+                if fstype in ("squashfs", "iso9660", "devtmpfs", "tmpfs", "proc", "sysfs"):
+                    continue
+                if target in ("/boot", "/efi") or src in seen_src:
+                    if target != "/":
+                        continue
+                try:
+                    u = shutil.disk_usage(target)
+                except OSError:
+                    continue
+                if u.total <= 0:
+                    continue
+                seen_src.add(src)
+                mounts.append({
+                    "mount": target,
+                    "source": src,
+                    "fstype": fstype,
+                    "total_bytes": u.total,
+                    "used_bytes": u.used,
+                    "free_bytes": u.free,
+                    "used_percent": round(100.0 * u.used / u.total, 1),
+                })
+
+        return {
+            "disks": list(disks.values()),
+            "mounts": mounts,
+            "read_bps": total_r if has_rate else None,
+            "write_bps": total_w if has_rate else None,
+        }
+
+
+class NetworkDetailsTracker:
+    """Tracks per-interface RX/TX rates, cumulative bytes, operstate, and Wi-Fi signal."""
+
+    def __init__(self, *, proc_root: Path = Path("/proc"), sys_root: Path = Path("/sys")):
+        self.proc_root = Path(proc_root)
+        self.sys_root = Path(sys_root)
+        self._prev: tuple[float, dict[str, tuple[int, int]]] | None = None
+
+    def read(self) -> list[dict[str, Any]]:
+        signals: dict[str, int] = {}
+        wtext = _read_text(self.proc_root / "net/wireless")
+        if wtext:
+            for line in wtext.splitlines()[2:]:
+                iface, sep, rest = line.partition(":")
+                if not sep:
+                    continue
+                parts = rest.split()
+                if len(parts) >= 3:
+                    try:
+                        signals[iface.strip()] = int(float(parts[2].rstrip(".")))
+                    except ValueError:
+                        pass
+
+        cur: dict[str, tuple[int, int]] = {}
+        net_text = _read_text(self.proc_root / "net/dev")
+        if net_text:
+            for line in net_text.splitlines()[2:]:
+                iface, sep, rest = line.partition(":")
+                if not sep:
+                    continue
+                name = iface.strip()
+                if name == "lo":
+                    continue
+                parts = rest.split()
+                if len(parts) >= 9:
+                    try:
+                        cur[name] = (int(parts[0]), int(parts[8]))
+                    except ValueError:
+                        continue
+
+        now = time.monotonic()
+        out: list[dict[str, Any]] = []
+        for name in sorted(cur):
+            rx, tx = cur[name]
+            rx_bps = tx_bps = None
+            if self._prev is not None:
+                pt, pmap = self._prev
+                dt = now - pt
+                if dt > 0 and name in pmap:
+                    prx, ptx = pmap[name]
+                    if rx >= prx and tx >= ptx:
+                        rx_bps = (rx - prx) / dt
+                        tx_bps = (tx - ptx) / dt
+            state = _read_text(self.sys_root / f"class/net/{name}/operstate") or "unknown"
+            out.append({
+                "name": name,
+                "state": state,
+                "rx_bytes": rx,
+                "tx_bytes": tx,
+                "rx_bps": rx_bps,
+                "tx_bps": tx_bps,
+                "signal_dbm": signals.get(name),
+            })
+        self._prev = (now, cur)
+        return out
+
+
+def read_all_hwmon_temps(sys_root: Path = Path("/sys")) -> list[dict[str, Any]]:
+    """Read all hwmon temperature inputs cleanly grouped with chip name and label."""
+    hwmon_dir = sys_root / "class/hwmon"
+    if not hwmon_dir.is_dir():
+        return []
+    out: list[dict[str, Any]] = []
+    for h in sorted(hwmon_dir.iterdir()):
+        chip = _read_text(h / "name") or h.name
+        core_vals: list[float] = []
+        for inp in sorted(h.glob("temp*_input")):
+            raw = _read_int(inp)
+            if raw is None or raw <= -10000 or raw >= 200000:
+                continue
+            temp_c = round(raw / 1000.0, 1)
+            lbl_path = inp.with_name(inp.name.replace("_input", "_label"))
+            label = _read_text(lbl_path) or inp.stem.replace("_input", "")
+            if chip == "coretemp" and label.lower().startswith("core "):
+                core_vals.append(temp_c)
+                continue
+            out.append({"chip": chip, "label": label, "temp_c": temp_c})
+        if core_vals:
+            out.append({
+                "chip": "coretemp",
+                "label": f"Peak Core ({len(core_vals)} cores)",
+                "temp_c": max(core_vals),
+            })
+    return out
+
+
 def read_battery_extras(bat_device: str | None) -> dict[str, Any]:
     """Read optional extra sysfs fields (cycle_count, temp, thresholds, behaviour)."""
     out: dict[str, Any] = {}
@@ -444,6 +876,8 @@ def collect_snapshot(
     client: PredatorSenseClient | None,
     monitor: SystemMonitor,
     cpu_tracker: CpuTelemetryTracker | None = None,
+    storage_tracker: StorageTracker | None = None,
+    net_tracker: NetworkDetailsTracker | None = None,
 ) -> dict[str, Any]:
     """Collect a single read-only telemetry snapshot (safe to call off the UI thread)."""
     metrics = client.get_system_metrics() if client else monitor.snapshot()
@@ -477,13 +911,21 @@ def collect_snapshot(
         "backlight": backlight,
         "cpu_detail": cpu_detail,
         "bg_status": bg_status,
+        "loadavg": read_loadavg(),
+        "mem_detail": read_memory_details(),
+        "gpus_detail": read_all_gpus(),
+        "storage_detail": storage_tracker.read() if storage_tracker is not None else {},
+        "net_detail": net_tracker.read() if net_tracker is not None else [],
+        "hwmon_temps": read_all_hwmon_temps(),
     }
 
 
 __all__ = [
     "POWER_LABELS",
     "CpuTelemetryTracker",
+    "NetworkDetailsTracker",
     "PredatorSenseClient",
+    "StorageTracker",
     "SystemMonitor",
     "ThermalAlert",
     "collect_capabilities",
@@ -495,11 +937,15 @@ __all__ = [
     "format_doctor",
     "parse_color",
     "parse_cpu_list",
+    "read_all_gpus",
+    "read_all_hwmon_temps",
     "read_app_version",
     "read_backlight_info",
     "read_battery_extras",
     "read_bg_log",
     "read_bg_status",
     "read_gaming_misc",
+    "read_loadavg",
+    "read_memory_details",
     "set_backlight_percent",
 ]
