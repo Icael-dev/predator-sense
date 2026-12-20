@@ -1,0 +1,15 @@
+{
+  "name": "predator-cyan",
+  "description": "signature Predator cyan ripple synced on keyboard and rear lightbar",
+  "keyboard": {
+    "mode": "ripple",
+    "color": "#00b0c8",
+    "brightness": 220
+  },
+  "lightbar": {
+    "mode": "ripple",
+    "color": "#00b0c8",
+    "brightness": 220,
+    "speed": 5
+  }
+}
