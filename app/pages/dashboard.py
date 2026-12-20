@@ -147,12 +147,29 @@ class DashboardPage(Gtk.ScrolledWindow):
 
         status_card = make_card("ps-card-flat", spacing=10)
         status_card.append(make_label("COOLING, BATTERY & NETWORK", "ps-section-title"))
-        self.fans_label = make_label("Fans: —", "ps-metric-value")
-        self.battery_label = make_label("Battery: —", "ps-muted", wrap=True)
-        self.net_label = make_label("Network: collecting…", "ps-muted", wrap=True)
-        status_card.append(self.fans_label)
-        status_card.append(self.battery_label)
-        status_card.append(self.net_label)
+
+        def _kv_row(parent: Gtk.Box, key_text: str) -> Gtk.Label:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            k = make_label(key_text, "ps-kv-label")
+            k.set_halign(Gtk.Align.START)
+            k.set_valign(Gtk.Align.CENTER)
+            v = make_label("—", "ps-kv-value", xalign=1.0)
+            v.set_hexpand(True)
+            v.set_ellipsize(3)  # Pango.EllipsizeMode.END
+            row.append(k)
+            row.append(v)
+            parent.append(row)
+            return v
+
+        self.fans_label = _kv_row(status_card, "FANS")
+        d1 = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        d1.add_css_class("ps-divider")
+        status_card.append(d1)
+        self.battery_label = _kv_row(status_card, "BATTERY")
+        d2 = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        d2.add_css_class("ps-divider")
+        status_card.append(d2)
+        self.net_label = _kv_row(status_card, "NETWORK")
         mid_grid.attach(status_card, 1, 0, 1, 1)
         root.append(mid_grid)
 
@@ -342,22 +359,22 @@ class DashboardPage(Gtk.ScrolledWindow):
                 " · ".join(f"F{idx} {rpm}" for idx, rpm in sorted(fans.items())) + " RPM"
             )
         else:
-            self.fans_label.set_text("Fans: unavailable")
+            self.fans_label.set_text("Unavailable")
 
         cap = battery.get("capacity")
         status = battery.get("status", "unavailable")
         hmode = battery.get("health_mode")
         cap_limit = " · 80% cap" if str(hmode) == "1" else " · 100%" if str(hmode) == "0" else ""
         self.battery_label.set_text(
-            f"Battery: {cap}% ({status}){cap_limit}" if cap is not None else "Battery: unavailable"
+            f"{cap}% ({status}){cap_limit}" if cap is not None else "Unavailable"
         )
 
         net = metrics.get("network", {})
         rx, tx = net.get("rx_bytes_per_second"), net.get("tx_bytes_per_second")
         if rx is not None and tx is not None:
-            self.net_label.set_text(f"Network: ↓ {format_bytes(int(rx))}/s  ·  ↑ {format_bytes(int(tx))}/s")
+            self.net_label.set_text(f"↓ {format_bytes(int(rx))}/s  ·  ↑ {format_bytes(int(tx))}/s")
         else:
-            self.net_label.set_text("Network: collecting sample…")
+            self.net_label.set_text("Collecting sample…")
 
         if profile:
             self.gauge_cpu.set_accent(accent_hex_for(profile))

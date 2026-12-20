@@ -352,9 +352,6 @@ class LightingPage(Gtk.ScrolledWindow):
         prev_card.append(bar)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.kb_apply_btn = Gtk.Button(label="Apply Keyboard")
-        self.kb_apply_btn.add_css_class("ps-btn-primary")
-        self.kb_apply_btn.connect("clicked", self._on_apply_keyboard)
         self.kb_off_btn = Gtk.Button(label="LEDs Off")
         self.kb_off_btn.add_css_class("ps-btn-danger")
         self.kb_off_btn.connect(
@@ -368,9 +365,17 @@ class LightingPage(Gtk.ScrolledWindow):
             lambda _b: self._run_action("stop animation", lambda: self.client._run("bg", "stop"))
             if self.client else None,
         )
-        for btn in (self.kb_apply_btn, self.kb_off_btn, self.kb_stop_btn):
+        act_spacer = Gtk.Box()
+        act_spacer.set_hexpand(True)
+        self.kb_apply_btn = Gtk.Button(label="Apply Keyboard")
+        self.kb_apply_btn.add_css_class("ps-btn-primary")
+        self.kb_apply_btn.connect("clicked", self._on_apply_keyboard)
+        for btn in (self.kb_off_btn, self.kb_stop_btn, self.kb_apply_btn):
             btn.set_sensitive(self.client is not None)
-            actions.append(btn)
+        actions.append(self.kb_off_btn)
+        actions.append(self.kb_stop_btn)
+        actions.append(act_spacer)
+        actions.append(self.kb_apply_btn)
         prev_card.append(actions)
         box.append(prev_card)
 
@@ -566,21 +571,20 @@ class LightingPage(Gtk.ScrolledWindow):
         ctrl_card.append(grid)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        self.lb_apply_btn = Gtk.Button(label="Apply Lightbar")
-        self.lb_apply_btn.add_css_class("ps-btn-primary")
-        self.lb_apply_btn.connect("clicked", self._on_apply_lightbar)
         self.lb_off_btn = Gtk.Button(label="Off")
         self.lb_off_btn.add_css_class("ps-btn-danger")
         self.lb_off_btn.connect(
             "clicked",
             lambda _b: self._run_action("lightbar off", self.client.lightbar_off) if self.client else None,
         )
-        self.lb_state_label = make_label("State: waiting…", "ps-muted", wrap=True)
+        self.lb_state_label = make_label("State: waiting…", "ps-muted", wrap=True, xalign=0.5)
         self.lb_state_label.set_hexpand(True)
-        self.lb_state_label.set_xalign(1.0)
-        actions.append(self.lb_apply_btn)
+        self.lb_apply_btn = Gtk.Button(label="Apply Lightbar")
+        self.lb_apply_btn.add_css_class("ps-btn-primary")
+        self.lb_apply_btn.connect("clicked", self._on_apply_lightbar)
         actions.append(self.lb_off_btn)
         actions.append(self.lb_state_label)
+        actions.append(self.lb_apply_btn)
         ctrl_card.append(actions)
         box.append(ctrl_card)
         return box
@@ -619,10 +623,13 @@ class LightingPage(Gtk.ScrolledWindow):
                 lb_cfg = meta.get("lightbar") if isinstance(meta.get("lightbar"), dict) else {}
                 accent_c = parse_color(str(kb_cfg.get("color") or lb_cfg.get("color") or "")) or self._accent
 
-                sc = FacetedCard(name.replace("-", " ").upper(), accent=accent_c, simple=True, spacing=6)
-                sc.content.append(make_label(desc, "ps-muted", wrap=True))
+                sc = FacetedCard(name.replace("-", " ").upper(), accent=accent_c, simple=True, spacing=8)
+                desc_lbl = make_label(desc, "ps-muted", wrap=True)
+                desc_lbl.set_vexpand(True)
+                sc.content.append(desc_lbl)
                 btn = Gtk.Button(label="Apply Scene")
                 btn.add_css_class("ps-btn-chip")
+                btn.set_halign(Gtk.Align.FILL)
                 btn.connect(
                     "clicked",
                     lambda _b, n=name: self._run_action(f"scene {n}", lambda: self.client.unified_apply(n)),

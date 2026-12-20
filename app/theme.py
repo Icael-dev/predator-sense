@@ -147,8 +147,9 @@ headerbar.ps-headerbar {
 .ps-card-flat {
     background-color: #171717;
     border: 1px solid #262626;
-    border-radius: 8px;
-    padding: 16px 18px;
+    border-radius: 10px;
+    padding: 18px 20px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
 }
 
 .ps-card {
@@ -196,8 +197,9 @@ headerbar.ps-headerbar {
 }
 
 .ps-hero-title {
-    font-size: 20px;
+    font-size: 22px;
     font-weight: 800;
+    letter-spacing: 0.01em;
     color: #f8fafc;
 }
 
@@ -249,6 +251,11 @@ headerbar.ps-headerbar {
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.06em;
+    min-height: 22px;
+}
+
+.ps-pill-fixed {
+    min-width: 64px;
 }
 
 .ps-pill-cyan {
@@ -287,7 +294,8 @@ button.ps-btn-primary {
     color: #050d12;
     font-weight: 700;
     border-radius: 7px;
-    padding: 7px 16px;
+    padding: 7px 18px;
+    min-height: 34px;
     border: 1px solid #ACCENT_BRIGHT#;
 }
 
@@ -303,6 +311,7 @@ button.ps-btn-danger {
     font-weight: 700;
     border-radius: 7px;
     padding: 7px 14px;
+    min-height: 34px;
 }
 
 button.ps-btn-danger:hover {
@@ -316,7 +325,8 @@ button.ps-btn-chip {
     color: #e5ebf2;
     border: 1px solid #2a3140;
     border-radius: 7px;
-    padding: 7px 12px;
+    padding: 6px 13px;
+    min-height: 32px;
     font-weight: 600;
 }
 
@@ -455,6 +465,38 @@ switch {
 switch:checked {
     background-color: #ACCENT_HEX#;
     border-color: #ACCENT_BRIGHT#;
+}
+
+entry,
+spinbutton,
+dropdown > button {
+    background-color: #161920;
+    background-image: none;
+    color: #f1f5f9;
+    border: 1px solid #2a3140;
+    border-radius: 7px;
+    min-height: 32px;
+}
+
+entry:focus-within,
+spinbutton:focus-within,
+dropdown > button:hover {
+    border-color: #ACCENT_HEX#;
+}
+
+scrollbar {
+    background-color: transparent;
+}
+
+scrollbar slider {
+    background-color: #2f3542;
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 32px;
+}
+
+scrollbar slider:hover {
+    background-color: #ACCENT_HEX#;
 }
 
 textview.ps-log-view {

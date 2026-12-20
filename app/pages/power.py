@@ -115,26 +115,33 @@ class PowerPage(Gtk.ScrolledWindow):
         pol_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
         pol_grid.set_column_homogeneous(True)
 
-        pol_card = make_card("ps-card-flat", spacing=10)
+        pol_card = make_card("ps-card-flat", spacing=12)
         pol_card.append(make_label("AUTO PROFILE POLICY (PLUG / UNPLUG)", "ps-section-title"))
         self.policy_label = make_label("AC → —  ·  Battery → —", "ps-muted")
         pol_card.append(self.policy_label)
 
-        pol_card.append(make_label("On AC Power", "ps-kv-label"))
+        ab_grid = Gtk.Grid(column_spacing=18, row_spacing=8)
+        ab_grid.set_column_homogeneous(True)
+        ac_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        ac_col.append(make_label("ON AC POWER", "ps-kv-label"))
         self.ac_flow = Gtk.FlowBox()
         self.ac_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.ac_flow.set_row_spacing(8)
-        self.ac_flow.set_column_spacing(8)
-        self.ac_flow.set_max_children_per_line(5)
-        pol_card.append(self.ac_flow)
+        self.ac_flow.set_row_spacing(6)
+        self.ac_flow.set_column_spacing(6)
+        self.ac_flow.set_max_children_per_line(3)
+        ac_col.append(self.ac_flow)
 
-        pol_card.append(make_label("On Battery", "ps-kv-label"))
+        bat_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        bat_col.append(make_label("ON BATTERY", "ps-kv-label"))
         self.bat_flow = Gtk.FlowBox()
         self.bat_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.bat_flow.set_row_spacing(8)
-        self.bat_flow.set_column_spacing(8)
-        self.bat_flow.set_max_children_per_line(5)
-        pol_card.append(self.bat_flow)
+        self.bat_flow.set_row_spacing(6)
+        self.bat_flow.set_column_spacing(6)
+        self.bat_flow.set_max_children_per_line(3)
+        bat_col.append(self.bat_flow)
+        ab_grid.attach(ac_col, 0, 0, 1, 1)
+        ab_grid.attach(bat_col, 1, 0, 1, 1)
+        pol_card.append(ab_grid)
 
         self.adv_check = Gtk.CheckButton(
             label="Advanced: allow Performance / Turbo on battery (higher wear)"
@@ -178,6 +185,8 @@ class PowerPage(Gtk.ScrolledWindow):
             "ps-muted", wrap=True,
         ))
         mrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        mrow.set_valign(Gtk.Align.END)
+        mrow.set_vexpand(True)
         self.detach_btn = Gtk.Button(label="Detach Managers")
         self.detach_btn.add_css_class("ps-btn-chip")
         self.detach_btn.connect(

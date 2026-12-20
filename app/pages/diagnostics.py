@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from app.widgets import make_card, make_label, make_pill
+from app.widgets import make_card, make_label, make_pill, set_pill
 
 
 class DiagnosticsPage(Gtk.ScrolledWindow):
@@ -40,8 +40,14 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
         root.append(hrow)
 
         # ---- Power Managers & Hardware Button summary card
-        pm_card = make_card("ps-card-flat", spacing=8)
-        pm_card.append(make_label("POWER MANAGERS & HARDWARE BUTTON", "ps-section-title"))
+        pm_card = make_card("ps-card-flat", spacing=10)
+        pm_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        pm_title = make_label("POWER MANAGERS & HARDWARE BUTTON", "ps-section-title")
+        pm_title.set_hexpand(True)
+        self.btn_status_pill = make_pill("CHECKING", "muted")
+        pm_hdr.append(pm_title)
+        pm_hdr.append(self.btn_status_pill)
+        pm_card.append(pm_hdr)
         self.btn_status_label = make_label("Predator button: checking…", "ps-muted", wrap=True)
         pm_card.append(self.btn_status_label)
         self.pm_flow = Gtk.FlowBox()
@@ -98,17 +104,18 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
     ) -> None:
         bs = btn_status or {}
         if bs.get("state") == "ready":
+            set_pill(self.btn_status_pill, "BUTTON READY", "green")
             self.btn_status_label.set_text(
-                f"Predator button: ready (read-only on {bs.get('device')}) · "
-                "enable with: systemctl --user enable --now predatorsense-button"
+                f"Listening read-only on {bs.get('device')} (04f2:0117 interface 02)."
             )
         elif bs.get("state") == "permission_denied":
+            set_pill(self.btn_status_pill, "PERMISSION", "amber")
             self.btn_status_label.set_text(
-                f"Predator button: found {bs.get('device')}, permission denied "
-                "(reinstall udev rule: sudo make install && sudo udevadm trigger)"
+                f"Found {bs.get('device')}, permission denied — run sudo make install."
             )
         else:
-            self.btn_status_label.set_text("Predator button: 04f2:0117 interface 02 not detected")
+            set_pill(self.btn_status_pill, "NOT FOUND", "muted")
+            self.btn_status_label.set_text("04f2:0117 interface 02 not detected.")
 
         while (child := self.pm_flow.get_first_child()) is not None:
             self.pm_flow.remove(child)
@@ -130,7 +137,10 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
             status = str(check.get("status", "warn")).lower()
             variant = "green" if status == "pass" else "red" if status == "fail" else "amber"
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            row.append(make_pill(status.upper(), variant))
+            pill = make_pill(status.upper(), variant)
+            pill.add_css_class("ps-pill-fixed")
+            pill.set_xalign(0.5)
+            row.append(pill)
             tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             tbox.set_hexpand(True)
             tbox.append(make_label(f"{check.get('name', 'check')}: {check.get('details', '')}", "", wrap=True))

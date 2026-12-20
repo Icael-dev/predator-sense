@@ -56,6 +56,10 @@ class BatteryPage(Gtk.ScrolledWindow):
         gauge_col.append(self.status_label)
         hrow.append(gauge_col)
 
+        vsep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+        vsep.add_css_class("ps-divider")
+        hrow.append(vsep)
+
         specs_grid = Gtk.Grid(column_spacing=26, row_spacing=12)
         specs_grid.set_hexpand(True)
         specs_grid.set_valign(Gtk.Align.CENTER)
@@ -113,6 +117,8 @@ class BatteryPage(Gtk.ScrolledWindow):
         self.calib_status = make_label("State: unavailable", "ps-muted", wrap=True)
         calib_card.append(self.calib_status)
         crow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        crow.set_valign(Gtk.Align.END)
+        crow.set_vexpand(True)
         self.calib_start_btn = Gtk.Button(label="Calibrate Battery")
         self.calib_start_btn.add_css_class("ps-btn-danger")
         self.calib_start_btn.connect("clicked", self._confirm_calibration)

@@ -167,10 +167,20 @@ class PerformancePage(Gtk.Box):
         card.append(self.mem_chart)
         box.append(card)
 
-        stats = make_card("ps-card-flat", spacing=6)
+        # ---- Memory 2-col aligned stats
+        stats = make_card("ps-card-flat", spacing=8)
         stats.append(make_label("CAPACITY", "ps-section-title"))
-        self.mem_details = make_label("Collecting…", "ps-kv-value", wrap=True)
-        stats.append(self.mem_details)
+        mem_grid = Gtk.Grid(column_spacing=24, row_spacing=6)
+        mem_grid.set_column_homogeneous(True)
+        self._mem_kv: dict[str, Gtk.Label] = {}
+        for idx, (key, title) in enumerate((("used", "USED"), ("avail", "AVAILABLE"), ("total", "TOTAL"))):
+            c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            c.append(make_label(title, "ps-kv-label"))
+            v = make_label("—", "ps-kv-value")
+            c.append(v)
+            mem_grid.attach(c, idx, 0, 1, 1)
+            self._mem_kv[key] = v
+        stats.append(mem_grid)
         box.append(stats)
 
     def _build_gpu(self) -> None:
@@ -193,10 +203,19 @@ class PerformancePage(Gtk.Box):
         card.append(self.net_chart)
         box.append(card)
 
-        stats = make_card("ps-card-flat", spacing=6)
+        stats = make_card("ps-card-flat", spacing=8)
         stats.append(make_label("RATES", "ps-section-title"))
-        self.net_details = make_label("Collecting first sample…", "ps-kv-value", wrap=True)
-        stats.append(self.net_details)
+        net_grid = Gtk.Grid(column_spacing=24, row_spacing=6)
+        net_grid.set_column_homogeneous(True)
+        self._net_kv: dict[str, Gtk.Label] = {}
+        for idx, (key, title) in enumerate((("rx", "DOWNLOAD (RX)"), ("tx", "UPLOAD (TX)"))):
+            c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            c.append(make_label(title, "ps-kv-label"))
+            v = make_label("—", "ps-kv-value")
+            c.append(v)
+            net_grid.attach(c, idx, 0, 1, 1)
+            self._net_kv[key] = v
+        stats.append(net_grid)
         box.append(stats)
 
     def _build_storage(self) -> None:
@@ -351,11 +370,9 @@ class PerformancePage(Gtk.Box):
         tot = mem.get("total_bytes")
         avail = mem.get("available_bytes")
         used = (tot - avail) if tot is not None and avail is not None else None
-        self.mem_details.set_text(
-            f"Used      : {format_bytes(used)}\n"
-            f"Available : {format_bytes(avail)}\n"
-            f"Total     : {format_bytes(tot)}"
-        )
+        self._mem_kv["used"].set_text(format_bytes(used))
+        self._mem_kv["avail"].set_text(format_bytes(avail))
+        self._mem_kv["total"].set_text(format_bytes(tot))
 
         # GPU
         gpus = metrics.get("gpus", [])
@@ -391,10 +408,8 @@ class PerformancePage(Gtk.Box):
             self._rx_hist.append(float(rx) / 1024.0)
             self._tx_hist.append(float(tx) / 1024.0)
             self._row_subs["network"].set_text(f"↓ {format_bytes(int(rx))}/s")
-            self.net_details.set_text(
-                f"Download (RX) : {format_bytes(int(rx))}/s\n"
-                f"Upload   (TX) : {format_bytes(int(tx))}/s"
-            )
+            self._net_kv["rx"].set_text(f"{format_bytes(int(rx))}/s")
+            self._net_kv["tx"].set_text(f"{format_bytes(int(tx))}/s")
         else:
             self._row_subs["network"].set_text("Sampling…")
         self.net_chart.set_data(self._rx_hist, secondary=self._tx_hist, accent=self._accent)
