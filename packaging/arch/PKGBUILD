@@ -28,7 +28,7 @@ conflicts=('predatorsense')
 install='predatorsense.install'
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
 # Replace 'SKIP' with real checksum via `updpkgsums` after publishing the GitHub tag.
-sha256sums=('SKIP')
+sha256sums=('797823febea192716743fe297c9d8ff8edb82de544b970672e40bb658e510ead')
 
 package() {
     local _srcdir="predator-sense-${pkgver}"
