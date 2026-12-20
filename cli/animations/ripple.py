@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Ripple: concentric expanding waves radiating from the keyboard center."""
+"""Ripple: symmetric lightbar-style wave radiating from center to both edges."""
 
 import math
 
 NAME = "ripple"
-DESCRIPTION = "Concentric ripple waves expanding smoothly across the keyboard"
+DESCRIPTION = "Symmetric lightbar-style ripple sweeping from center to both edges"
 FPS = 30
 
 COLOR = (0, 200, 255)
 BASE = (4, 12, 22)
-WAVE_SPEED = 2.6        # radians per second
-SPATIAL_FREQ = 0.85     # ring density
+PERIOD = 1.6          # seconds per outward ripple cycle
+BAND_WIDTH = 0.24     # width of the glowing wave front (normalized 0..1)
 SUPPORTS_COLOR = True
 
 
@@ -21,8 +21,8 @@ def set_color(rgb):
     BASE = (max(0, r // 18), max(0, g // 18), max(0, b // 18))
 
 
-def _cell_coords(num_cells, keymap):
-    """Map each cell index to normalized (x, y) coordinates on the keyboard."""
+def _cell_nx(num_cells, keymap):
+    """Map each cell index to normalized horizontal position (0.0 left .. 1.0 right)."""
     keys = keymap.get("keys", {}) if isinstance(keymap, dict) else {}
     comment = str(keymap.get("_comment", "")) if isinstance(keymap, dict) else ""
     col_major_bottom_up = (
@@ -38,28 +38,34 @@ def _cell_coords(num_cells, keymap):
     )
     rows = 6 if col_major_bottom_up else min(6, max(1, num_cells))
     n_cols = max(1, (num_cells + rows - 1) // rows)
-    coords = []
+    denom = max(1, n_cols - 1)
+    xs = []
     for cell in range(num_cells):
-        if col_major_bottom_up:
-            col = cell // rows
-            row = rows - 1 - (cell % rows)
-        else:
-            row, col = divmod(cell, n_cols)
-        coords.append((col, row))
-    cx = (n_cols - 1) * 0.5
-    cy = (rows - 1) * 0.5
-    return coords, cx, cy
+        col = (cell // rows) if col_major_bottom_up else (cell % n_cols)
+        xs.append(col / denom)
+    return xs
 
 
 def render(t, num_cells, keymap):
-    coords, cx, cy = _cell_coords(num_cells, keymap)
+    xs = _cell_nx(num_cells, keymap)
     buf = bytearray(num_cells * 3)
     cr, cg, cb = COLOR
     br, bg, bb = BASE
-    for i, (col, row) in enumerate(coords):
-        dist = math.hypot(col - cx, (row - cy) * 1.45)
-        ring = 0.5 + 0.5 * math.sin(dist * SPATIAL_FREQ - t * WAVE_SPEED)
-        f = ring ** 2.1
+
+    # Two slightly staggered symmetric outward pulses like the rear lightbar ripple.
+    u1 = (t / PERIOD) % 1.0
+    front1 = u1 * 1.18
+    fade1 = (1.0 - u1 * 0.72)
+
+    u2 = (t / PERIOD + 0.5) % 1.0
+    front2 = u2 * 1.18
+    fade2 = (1.0 - u2 * 0.72)
+
+    for i, nx in enumerate(xs):
+        dist = abs(nx - 0.5) * 2.0  # 0.0 at center, 1.0 at left/right edges
+        p1 = math.exp(-((dist - front1) / BAND_WIDTH) ** 2) * fade1
+        p2 = math.exp(-((dist - front2) / BAND_WIDTH) ** 2) * fade2
+        f = max(0.0, min(1.0, max(p1, p2)))
         buf[i * 3 + 0] = int(br * (1.0 - f) + cr * f)
         buf[i * 3 + 1] = int(bg * (1.0 - f) + cg * f)
         buf[i * 3 + 2] = int(bb * (1.0 - f) + cb * f)
