@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Mission-Center × predator-sense2 Performance page with faceted charts,
-big-readout temperature gauges, and animated AeroBlade fan cards."""
+"""Mission-Center × predator-sense2 Performance page with TMOG per-core CPU bars,
+clean flat charts, big-readout thermal gauges, and animated AeroBlade fans."""
 from __future__ import annotations
 
 from collections import deque
@@ -15,6 +15,7 @@ from app.data import format_bytes
 from app.widgets import (
     AeroBladeFan,
     CircularGauge,
+    CpuCoreBars,
     FacetedCard,
     SparkChart,
     make_card,
@@ -23,18 +24,17 @@ from app.widgets import (
 
 
 class PerformancePage(Gtk.Box):
-    """Two-pane Mission Center layout with predator-sense2 faceted cards."""
+    """Two-pane Mission Center layout with airy flat charts & faceted focal sensors."""
 
     def __init__(self):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
         self.add_css_class("ps-page")
-        self.set_margin_top(16)
-        self.set_margin_bottom(20)
-        self.set_margin_start(20)
-        self.set_margin_end(20)
+        self.set_margin_top(18)
+        self.set_margin_bottom(22)
+        self.set_margin_start(22)
+        self.set_margin_end(22)
 
         self._accent = "#00cce6"
-        self._faceted_cards: list[FacetedCard] = []
         self._temp_cards: dict[str, tuple[FacetedCard, Gtk.Label, CircularGauge]] = {}
         self._fan_cards: dict[int, tuple[FacetedCard, AeroBladeFan, Gtk.Label]] = {}
 
@@ -58,7 +58,7 @@ class PerformancePage(Gtk.Box):
 
         self._row_subs: dict[str, Gtk.Label] = {}
         self._items = (
-            ("cpu", "CPU", "Processor load"),
+            ("cpu", "CPU", "Processor & cores"),
             ("memory", "Memory", "RAM usage"),
             ("gpu", "GPU", "DRM telemetry"),
             ("network", "Network", "Live RX / TX"),
@@ -96,8 +96,7 @@ class PerformancePage(Gtk.Box):
 
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color
-        for card in self._faceted_cards:
-            card.set_accent(hex_color)
+        self.cpu_cores.set_accent(hex_color)
         for card, _lbl, gauge in self._temp_cards.values():
             card.set_accent(hex_color)
             gauge.set_accent(hex_color)
@@ -119,7 +118,7 @@ class PerformancePage(Gtk.Box):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         box.set_margin_start(4)
         box.set_margin_end(4)
-        box.set_margin_bottom(12)
+        box.set_margin_bottom(14)
         box.append(make_label(title, "ps-hero-title"))
         box.append(make_label(subtitle, "ps-muted", wrap=True))
         scroll.set_child(box)
@@ -127,70 +126,87 @@ class PerformancePage(Gtk.Box):
         return box
 
     def _build_cpu(self) -> None:
-        box = self._pane("cpu", "CPU", "Processor utilization and runtime counters.")
-        card = FacetedCard("TOTAL UTILIZATION", accent=self._accent)
-        self._faceted_cards.append(card)
-        self.cpu_chart = SparkChart("CPU Load", accent=self._accent, unit="%", height=240)
-        card.content.append(self.cpu_chart)
+        box = self._pane("cpu", "CPU", "Processor load, per-core hybrid bars, clocks, and Intel EPP.")
+        card = make_card("ps-card-flat", spacing=6)
+        self.cpu_chart = SparkChart("Total Utilization", accent=self._accent, unit="%", height=185)
+        card.append(self.cpu_chart)
         box.append(card)
 
-        stats = FacetedCard("COUNTERS", accent=self._accent, simple=True, spacing=6)
-        self._faceted_cards.append(stats)
-        self.cpu_details = make_label("Collecting…", "ps-mono", wrap=True)
-        stats.content.append(self.cpu_details)
+        cores_card = make_card("ps-card-flat", spacing=6)
+        self.cpu_cores = CpuCoreBars(height=180)
+        cores_card.append(self.cpu_cores)
+        box.append(cores_card)
+
+        stats = make_card("ps-card-flat", spacing=8)
+        stats.append(make_label("CPU DETAILS & POLICY", "ps-section-title"))
+        grid = Gtk.Grid(column_spacing=24, row_spacing=8)
+        grid.set_column_homogeneous(True)
+        self._cpu_kv: dict[str, Gtk.Label] = {}
+        defs = (
+            ("freq", "CLOCK (AVG / MAX)", 0, 0),
+            ("topology", "CORES / THREADS", 1, 0),
+            ("driver", "SCALING DRIVER", 0, 1),
+            ("governor", "GOVERNOR", 1, 1),
+            ("epp", "ENERGY PREFERENCE (EPP)", 0, 2),
+            ("uptime", "UPTIME / PROCESSES", 1, 2),
+        )
+        for key, label, col, row in defs:
+            cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            cell.append(make_label(label, "ps-kv-label"))
+            val = make_label("—", "ps-kv-value", wrap=True)
+            cell.append(val)
+            grid.attach(cell, col, row, 1, 1)
+            self._cpu_kv[key] = val
+        stats.append(grid)
         box.append(stats)
 
     def _build_memory(self) -> None:
         box = self._pane("memory", "Memory", "System RAM utilization.")
-        card = FacetedCard("MEMORY USED", accent=self._accent)
-        self._faceted_cards.append(card)
+        card = make_card("ps-card-flat")
         self.mem_chart = SparkChart("RAM Utilization", accent="#a78bfa", unit="%", height=240)
-        card.content.append(self.mem_chart)
+        card.append(self.mem_chart)
         box.append(card)
 
-        stats = FacetedCard("CAPACITY", accent=self._accent, simple=True, spacing=6)
-        self._faceted_cards.append(stats)
-        self.mem_details = make_label("Collecting…", "ps-mono", wrap=True)
-        stats.content.append(self.mem_details)
+        stats = make_card("ps-card-flat", spacing=6)
+        stats.append(make_label("CAPACITY", "ps-section-title"))
+        self.mem_details = make_label("Collecting…", "ps-kv-value", wrap=True)
+        stats.append(self.mem_details)
         box.append(stats)
 
     def _build_gpu(self) -> None:
         box = self._pane("gpu", "GPU", "Read-only DRM driver telemetry.")
-        card = FacetedCard("GPU UTILIZATION", accent=self._accent)
-        self._faceted_cards.append(card)
+        card = make_card("ps-card-flat")
         self.gpu_chart = SparkChart("Primary GPU", accent="#38bdf8", unit="%", height=240)
-        card.content.append(self.gpu_chart)
+        card.append(self.gpu_chart)
         box.append(card)
 
-        stats = FacetedCard("DRM TELEMETRY", accent=self._accent, simple=True, spacing=6)
-        self._faceted_cards.append(stats)
-        self.gpu_details = make_label("Collecting…", "ps-mono", wrap=True)
-        stats.content.append(self.gpu_details)
+        stats = make_card("ps-card-flat", spacing=6)
+        stats.append(make_label("DRM TELEMETRY", "ps-section-title"))
+        self.gpu_details = make_label("Collecting…", "ps-kv-value", wrap=True)
+        stats.append(self.gpu_details)
         box.append(stats)
 
     def _build_network(self) -> None:
         box = self._pane("network", "Network", "Combined non-loopback throughput (accent = RX, red = TX).")
-        card = FacetedCard("LIVE THROUGHPUT", accent=self._accent)
-        self._faceted_cards.append(card)
+        card = make_card("ps-card-flat")
         self.net_chart = SparkChart("RX / TX", accent=self._accent, auto_scale=True, unit="KiB/s", height=240)
-        card.content.append(self.net_chart)
+        card.append(self.net_chart)
         box.append(card)
 
-        stats = FacetedCard("RATES", accent=self._accent, simple=True, spacing=6)
-        self._faceted_cards.append(stats)
-        self.net_details = make_label("Collecting first sample…", "ps-mono", wrap=True)
-        stats.content.append(self.net_details)
+        stats = make_card("ps-card-flat", spacing=6)
+        stats.append(make_label("RATES", "ps-section-title"))
+        self.net_details = make_label("Collecting first sample…", "ps-kv-value", wrap=True)
+        stats.append(self.net_details)
         box.append(stats)
 
     def _build_storage(self) -> None:
         box = self._pane("storage", "Storage", "Root filesystem space usage.")
-        card = FacetedCard("ROOT FILESYSTEM", accent=self._accent, spacing=12)
-        self._faceted_cards.append(card)
+        card = make_card("ps-card-flat", spacing=12)
         self.disk_gauge = CircularGauge("ROOT FS", "%", accent="#6fcf52", size=184)
         self.disk_gauge.set_halign(Gtk.Align.CENTER)
-        card.content.append(self.disk_gauge)
-        self.disk_details = make_label("Collecting…", "ps-mono", wrap=True, xalign=0.5)
-        card.content.append(self.disk_details)
+        card.append(self.disk_gauge)
+        self.disk_details = make_label("Collecting…", "ps-kv-value", wrap=True, xalign=0.5)
+        card.append(self.disk_details)
         box.append(card)
 
     def _build_thermals(self) -> None:
@@ -200,7 +216,7 @@ class PerformancePage(Gtk.Box):
         self.alert_card.append(self.alert_label)
         box.append(self.alert_card)
 
-        # psense-2.png style temperature sensor cards (big readout left + LED ring right)
+        # Signature chamfered focal cards for temperature readouts
         self.temp_grid = Gtk.FlowBox()
         self.temp_grid.set_selection_mode(Gtk.SelectionMode.NONE)
         self.temp_grid.set_row_spacing(12)
@@ -211,7 +227,6 @@ class PerformancePage(Gtk.Box):
         box.append(self.temp_empty)
         box.append(self.temp_grid)
 
-        # Animated AeroBlade fan cards
         self.fans_box = Gtk.FlowBox()
         self.fans_box.set_selection_mode(Gtk.SelectionMode.NONE)
         self.fans_box.set_row_spacing(12)
@@ -220,10 +235,9 @@ class PerformancePage(Gtk.Box):
         self.fans_box.set_homogeneous(True)
         box.append(self.fans_box)
 
-        chart_card = FacetedCard("HOTTEST SENSOR HISTORY", accent=self._accent)
-        self._faceted_cards.append(chart_card)
-        self.temp_chart = SparkChart("Peak Temp", accent="#fd164c", min_val=20, max_val=105, unit="°C", height=190)
-        chart_card.content.append(self.temp_chart)
+        chart_card = make_card("ps-card-flat")
+        self.temp_chart = SparkChart("Hottest Sensor", accent="#fd164c", min_val=20, max_val=105, unit="°C", height=185)
+        chart_card.append(self.temp_chart)
         box.append(chart_card)
 
     def _ensure_temp_card(self, name: str) -> tuple[FacetedCard, Gtk.Label, CircularGauge]:
@@ -243,7 +257,7 @@ class PerformancePage(Gtk.Box):
             left.append(make_label("CELSIUS", "ps-muted"))
             gauge = CircularGauge(
                 "", "°C", min_val=20, max_val=105, warn_frac=0.68, crit_frac=0.82,
-                size=110, show_center_text=False,
+                size=108, show_center_text=False,
             )
             gauge.set_accent(self._accent)
             gauge.set_valign(Gtk.Align.CENTER)
@@ -261,7 +275,7 @@ class PerformancePage(Gtk.Box):
                 spacing=12,
                 orientation=Gtk.Orientation.HORIZONTAL,
             )
-            fan = AeroBladeFan(size=108, accent=self._accent)
+            fan = AeroBladeFan(size=106, accent=self._accent)
             fan.set_valign(Gtk.Align.CENTER)
             right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             right.set_valign(Gtk.Align.CENTER)
@@ -286,6 +300,7 @@ class PerformancePage(Gtk.Box):
         metrics = snap["metrics"]
         temps = snap["temps"]
         fans = snap["fans"]
+        cpu_detail = snap.get("cpu_detail") or {}
 
         # CPU
         cpu = metrics.get("cpu_percent")
@@ -295,12 +310,33 @@ class PerformancePage(Gtk.Box):
         else:
             self._row_subs["cpu"].set_text("Unavailable")
         self.cpu_chart.set_data(self._cpu_hist, accent=self._accent)
+
+        self.cpu_cores.set_data(
+            cpu_detail.get("per_core_usage") or (),
+            is_hybrid=bool(cpu_detail.get("is_hybrid")),
+            p_cores=cpu_detail.get("p_cores") or (),
+            e_cores=cpu_detail.get("e_cores") or (),
+            freqs_mhz=cpu_detail.get("core_freqs_mhz"),
+        )
+
+        avg_f = cpu_detail.get("avg_freq_mhz")
+        max_f = cpu_detail.get("max_freq_mhz")
+        self._cpu_kv["freq"].set_text(
+            f"{avg_f:.0f} / {max_f:.0f} MHz" if avg_f is not None and max_f is not None else "—"
+        )
+        phys = cpu_detail.get("physical_cores")
+        logi = cpu_detail.get("logical_cpus")
+        hyb = " (hybrid P/E)" if cpu_detail.get("is_hybrid") else ""
+        self._cpu_kv["topology"].set_text(
+            f"{phys or '?'} cores / {logi or '?'} threads{hyb}"
+        )
+        self._cpu_kv["driver"].set_text(cpu_detail.get("scaling_driver") or "—")
+        self._cpu_kv["governor"].set_text(cpu_detail.get("scaling_governor") or "—")
+        self._cpu_kv["epp"].set_text(cpu_detail.get("epp") or "—")
         uptime = metrics.get("uptime_seconds")
         procs = metrics.get("process_count")
-        self.cpu_details.set_text(
-            f"Utilization : {f'{cpu:.1f}%' if cpu is not None else 'unavailable'}\n"
-            f"Processes   : {procs if procs is not None else 'unavailable'}\n"
-            f"Uptime      : {f'{uptime / 3600:.2f} h' if uptime is not None else 'unavailable'}"
+        self._cpu_kv["uptime"].set_text(
+            f"{f'{uptime / 3600:.2f} h' if uptime is not None else '—'}  ·  {procs if procs is not None else '—'} procs"
         )
 
         # Memory

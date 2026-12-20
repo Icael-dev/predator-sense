@@ -590,8 +590,17 @@ class SparkChart(Gtk.DrawingArea):
         cr.set_source_rgba(*hex_to_rgba(color_hex, 0.96))
         cr.stroke()
 
+        # Crisp live endpoint indicator ring
+        last_x, last_y = coords[-1]
+        cr.arc(last_x, last_y, 4.2, 0, 2 * math.pi)
+        cr.set_source_rgba(*hex_to_rgba(color_hex, 0.26))
+        cr.fill()
+        cr.arc(last_x, last_y, 2.4, 0, 2 * math.pi)
+        cr.set_source_rgba(*hex_to_rgba(color_hex, 1.0))
+        cr.fill()
+
     def _draw(self, _area, cr, width: int, height: int) -> None:
-        pad_l, pad_r, pad_t, pad_b = 10.0, 10.0, 22.0, 10.0
+        pad_l, pad_r, pad_t, pad_b = 10.0, 10.0, 24.0, 10.0
         w = max(10.0, width - pad_l - pad_r)
         h = max(10.0, height - pad_t - pad_b)
 
@@ -600,7 +609,7 @@ class SparkChart(Gtk.DrawingArea):
         cr.fill()
 
         cr.set_line_width(1.0)
-        cr.set_source_rgba(0.58, 0.64, 0.72, 0.10)
+        cr.set_source_rgba(0.58, 0.64, 0.72, 0.08)
         for i in range(5):
             gy = pad_t + h * (i / 4.0)
             cr.move_to(pad_l, gy)
@@ -619,7 +628,7 @@ class SparkChart(Gtk.DrawingArea):
             peak = max(all_vals)
             hi = peak * 1.15 if peak > 0 else 1.0
 
-        self._draw_series(cr, self._values, pad_l, pad_t, w, h, lo, hi, self.accent, 0.18)
+        self._draw_series(cr, self._values, pad_l, pad_t, w, h, lo, hi, self.accent, 0.16)
         if self._secondary:
             self._draw_series(
                 cr, self._secondary, pad_l, pad_t, w, h, lo, hi,
@@ -627,20 +636,186 @@ class SparkChart(Gtk.DrawingArea):
             )
 
         cr.set_line_width(1.0)
-        cr.set_source_rgba(*hex_to_rgba(self.accent, 0.30))
+        cr.set_source_rgba(0.58, 0.64, 0.72, 0.16)
         cr.rectangle(pad_l, pad_t, w, h)
         cr.stroke()
 
         cr.select_font_face("Sans", 0, 1)
         cr.set_font_size(10.0)
-        cr.set_source_rgba(0.58, 0.64, 0.72, 0.90)
-        cr.move_to(pad_l, 14.0)
+        cr.set_source_rgba(0.58, 0.64, 0.72, 0.92)
+        cr.move_to(pad_l, 15.0)
         cr.show_text(self.title.upper())
 
         if self._values:
             cur = self._values[-1]
-            cur_text = f"{cur:.1f} {self.unit}".strip()
+            mn = min(self._values)
+            mx = max(self._values)
+            avg = sum(self._values) / len(self._values)
+            unit_s = f" {self.unit}" if self.unit else ""
+            stats_text = f"min {mn:.0f}  avg {avg:.0f}  max {mx:.0f}{unit_s}"
+            cur_text = f"{cur:.1f}{unit_s}"
+
             ext = cr.text_extents(cur_text)
             cr.set_source_rgba(*hex_to_rgba(self.accent, 0.98))
-            cr.move_to(pad_l + w - ext.width - ext.x_bearing, 14.0)
+            cur_x = pad_l + w - ext.width - ext.x_bearing
+            cr.move_to(cur_x, 15.0)
             cr.show_text(cur_text)
+
+            cr.select_font_face("Sans", 0, 0)
+            cr.set_font_size(9.5)
+            sext = cr.text_extents(stats_text)
+            if cur_x - sext.width - 14.0 > pad_l + 95.0:
+                cr.set_source_rgba(0.52, 0.59, 0.69, 0.78)
+                cr.move_to(cur_x - sext.width - 14.0, 15.0)
+                cr.show_text(stats_text)
+
+
+class CpuCoreBars(Gtk.DrawingArea):
+    """TMOG-inspired vertical per-logical-CPU bar chart with hybrid P/E topology."""
+
+    def __init__(self, *, height: int = 186):
+        super().__init__()
+        self._values: list[float] = []
+        self._peaks: list[float] = []
+        self._p_cores: set[int] = set()
+        self._e_cores: set[int] = set()
+        self._is_hybrid = False
+        self._freqs_mhz: dict[int, float] = {}
+        self._accent = "#00cce6"
+        self.set_hexpand(True)
+        self.set_content_height(height)
+        self.set_has_tooltip(True)
+        self.connect("query-tooltip", self._on_query_tooltip)
+        self.set_draw_func(self._draw)
+
+    def set_accent(self, hex_color: str) -> None:
+        self._accent = hex_color
+        self.queue_draw()
+
+    def set_data(
+        self,
+        per_core_usage: Sequence[float],
+        *,
+        is_hybrid: bool = False,
+        p_cores: Sequence[int] = (),
+        e_cores: Sequence[int] = (),
+        freqs_mhz: dict[int, float] | None = None,
+    ) -> None:
+        vals = [max(0.0, min(100.0, float(v))) for v in per_core_usage]
+        if len(vals) != len(self._peaks):
+            self._peaks = list(vals)
+        else:
+            self._peaks = [max(v, p - 4.0) for v, p in zip(vals, self._peaks)]
+        self._values = vals
+        self._is_hybrid = bool(is_hybrid and p_cores and e_cores)
+        self._p_cores = set(p_cores) if self._is_hybrid else set()
+        self._e_cores = set(e_cores) if self._is_hybrid else set()
+        self._freqs_mhz = dict(freqs_mhz) if freqs_mhz else {}
+        self.queue_draw()
+
+    def _on_query_tooltip(self, _w, x: int, _y: int, _kbd: bool, tooltip: Gtk.Tooltip) -> bool:
+        n = len(self._values)
+        if n == 0:
+            return False
+        width = max(1, self.get_width())
+        pad_l, pad_r = 28.0, 10.0
+        plot_w = max(1.0, width - pad_l - pad_r)
+        rel = (x - pad_l) / plot_w
+        if rel < 0.0 or rel >= 1.0:
+            return False
+        idx = min(n - 1, int(rel * n))
+        kind = "P-core" if idx in self._p_cores else "E-core" if idx in self._e_cores else "Core"
+        freq = self._freqs_mhz.get(idx)
+        freq_s = f" · {freq:.0f} MHz" if freq is not None else ""
+        tooltip.set_text(f"CPU {idx} ({kind}): {self._values[idx]:.1f}%{freq_s}")
+        return True
+
+    def _draw(self, _area, cr, width: int, height: int) -> None:
+        pad_l, pad_r, pad_t, pad_b = 28.0, 10.0, 22.0, 20.0
+        w = max(20.0, width - pad_l - pad_r)
+        h = max(20.0, height - pad_t - pad_b)
+
+        # Header + legend
+        cr.select_font_face("Sans", 0, 1)
+        cr.set_font_size(10.0)
+        cr.set_source_rgba(0.58, 0.64, 0.72, 0.92)
+        cr.move_to(pad_l, 14.0)
+        cr.show_text(f"LOGICAL CORES ({len(self._values)})" if self._values else "LOGICAL CORES")
+
+        if self._is_hybrid:
+            lx = pad_l + w - 132.0
+            for label, hx in (("P-CORE", self._accent), ("E-CORE", "#60a5fa")):
+                cr.set_source_rgba(*hex_to_rgba(hx, 0.95))
+                cr.rectangle(lx, 6.0, 8.0, 8.0)
+                cr.fill()
+                cr.set_source_rgba(0.75, 0.80, 0.87, 0.88)
+                cr.set_font_size(9.0)
+                cr.move_to(lx + 12.0, 13.5)
+                cr.show_text(label)
+                lx += 68.0
+
+        # Background grid
+        cr.set_source_rgba(0.025, 0.04, 0.062, 0.96)
+        cr.rectangle(pad_l, pad_t, w, h)
+        cr.fill()
+
+        cr.set_line_width(1.0)
+        cr.select_font_face("Sans", 0, 0)
+        cr.set_font_size(8.5)
+        for pct in (0, 50, 100):
+            gy = pad_t + h * (1.0 - pct / 100.0)
+            cr.set_source_rgba(0.58, 0.64, 0.72, 0.09)
+            cr.move_to(pad_l, gy)
+            cr.line_to(pad_l + w, gy)
+            cr.stroke()
+            cr.set_source_rgba(0.50, 0.57, 0.67, 0.75)
+            cr.move_to(2.0, gy + 3.0)
+            cr.show_text(f"{pct}")
+
+        n = len(self._values)
+        if n == 0:
+            cr.set_font_size(11.0)
+            cr.set_source_rgba(0.55, 0.62, 0.72, 0.70)
+            cr.move_to(pad_l + 12.0, pad_t + h / 2.0)
+            cr.show_text("Collecting per-core sample…")
+            return
+
+        slot = w / n
+        gap = max(2.0, min(5.0, slot * 0.22))
+        bar_w = max(2.0, slot - gap)
+
+        for i, val in enumerate(self._values):
+            x = pad_l + i * slot + gap / 2.0
+            bh = h * (val / 100.0)
+            y = pad_t + h - bh
+
+            if self._is_hybrid and i in self._e_cores:
+                col_hex = "#60a5fa"
+            else:
+                col_hex = ramp_color(val / 100.0, self._accent, 0.78, 0.92)
+            r, g, b, _ = hex_to_rgba(col_hex)
+
+            # Bar background track
+            cr.set_source_rgba(0.58, 0.64, 0.72, 0.06)
+            cr.rectangle(x, pad_t, bar_w, h)
+            cr.fill()
+
+            if bh > 0.5:
+                cr.set_source_rgba(r, g, b, 0.85)
+                cr.rectangle(x, y, bar_w, bh)
+                cr.fill()
+
+            # Peak-hold cap
+            peak_y = pad_t + h - h * (self._peaks[i] / 100.0)
+            cr.set_source_rgba(r, g, b, 0.96)
+            cr.rectangle(x, max(pad_t, peak_y - 1.5), bar_w, 2.0)
+            cr.fill()
+
+            # Sparse index labels
+            if n <= 16 or i % 2 == 0:
+                cr.set_font_size(8.0)
+                cr.set_source_rgba(0.55, 0.62, 0.72, 0.78)
+                lbl = str(i)
+                ext = cr.text_extents(lbl)
+                cr.move_to(x + bar_w / 2.0 - ext.width / 2.0 - ext.x_bearing, pad_t + h + 13.0)
+                cr.show_text(lbl)

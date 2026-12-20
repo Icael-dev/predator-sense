@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Power, Cooling & Gaming Misc page inspired by predator-sense2's Mode & Fan Control."""
+"""Power, Cooling & Gaming Misc page with colored Mode cards, AeroBlade fans,
+live competing power-manager detection, and read-only CPU EPP telemetry."""
 from __future__ import annotations
 
 from typing import Any, Callable
@@ -14,6 +15,7 @@ from app.theme import PROFILE_ACCENTS, accent_hex_for
 from app.widgets import (
     AeroBladeFan,
     FacetedCard,
+    make_card,
     make_label,
     make_pill,
     set_pill,
@@ -35,12 +37,12 @@ def _style_mode_button(btn: Gtk.Button, hex_color: str, active: bool) -> None:
     if active:
         css = (
             f"button.ps-mode-btn {{ background-color: {hex_color}; background-image: none; "
-            f"color: #031016; font-weight: 800; border: 1px solid {hex_color}; border-radius: 4px; }}"
+            f"color: #031016; font-weight: 800; border: 1px solid {hex_color}; border-radius: 5px; }}"
         )
     else:
         css = (
             f"button.ps-mode-btn {{ background-color: rgba(15, 22, 34, 0.92); background-image: none; "
-            f"color: {hex_color}; font-weight: 700; border: 1px solid {hex_color}; border-radius: 4px; }}"
+            f"color: {hex_color}; font-weight: 700; border: 1px solid {hex_color}; border-radius: 5px; }}"
         )
     provider.load_from_data(css.encode("utf-8"))
     ctx = btn.get_style_context()
@@ -63,7 +65,6 @@ class PowerPage(Gtk.ScrolledWindow):
         self.client = client
         self._run_action = run_action
         self._accent = "#00cce6"
-        self._faceted_cards: list[FacetedCard] = []
         self._mode_cards: dict[str, tuple[FacetedCard, Gtk.Button, Gtk.Label]] = {}
         self._fan_cards: dict[int, tuple[FacetedCard, AeroBladeFan, Gtk.Label, Gtk.Label]] = {}
         self._ac_btns: dict[str, Gtk.Button] = {}
@@ -71,19 +72,19 @@ class PowerPage(Gtk.ScrolledWindow):
         self._choices_loaded: list[str] = []
         self._syncing_misc = False
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        root.set_margin_top(18)
-        root.set_margin_bottom(24)
-        root.set_margin_start(22)
-        root.set_margin_end(22)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        root.set_margin_top(20)
+        root.set_margin_bottom(28)
+        root.set_margin_start(24)
+        root.set_margin_end(24)
         self.set_child(root)
 
-        # ---- Header status strip
-        hero = FacetedCard("OPERATING MODE & COOLING", accent=self._accent, simple=True, spacing=6)
-        self._faceted_cards.append(hero)
+        # ---- Header status strip (clean flat)
+        hero = make_card("ps-card-flat", spacing=4)
         hrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         hleft = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         hleft.set_hexpand(True)
+        hleft.append(make_label("OPERATING MODE & COOLING", "ps-eyebrow"))
         self.current_label = make_label("Unavailable", "ps-hero-title")
         hleft.append(self.current_label)
         self.source_label = make_label("Power source: —", "ps-muted")
@@ -91,10 +92,10 @@ class PowerPage(Gtk.ScrolledWindow):
         hrow.append(hleft)
         self.ac_pill = make_pill("—", "muted")
         hrow.append(self.ac_pill)
-        hero.content.append(hrow)
+        hero.append(hrow)
         root.append(hero)
 
-        # ---- Signature side-by-side colored Mode cards (psense-6.png)
+        # ---- Signature side-by-side colored Mode cards (focal FacetedCards)
         root.append(make_label("SELECT MODE", "ps-section-title"))
         self.modes_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         self.modes_grid.set_homogeneous(True)
@@ -102,7 +103,7 @@ class PowerPage(Gtk.ScrolledWindow):
         root.append(self.modes_empty)
         root.append(self.modes_grid)
 
-        # ---- Animated AeroBlade Fan cards (psense-7.png)
+        # ---- Animated AeroBlade Fan cards (focal FacetedCards)
         root.append(make_label("COOLING FANS (READ-ONLY TACHOMETERS)", "ps-section-title"))
         self.fans_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         self.fans_row.set_homogeneous(True)
@@ -110,43 +111,70 @@ class PowerPage(Gtk.ScrolledWindow):
         root.append(self.fans_empty)
         root.append(self.fans_row)
 
-        # ---- Auto AC / Battery policy
-        pol_card = FacetedCard("AUTO PROFILE POLICY (BOOT & PLUG / UNPLUG)", accent=self._accent, simple=True, spacing=10)
-        self._faceted_cards.append(pol_card)
-        self.policy_label = make_label("AC → —  ·  Battery → —", "ps-muted")
-        pol_card.content.append(self.policy_label)
+        # ---- CPU Energy Policy (EPP) read-only + Auto AC / Battery Policy
+        pol_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
+        pol_grid.set_column_homogeneous(True)
 
-        pol_card.content.append(make_label("On AC Power", "ps-muted"))
+        pol_card = make_card("ps-card-flat", spacing=10)
+        pol_card.append(make_label("AUTO PROFILE POLICY (PLUG / UNPLUG)", "ps-section-title"))
+        self.policy_label = make_label("AC → —  ·  Battery → —", "ps-muted")
+        pol_card.append(self.policy_label)
+
+        pol_card.append(make_label("On AC Power", "ps-kv-label"))
         self.ac_flow = Gtk.FlowBox()
         self.ac_flow.set_selection_mode(Gtk.SelectionMode.NONE)
         self.ac_flow.set_row_spacing(8)
         self.ac_flow.set_column_spacing(8)
         self.ac_flow.set_max_children_per_line(5)
-        pol_card.content.append(self.ac_flow)
+        pol_card.append(self.ac_flow)
 
-        pol_card.content.append(make_label("On Battery", "ps-muted"))
+        pol_card.append(make_label("On Battery", "ps-kv-label"))
         self.bat_flow = Gtk.FlowBox()
         self.bat_flow.set_selection_mode(Gtk.SelectionMode.NONE)
         self.bat_flow.set_row_spacing(8)
         self.bat_flow.set_column_spacing(8)
         self.bat_flow.set_max_children_per_line(5)
-        pol_card.content.append(self.bat_flow)
+        pol_card.append(self.bat_flow)
 
         self.adv_check = Gtk.CheckButton(
             label="Advanced: allow Performance / Turbo on battery (higher wear)"
         )
         self.adv_check.connect("toggled", self._on_adv_toggled)
-        pol_card.content.append(self.adv_check)
-        root.append(pol_card)
+        pol_card.append(self.adv_check)
+        pol_grid.attach(pol_card, 0, 0, 1, 1)
 
-        # ---- Competing Power Managers + WMBH Gaming Misc
-        bottom_grid = Gtk.Grid(column_spacing=12, row_spacing=12)
+        epp_card = make_card("ps-card-flat", spacing=10)
+        epp_card.append(make_label("CPU ENERGY POLICY (READ-ONLY)", "ps-section-title"))
+        self.epp_driver = make_label("Driver: —", "ps-kv-value")
+        self.epp_governor = make_label("Governor: —", "ps-kv-value")
+        self.epp_current = make_label("EPP: —", "ps-metric-value")
+        self.epp_avail = make_label("Available: —", "ps-muted", wrap=True)
+        epp_card.append(self.epp_current)
+        epp_card.append(self.epp_driver)
+        epp_card.append(self.epp_governor)
+        epp_card.append(self.epp_avail)
+        epp_card.append(make_label(
+            "Changing firmware mode automatically updates CPU Energy Performance Preference on intel_pstate.",
+            "ps-muted", wrap=True,
+        ))
+        pol_grid.attach(epp_card, 1, 0, 1, 1)
+        root.append(pol_grid)
+
+        # ---- Competing Power Managers (with live detection pills) + WMBH Gaming Misc
+        bottom_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
         bottom_grid.set_column_homogeneous(True)
 
-        mgr_card = FacetedCard("POWER MANAGERS", accent=self._accent, simple=True, spacing=10)
-        self._faceted_cards.append(mgr_card)
-        mgr_card.content.append(make_label(
-            "Other daemons (PPD, tuned, auto-cpufreq, TLP) can override platform_profile on plug/unplug.",
+        mgr_card = make_card("ps-card-flat", spacing=10)
+        mgr_card.append(make_label("COMPETING POWER MANAGERS", "ps-section-title"))
+        self.pm_flow = Gtk.FlowBox()
+        self.pm_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.pm_flow.set_row_spacing(6)
+        self.pm_flow.set_column_spacing(6)
+        self.pm_flow.set_max_children_per_line(3)
+        self.pm_flow.append(make_pill("Checking…", "muted"))
+        mgr_card.append(self.pm_flow)
+        mgr_card.append(make_label(
+            "Active daemons can override platform_profile on plug/unplug.",
             "ps-muted", wrap=True,
         ))
         mrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -166,13 +194,13 @@ class PowerPage(Gtk.ScrolledWindow):
         self.attach_btn.set_sensitive(self.client is not None)
         mrow.append(self.detach_btn)
         mrow.append(self.attach_btn)
-        mgr_card.content.append(mrow)
+        mgr_card.append(mrow)
         bottom_grid.attach(mgr_card, 0, 0, 1, 1)
 
-        misc_card = FacetedCard("FIRMWARE GAMING SETTINGS (WMBH)", accent=self._accent, simple=True, spacing=10)
-        self._faceted_cards.append(misc_card)
+        misc_card = make_card("ps-card-flat", spacing=10)
+        misc_card.append(make_label("FIRMWARE GAMING SETTINGS (WMBH)", "ps-section-title"))
         self.misc_empty = make_label("Not exposed by this firmware / kernel module.", "ps-muted")
-        misc_card.content.append(self.misc_empty)
+        misc_card.append(self.misc_empty)
 
         self.misc_switches: dict[str, Gtk.Switch] = {}
         self.misc_rows: dict[str, Gtk.Box] = {}
@@ -191,20 +219,33 @@ class PowerPage(Gtk.ScrolledWindow):
             row.append(tbox)
             row.append(sw)
             row.set_visible(False)
-            misc_card.content.append(row)
+            misc_card.append(row)
             self.misc_switches[attr] = sw
             self.misc_rows[attr] = row
         bottom_grid.attach(misc_card, 1, 0, 1, 1)
         root.append(bottom_grid)
 
     def set_accent(self, hex_color: str) -> None:
-        """Update non-mode cards; keep each Mode card permanently in its signature color."""
         self._accent = hex_color
-        for card in self._faceted_cards:
-            card.set_accent(hex_color)
         for card, fan, _rpm, _tmp in self._fan_cards.values():
             card.set_accent(hex_color)
             fan.set_accent(hex_color)
+
+    def update_power_managers(self, managers: list[dict[str, Any]]) -> None:
+        while (child := self.pm_flow.get_first_child()) is not None:
+            self.pm_flow.remove(child)
+        if not managers:
+            self.pm_flow.append(make_pill("Unavailable", "muted"))
+            return
+        for pm in managers:
+            name = pm.get("name", "?")
+            state = pm.get("state", "unknown")
+            if pm.get("active"):
+                self.pm_flow.append(make_pill(f"● {name}: {state}", "amber"))
+            elif pm.get("unknown"):
+                self.pm_flow.append(make_pill(f"? {name}: {state}", "muted"))
+            else:
+                self.pm_flow.append(make_pill(f"○ {name}: {state}", "green"))
 
     def _on_adv_toggled(self, _chk) -> None:
         adv = self.adv_check.get_active()
@@ -237,7 +278,6 @@ class PowerPage(Gtk.ScrolledWindow):
             label = POWER_LABELS.get(choice, choice)
             hex_c = accent_hex_for(choice)
 
-            # Permanent signature colored Mode card (psense-6.png)
             mcard = FacetedCard(label.upper(), accent=hex_c, spacing=8)
             mcard.set_hexpand(True)
             desc = make_label(
@@ -265,7 +305,6 @@ class PowerPage(Gtk.ScrolledWindow):
             self.modes_grid.append(mcard)
             self._mode_cards[choice] = (mcard, btn, status_lbl)
 
-            # Policy buttons
             b_ac = Gtk.Button(label=label)
             b_ac.add_css_class("ps-btn-chip")
             b_ac.set_sensitive(self.client is not None)
@@ -298,7 +337,7 @@ class PowerPage(Gtk.ScrolledWindow):
                 spacing=14,
                 orientation=Gtk.Orientation.HORIZONTAL,
             )
-            fan = AeroBladeFan(size=122, accent=self._accent)
+            fan = AeroBladeFan(size=118, accent=self._accent)
             fan.set_valign(Gtk.Align.CENTER)
             info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             info.set_valign(Gtk.Align.CENTER)
@@ -321,6 +360,7 @@ class PowerPage(Gtk.ScrolledWindow):
         fans = snap["fans"]
         temps = snap.get("temps", {})
         gaming = snap["gaming"]
+        cpu_detail = snap.get("cpu_detail") or {}
 
         self.current_label.set_text(POWER_LABELS.get(profile, profile) if profile else "Unavailable")
         if on_ac is True:
@@ -354,6 +394,14 @@ class PowerPage(Gtk.ScrolledWindow):
             f"AC → {POWER_LABELS.get(ac_p, ac_p) if ac_p else '—'}  ·  "
             f"Battery → {POWER_LABELS.get(bat_p, bat_p) if bat_p else '—'}"
         )
+
+        # CPU EPP read-only info
+        epp = cpu_detail.get("epp")
+        self.epp_current.set_text(epp or "Unavailable")
+        self.epp_driver.set_text(f"Driver   : {cpu_detail.get('scaling_driver') or '—'}")
+        self.epp_governor.set_text(f"Governor : {cpu_detail.get('scaling_governor') or '—'}")
+        avail = cpu_detail.get("epp_available") or []
+        self.epp_avail.set_text(f"Available: {', '.join(avail)}" if avail else "Available: —")
 
         # Fans
         self.fans_empty.set_visible(not bool(fans))

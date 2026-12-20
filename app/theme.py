@@ -64,10 +64,10 @@ window.ps-window {
 }
 
 headerbar.ps-headerbar {
-    background-color: #080c12;
-    border-bottom: 1px solid rgba(#ACCENT_RGB#, 0.20);
+    background-color: #070b11;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.10);
     box-shadow: none;
-    min-height: 44px;
+    min-height: 46px;
 }
 
 .ps-brand-bar {
@@ -144,11 +144,36 @@ headerbar.ps-headerbar {
     background-color: #06090e;
 }
 
+.ps-card-flat {
+    background-color: #0b1119;
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    border-radius: 10px;
+    padding: 16px 18px;
+}
+
+.ps-kv-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #64748b;
+}
+
+.ps-kv-value {
+    font-family: monospace;
+    font-size: 12px;
+    color: #e2e8f0;
+}
+
+.ps-divider {
+    background-color: rgba(148, 163, 184, 0.10);
+    min-height: 1px;
+}
+
 .ps-card {
     background-color: #0b1119;
-    border: 1px solid rgba(#ACCENT_RGB#, 0.22);
-    border-radius: 6px;
-    padding: 14px 16px;
+    border: 1px solid rgba(#ACCENT_RGB#, 0.18);
+    border-radius: 8px;
+    padding: 16px 18px;
 }
 
 .ps-card-hero {

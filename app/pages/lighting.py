@@ -13,7 +13,7 @@ from gi.repository import Gdk, Gtk
 
 from app.data import POWER_LABELS, PredatorSenseClient, parse_color
 from app.theme import PROFILE_ACCENTS
-from app.widgets import FacetedCard, KeyboardPreview, make_label
+from app.widgets import FacetedCard, KeyboardPreview, make_card, make_label
 
 _EFFECT_ICONS: dict[str, str] = {
     "off": "⏻",
@@ -256,11 +256,10 @@ class LightingPage(Gtk.ScrolledWindow):
         card.content.append(actions)
         return card
 
-    def _build_effects_card(self) -> FacetedCard:
-        card = FacetedCard("EFFECTS & COLOR", accent=self._accent, spacing=12)
-        self._faceted_cards.append(card)
+    def _build_effects_card(self) -> Gtk.Box:
+        card = make_card("ps-card-flat", spacing=12)
 
-        card.content.append(make_label("EFFECT", "ps-section-title"))
+        card.append(make_label("EFFECT", "ps-section-title"))
         eflow = Gtk.FlowBox()
         eflow.set_selection_mode(Gtk.SelectionMode.NONE)
         eflow.set_row_spacing(8)
@@ -284,9 +283,9 @@ class LightingPage(Gtk.ScrolledWindow):
             btn.connect("clicked", self._on_effect_clicked, mode)
             eflow.append(btn)
             self._effect_btns[mode] = btn
-        card.content.append(eflow)
+        card.append(eflow)
 
-        card.content.append(make_label("COLOR PALETTE", "ps-section-title"))
+        card.append(make_label("COLOR PALETTE", "ps-section-title"))
         swatch_row = Gtk.FlowBox()
         swatch_row.set_selection_mode(Gtk.SelectionMode.NONE)
         swatch_row.set_row_spacing(6)
@@ -299,23 +298,23 @@ class LightingPage(Gtk.ScrolledWindow):
             _apply_swatch_css(sw, hx)
             sw.connect("clicked", self._on_swatch_clicked, hx)
             swatch_row.append(sw)
-        card.content.append(swatch_row)
+        card.append(swatch_row)
 
         cur_color = (self.client.get_color() if self.client else "") or "#00cce6"
         color_row, self.kb_color_entry, _ = _make_color_picker(
             cur_color, on_change=lambda _c: self._sync_preview()
         )
-        card.content.append(color_row)
+        card.append(color_row)
 
-        card.content.append(make_label(
+        card.append(make_label(
             "Settings apply only when you press Apply or select a scene.",
             "ps-muted", wrap=True,
         ))
         return card
 
-    def _build_lightbar_card(self) -> FacetedCard:
-        card = FacetedCard("REAR LIGHTBAR", accent=self._accent, simple=True, spacing=10)
-        self._faceted_cards.append(card)
+    def _build_lightbar_card(self) -> Gtk.Box:
+        card = make_card("ps-card-flat", spacing=10)
+        card.append(make_label("REAR LIGHTBAR", "ps-section-title"))
 
         self.lb_modes = list(PredatorSenseClient.LIGHTBAR_MODES)
         self.lb_mode_dd = Gtk.DropDown.new_from_strings(self.lb_modes)
@@ -355,7 +354,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self._control_row(right_col, "Speed", self.lb_speed)
         grid.attach(left_col, 0, 0, 1, 1)
         grid.attach(right_col, 1, 0, 1, 1)
-        card.content.append(grid)
+        card.append(grid)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.lb_apply_btn = Gtk.Button(label="Apply Lightbar")
@@ -373,12 +372,12 @@ class LightingPage(Gtk.ScrolledWindow):
         actions.append(self.lb_apply_btn)
         actions.append(self.lb_off_btn)
         actions.append(self.lb_state_label)
-        card.content.append(actions)
+        card.append(actions)
         return card
 
-    def _build_scenes_card(self) -> FacetedCard:
-        card = FacetedCard("UNIFIED SCENES (KEYBOARD + LIGHTBAR)", accent=self._accent, simple=True, spacing=10)
-        self._faceted_cards.append(card)
+    def _build_scenes_card(self) -> Gtk.Box:
+        card = make_card("ps-card-flat", spacing=10)
+        card.append(make_label("UNIFIED SCENES (KEYBOARD + LIGHTBAR)", "ps-section-title"))
         flow = Gtk.FlowBox()
         flow.set_selection_mode(Gtk.SelectionMode.NONE)
         flow.set_row_spacing(8)
@@ -395,15 +394,15 @@ class LightingPage(Gtk.ScrolledWindow):
                 lambda _b, n=name: self._run_action(f"scene {n}", lambda: self.client.unified_apply(n)),
             )
             flow.append(btn)
-        card.content.append(flow)
+        card.append(flow)
         return card
 
     def _build_presets_card(self) -> Gtk.Grid:
         grid = Gtk.Grid(column_spacing=12, row_spacing=12)
         grid.set_column_homogeneous(True)
 
-        designs_card = FacetedCard("KEYBOARD DESIGNS", accent=self._accent, simple=True, spacing=10)
-        self._faceted_cards.append(designs_card)
+        designs_card = make_card("ps-card-flat", spacing=10)
+        designs_card.append(make_label("KEYBOARD DESIGNS", "ps-section-title"))
         dflow = Gtk.FlowBox()
         dflow.set_selection_mode(Gtk.SelectionMode.NONE)
         dflow.set_row_spacing(8)
@@ -424,11 +423,11 @@ class LightingPage(Gtk.ScrolledWindow):
                 ),
             )
             dflow.append(btn)
-        designs_card.content.append(dflow)
+        designs_card.append(dflow)
         grid.attach(designs_card, 0, 0, 1, 1)
 
-        anims_card = FacetedCard("KEYBOARD ANIMATIONS", accent=self._accent, simple=True, spacing=10)
-        self._faceted_cards.append(anims_card)
+        anims_card = make_card("ps-card-flat", spacing=10)
+        anims_card.append(make_label("KEYBOARD ANIMATIONS", "ps-section-title"))
         aflow = Gtk.FlowBox()
         aflow.set_selection_mode(Gtk.SelectionMode.NONE)
         aflow.set_row_spacing(8)
@@ -449,7 +448,7 @@ class LightingPage(Gtk.ScrolledWindow):
                 ),
             )
             aflow.append(btn)
-        anims_card.content.append(aflow)
+        anims_card.append(aflow)
         grid.attach(anims_card, 1, 0, 1, 1)
         return grid
 

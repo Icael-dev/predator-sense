@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""System Diagnostics, Health Checks & Background Worker Log page."""
+"""System Diagnostics, Health Checks, Power Managers & Background Worker Log page."""
 from __future__ import annotations
 
 from typing import Any, Callable
@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from app.widgets import FacetedCard, make_label, make_pill
+from app.widgets import make_card, make_label, make_pill
 
 
 class DiagnosticsPage(Gtk.ScrolledWindow):
@@ -18,13 +18,12 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.add_css_class("ps-page")
         self._accent = "#00cce6"
-        self._faceted_cards: list[FacetedCard] = []
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        root.set_margin_top(18)
-        root.set_margin_bottom(24)
-        root.set_margin_start(22)
-        root.set_margin_end(22)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        root.set_margin_top(20)
+        root.set_margin_bottom(28)
+        root.set_margin_start(24)
+        root.set_margin_end(24)
         self.set_child(root)
 
         hrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -40,40 +39,50 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
         hrow.append(refresh_btn)
         root.append(hrow)
 
+        # ---- Power Managers summary card
+        pm_card = make_card("ps-card-flat", spacing=8)
+        pm_card.append(make_label("POWER MANAGERS DETECTED", "ps-section-title"))
+        self.pm_flow = Gtk.FlowBox()
+        self.pm_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.pm_flow.set_row_spacing(6)
+        self.pm_flow.set_column_spacing(6)
+        self.pm_flow.set_max_children_per_line(5)
+        self.pm_flow.append(make_pill("Checking…", "muted"))
+        pm_card.append(self.pm_flow)
+        root.append(pm_card)
+
         # ---- Doctor checks list
-        checks_card = FacetedCard("DOCTOR CHECKS", accent=self._accent, simple=True, spacing=8)
-        self._faceted_cards.append(checks_card)
+        checks_card = make_card("ps-card-flat", spacing=10)
+        checks_card.append(make_label("DOCTOR CHECKS", "ps-section-title"))
         self.checks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.checks_box.append(make_label("Collecting checks…", "ps-muted"))
-        checks_card.content.append(self.checks_box)
+        checks_card.append(self.checks_box)
         root.append(checks_card)
 
         # ---- Background worker logs
-        log_card = FacetedCard("BACKGROUND RGB WORKER LOG", accent=self._accent, simple=True, spacing=8)
-        self._faceted_cards.append(log_card)
+        log_card = make_card("ps-card-flat", spacing=8)
+        log_card.append(make_label("BACKGROUND RGB WORKER LOG", "ps-section-title"))
         self.log_view = Gtk.TextView()
         self.log_view.set_editable(False)
         self.log_view.set_monospace(True)
         self.log_view.add_css_class("ps-log-view")
         self.log_view.set_size_request(-1, 140)
-        log_card.content.append(self.log_view)
+        log_card.append(self.log_view)
         root.append(log_card)
 
         # ---- Raw report
-        raw_card = FacetedCard("INTERFACES & RAW REPORT", accent=self._accent, simple=True, spacing=8)
-        self._faceted_cards.append(raw_card)
+        raw_card = make_card("ps-card-flat", spacing=8)
+        raw_card.append(make_label("INTERFACES & RAW REPORT", "ps-section-title"))
         self.raw_view = Gtk.TextView()
         self.raw_view.set_editable(False)
         self.raw_view.set_monospace(True)
         self.raw_view.add_css_class("ps-log-view")
         self.raw_view.set_size_request(-1, 180)
-        raw_card.content.append(self.raw_view)
+        raw_card.append(self.raw_view)
         root.append(raw_card)
 
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color
-        for card in self._faceted_cards:
-            card.set_accent(hex_color)
 
     def update_report(
         self,
@@ -81,8 +90,18 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
         doctor_text: str,
         caps: dict[str, Any],
         bg_log: str,
+        power_mgrs: list[dict[str, Any]] | None,
         error: Exception | None,
     ) -> None:
+        while (child := self.pm_flow.get_first_child()) is not None:
+            self.pm_flow.remove(child)
+        for pm in power_mgrs or []:
+            name = pm.get("name", "?")
+            state = pm.get("state", "unknown")
+            variant = "amber" if pm.get("active") else "muted" if pm.get("unknown") else "green"
+            prefix = "●" if pm.get("active") else "?" if pm.get("unknown") else "○"
+            self.pm_flow.append(make_pill(f"{prefix} {name}: {state}", variant))
+
         while (child := self.checks_box.get_first_child()) is not None:
             self.checks_box.remove(child)
 

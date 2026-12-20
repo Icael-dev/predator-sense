@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Home / Predator Overview page inspired by predator-sense2's dashboard."""
+"""Refined, airy PredatorSense Overview page with faceted hero, flat telemetry
+charts, quick profile & display brightness controls, and clean 2-column specs."""
 from __future__ import annotations
 
 import platform
 from collections import deque
-from pathlib import Path
 from typing import Any, Callable
 
 import gi
@@ -12,62 +12,49 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from app.data import POWER_LABELS, format_bytes
+from app.data import POWER_LABELS, format_bytes, set_backlight_percent
 from app.theme import accent_hex_for
 from app.widgets import (
     CircularGauge,
     FacetedCard,
     SparkChart,
+    make_card,
     make_label,
     make_pill,
     set_pill,
 )
 
 
-def _read_cpu_model() -> str:
-    try:
-        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore").splitlines():
-            if line.lower().startswith("model name"):
-                return line.split(":", 1)[1].strip()
-    except OSError:
-        pass
-    return platform.processor() or "Unknown CPU"
-
-
-def _spec_card(label: str, value: str, *, accent: str = "#00cce6") -> tuple[FacetedCard, Gtk.Label]:
-    card = FacetedCard(label, accent=accent, simple=True, spacing=4)
-    val_lbl = make_label(value, "ps-mono", wrap=True)
-    card.content.append(val_lbl)
-    return card, val_lbl
-
-
 class DashboardPage(Gtk.ScrolledWindow):
-    def __init__(self, on_set_profile: Callable[[str], None] | None):
+    def __init__(
+        self,
+        on_set_profile: Callable[[str], None] | None,
+        on_run_action: Callable[[str, Callable[[], Any]], None] | None = None,
+    ):
         super().__init__()
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.add_css_class("ps-page")
         self._on_set_profile = on_set_profile
+        self._on_run_action = on_run_action
         self._accent = "#00cce6"
-        self._cpu_hist: deque[float] = deque(maxlen=48)
-        self._temp_hist: deque[float] = deque(maxlen=48)
+        self._cpu_hist: deque[float] = deque(maxlen=60)
+        self._temp_hist: deque[float] = deque(maxlen=60)
         self._profile_buttons: dict[str, Gtk.Button] = {}
         self._known_choices: list[str] = []
-        self._faceted_cards: list[FacetedCard] = []
-
-        self._cpu_model = _read_cpu_model()
+        self._backlight_name: str | None = None
+        self._syncing_backlight = False
         self._kernel_str = f"Linux {platform.release()}"
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        root.set_margin_top(18)
-        root.set_margin_bottom(24)
-        root.set_margin_start(22)
-        root.set_margin_end(22)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        root.set_margin_top(20)
+        root.set_margin_bottom(28)
+        root.set_margin_start(24)
+        root.set_margin_end(24)
         self.set_child(root)
 
-        # ---- Hero faceted banner
-        hero = FacetedCard("PREDATORSENSE CONTROL CENTER", accent=self._accent, spacing=10)
-        self._faceted_cards.append(hero)
-        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        # ---- Focal Faceted Hero banner (signature Predator accent)
+        self.hero = FacetedCard("OVERVIEW", accent=self._accent, spacing=10)
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         title_box.set_hexpand(True)
         self.hero_title = make_label("Ready", "ps-hero-title")
@@ -79,109 +66,134 @@ class DashboardPage(Gtk.ScrolledWindow):
         title_box.append(self.hero_sub)
         top_row.append(title_box)
 
-        pills_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pills_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         pills_box.set_valign(Gtk.Align.CENTER)
         self.pill_ac = make_pill("AC: —", "muted")
-        self.pill_thermal = make_pill("THERMAL: OK", "green")
+        self.pill_thermal = make_pill("THERMAL: —", "muted")
         pills_box.append(self.pill_ac)
         pills_box.append(self.pill_thermal)
         top_row.append(pills_box)
-        hero.content.append(top_row)
-        root.append(hero)
+        self.hero.content.append(top_row)
+        root.append(self.hero)
 
-        # ---- Four segmented LED circular gauges inside FacetedCards
-        gauge_grid = Gtk.Grid(column_spacing=12, row_spacing=12)
+        # ---- Four segmented LED circular gauges in airy flat cards
+        gauge_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
         gauge_grid.set_column_homogeneous(True)
-        self.gauge_cpu = CircularGauge("CPU LOAD", "%", size=158, accent=None)
+        self.gauge_cpu = CircularGauge("CPU LOAD", "%", size=154, accent=None)
         self.gauge_temp = CircularGauge(
-            "CPU TEMP", "°C", min_val=20, max_val=105, warn_frac=0.68, crit_frac=0.82, size=158
+            "CPU TEMP", "°C", min_val=20, max_val=105, warn_frac=0.68, crit_frac=0.82, size=154
         )
-        self.gauge_gpu = CircularGauge("GPU LOAD", "%", accent="#38bdf8", size=158)
-        self.gauge_mem = CircularGauge("MEMORY", "%", accent="#a78bfa", size=158)
+        self.gauge_gpu = CircularGauge("GPU LOAD", "%", accent="#38bdf8", size=154)
+        self.gauge_mem = CircularGauge("MEMORY", "%", accent="#a78bfa", size=154)
 
-        titles = ("CPU", "THERMAL", "GPU", "MEMORY")
-        for idx, (title, gauge) in enumerate(zip(titles, (self.gauge_cpu, self.gauge_temp, self.gauge_gpu, self.gauge_mem))):
-            card = FacetedCard(title, accent=self._accent, simple=True, spacing=4)
-            self._faceted_cards.append(card)
+        for idx, gauge in enumerate((self.gauge_cpu, self.gauge_temp, self.gauge_gpu, self.gauge_mem)):
+            card = make_card("ps-card-flat", spacing=4)
             gauge.set_halign(Gtk.Align.CENTER)
             gauge.set_valign(Gtk.Align.CENTER)
-            card.content.append(gauge)
+            card.append(gauge)
             gauge_grid.attach(card, idx, 0, 1, 1)
         root.append(gauge_grid)
 
-        # ---- Live charts row
-        charts_grid = Gtk.Grid(column_spacing=12, row_spacing=12)
+        # ---- Live telemetry charts (clean flat cards)
+        charts_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
         charts_grid.set_column_homogeneous(True)
 
-        cpu_chart_card = FacetedCard("CPU UTILIZATION", accent=self._accent, spacing=6)
-        self._faceted_cards.append(cpu_chart_card)
-        self.cpu_chart = SparkChart("Total Load", accent=self._accent, unit="%", height=152)
-        cpu_chart_card.content.append(self.cpu_chart)
+        cpu_chart_card = make_card("ps-card-flat", spacing=6)
+        self.cpu_chart = SparkChart("CPU Utilization", accent=self._accent, unit="%", height=162)
+        cpu_chart_card.append(self.cpu_chart)
         charts_grid.attach(cpu_chart_card, 0, 0, 1, 1)
 
-        temp_chart_card = FacetedCard("PEAK TEMPERATURE", accent=self._accent, spacing=6)
-        self._faceted_cards.append(temp_chart_card)
-        self.temp_chart = SparkChart("Hottest Sensor", accent="#fd164c", min_val=20, max_val=105, unit="°C", height=152)
-        temp_chart_card.content.append(self.temp_chart)
+        temp_chart_card = make_card("ps-card-flat", spacing=6)
+        self.temp_chart = SparkChart("Peak Temperature", accent="#fd164c", min_val=20, max_val=105, unit="°C", height=162)
+        temp_chart_card.append(self.temp_chart)
         charts_grid.attach(temp_chart_card, 1, 0, 1, 1)
         root.append(charts_grid)
 
-        # ---- Quick Power Profile + Cooling & Battery
-        mid_grid = Gtk.Grid(column_spacing=12, row_spacing=12)
+        # ---- Quick Controls (Profile + Real Display Backlight) & Status Summary
+        mid_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
         mid_grid.set_column_homogeneous(True)
 
-        profile_card = FacetedCard("QUICK POWER PROFILE", accent=self._accent, simple=True, spacing=10)
-        self._faceted_cards.append(profile_card)
+        controls_card = make_card("ps-card-flat", spacing=12)
+        controls_card.append(make_label("QUICK CONTROLS", "ps-section-title"))
         self.profile_flow = Gtk.FlowBox()
         self.profile_flow.set_selection_mode(Gtk.SelectionMode.NONE)
         self.profile_flow.set_row_spacing(8)
         self.profile_flow.set_column_spacing(8)
         self.profile_flow.set_max_children_per_line(3)
-        profile_card.content.append(self.profile_flow)
-        mid_grid.attach(profile_card, 0, 0, 1, 1)
+        controls_card.append(self.profile_flow)
 
-        fan_card = FacetedCard("COOLING & BATTERY", accent=self._accent, simple=True, spacing=6)
-        self._faceted_cards.append(fan_card)
+        div = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        div.add_css_class("ps-divider")
+        controls_card.append(div)
+
+        self.backlight_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.backlight_lbl = make_label("Display", "ps-kv-label")
+        self.backlight_lbl.set_size_request(58, -1)
+        self.backlight_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
+        self.backlight_scale.set_hexpand(True)
+        self.backlight_scale.set_draw_value(True)
+        self.backlight_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.backlight_scale.set_digits(0)
+        self.backlight_scale.set_sensitive(False)
+        self.backlight_apply_btn = Gtk.Button(label="Set")
+        self.backlight_apply_btn.add_css_class("ps-btn-chip")
+        self.backlight_apply_btn.set_sensitive(False)
+        self.backlight_apply_btn.connect("clicked", self._on_apply_backlight)
+        self.backlight_row.append(self.backlight_lbl)
+        self.backlight_row.append(self.backlight_scale)
+        self.backlight_row.append(self.backlight_apply_btn)
+        controls_card.append(self.backlight_row)
+        mid_grid.attach(controls_card, 0, 0, 1, 1)
+
+        status_card = make_card("ps-card-flat", spacing=10)
+        status_card.append(make_label("COOLING, BATTERY & NETWORK", "ps-section-title"))
         self.fans_label = make_label("Fans: —", "ps-metric-value")
         self.battery_label = make_label("Battery: —", "ps-muted", wrap=True)
         self.net_label = make_label("Network: collecting…", "ps-muted", wrap=True)
-        fan_card.content.append(self.fans_label)
-        fan_card.content.append(self.battery_label)
-        fan_card.content.append(self.net_label)
-        mid_grid.attach(fan_card, 1, 0, 1, 1)
+        status_card.append(self.fans_label)
+        status_card.append(self.battery_label)
+        status_card.append(self.net_label)
+        mid_grid.attach(status_card, 1, 0, 1, 1)
         root.append(mid_grid)
 
-        # ---- Specifications 2-column grid (psense-1.png style)
-        root.append(make_label("SPECIFICATIONS", "ps-section-title"))
-        spec_grid = Gtk.Grid(column_spacing=12, row_spacing=12)
+        # ---- Single clean 2-column Specifications table card
+        spec_card = make_card("ps-card-flat", spacing=12)
+        spec_card.append(make_label("SYSTEM SPECIFICATIONS", "ps-section-title"))
+        spec_grid = Gtk.Grid(column_spacing=28, row_spacing=10)
         spec_grid.set_column_homogeneous(True)
-
-        c_cpu, self.spec_cpu = _spec_card("CPU", self._cpu_model, accent=self._accent)
-        c_gpu, self.spec_gpu = _spec_card("GPU", "Detecting…", accent=self._accent)
-        c_mem, self.spec_mem = _spec_card("MEMORY", "Detecting…", accent=self._accent)
-        c_stg, self.spec_storage = _spec_card("STORAGE (/)", "Detecting…", accent=self._accent)
-        c_net, self.spec_net = _spec_card("NETWORK", "Sampling…", accent=self._accent)
-        c_sys, self.spec_sys = _spec_card("SYSTEM", f"Arch Linux · {self._kernel_str}", accent=self._accent)
-
-        for card in (c_cpu, c_gpu, c_mem, c_stg, c_net, c_sys):
-            self._faceted_cards.append(card)
-
-        spec_grid.attach(c_cpu, 0, 0, 1, 1)
-        spec_grid.attach(c_gpu, 1, 0, 1, 1)
-        spec_grid.attach(c_mem, 0, 1, 1, 1)
-        spec_grid.attach(c_stg, 1, 1, 1, 1)
-        spec_grid.attach(c_net, 0, 2, 1, 1)
-        spec_grid.attach(c_sys, 1, 2, 1, 1)
-        root.append(spec_grid)
+        self._spec_values: dict[str, Gtk.Label] = {}
+        spec_defs = (
+            ("cpu", "CPU", 0, 0),
+            ("gpu", "GPU", 1, 0),
+            ("memory", "MEMORY", 0, 1),
+            ("storage", "STORAGE (/)", 1, 1),
+            ("topology", "CPU POLICY", 0, 2),
+            ("system", "SYSTEM", 1, 2),
+        )
+        for key, title, col, row in spec_defs:
+            cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            cell.append(make_label(title, "ps-kv-label"))
+            val = make_label("—", "ps-kv-value", wrap=True)
+            cell.append(val)
+            spec_grid.attach(cell, col, row, 1, 1)
+            self._spec_values[key] = val
+        spec_card.append(spec_grid)
+        root.append(spec_card)
 
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color
-        for card in self._faceted_cards:
-            card.set_accent(hex_color)
+        self.hero.set_accent(hex_color)
         self.gauge_cpu.set_accent(hex_color)
         self.gauge_temp.set_accent(hex_color)
         self.cpu_chart.accent = hex_color
         self.cpu_chart.queue_draw()
+
+    def _on_apply_backlight(self, _btn) -> None:
+        if not self._backlight_name or self._on_run_action is None:
+            return
+        name = self._backlight_name
+        pct = int(round(self.backlight_scale.get_value()))
+        self._on_run_action(f"display brightness {pct}%", lambda: set_backlight_percent(name, pct))
 
     def _sync_profile_buttons(self, choices: list[str], current: str | None) -> None:
         if choices != self._known_choices:
@@ -190,7 +202,7 @@ class DashboardPage(Gtk.ScrolledWindow):
             while (child := self.profile_flow.get_first_child()) is not None:
                 self.profile_flow.remove(child)
             if not choices:
-                self.profile_flow.append(make_label("Unavailable", "ps-muted"))
+                self.profile_flow.append(make_label("No power profiles exposed", "ps-muted"))
             for choice in choices:
                 btn = Gtk.Button(label=POWER_LABELS.get(choice, choice))
                 btn.add_css_class("ps-btn-chip")
@@ -200,10 +212,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                 self.profile_flow.append(btn)
                 self._profile_buttons[choice] = btn
         for choice, btn in self._profile_buttons.items():
-            if choice == current:
-                btn.add_css_class("active")
-            else:
-                btn.remove_css_class("active")
+            (btn.add_css_class if choice == current else btn.remove_css_class)("active")
 
     def update_snapshot(
         self,
@@ -219,13 +228,17 @@ class DashboardPage(Gtk.ScrolledWindow):
         battery = snap["battery"]
         profile = snap["profile"]
         on_ac = snap["on_ac"]
+        cpu_detail = snap.get("cpu_detail") or {}
+        backlight = snap.get("backlight")
 
         pretty_profile = POWER_LABELS.get(profile, profile) if profile else "Monitoring Only"
         self.hero_title.set_text(pretty_profile if module_ok else "Monitoring Mode")
+        epp = cpu_detail.get("epp")
+        extra = f" · EPP {epp}" if epp else ""
         self.hero_sub.set_text(
-            f"{device_name} · {metrics.get('process_count', '—')} processes"
+            f"{device_name} · {metrics.get('process_count', '—')} processes{extra}"
             if module_ok
-            else "Kernel module unavailable · showing Linux system telemetry"
+            else f"Kernel module unavailable · showing Linux telemetry{extra}"
         )
 
         if on_ac is True:
@@ -254,19 +267,18 @@ class DashboardPage(Gtk.ScrolledWindow):
 
         gpus = metrics.get("gpus", [])
         gpu_util = gpus[0].get("utilization_percent") if gpus else None
-        gpu_sub = ""
-        if gpus:
-            g0 = gpus[0]
-            gpu_sub = g0.get("driver") or g0.get("card", "")
-            gpu_lines = [
-                f"{g.get('card', 'gpu')} ({g.get('driver') or 'n/a'})"
-                + (f" · {g['frequency_mhz']:g} MHz" if g.get("frequency_mhz") is not None else "")
-                for g in gpus
-            ]
-            self.spec_gpu.set_text(" | ".join(gpu_lines))
-        else:
-            self.spec_gpu.set_text("No DRM GPU telemetry exposed")
+        gpu_sub = (gpus[0].get("driver") or gpus[0].get("card", "")) if gpus else ""
         self.gauge_gpu.set_value(gpu_util, gpu_sub)
+        if gpus:
+            self._spec_values["gpu"].set_text(
+                " | ".join(
+                    f"{g.get('card', 'gpu')} ({g.get('driver') or 'n/a'})"
+                    + (f" · {g['frequency_mhz']:g} MHz" if g.get("frequency_mhz") is not None else "")
+                    for g in gpus
+                )
+            )
+        else:
+            self._spec_values["gpu"].set_text("No DRM GPU telemetry exposed")
 
         mem = metrics.get("memory", {})
         mem_pct = mem.get("used_percent")
@@ -274,27 +286,56 @@ class DashboardPage(Gtk.ScrolledWindow):
         if mem.get("total_bytes") is not None and mem.get("available_bytes") is not None:
             used = mem["total_bytes"] - mem["available_bytes"]
             mem_sub = f"{format_bytes(used)} / {format_bytes(mem['total_bytes'])}"
-            self.spec_mem.set_text(
-                f"{format_bytes(used)} used / {format_bytes(mem['total_bytes'])} total ({mem_pct:.1f}%)"
-                if mem_pct is not None else mem_sub
+            self._spec_values["memory"].set_text(
+                f"{mem_sub} ({mem_pct:.1f}%)" if mem_pct is not None else mem_sub
             )
         else:
-            self.spec_mem.set_text("Unavailable")
+            self._spec_values["memory"].set_text("Unavailable")
         self.gauge_mem.set_value(mem_pct, mem_sub)
 
         disk = metrics.get("disk", {})
         if disk.get("total_bytes") is not None:
-            self.spec_storage.set_text(
+            self._spec_values["storage"].set_text(
                 f"{format_bytes(disk.get('used_bytes'))} / {format_bytes(disk.get('total_bytes'))}"
                 + (f" ({disk['used_percent']:.1f}%)" if disk.get("used_percent") is not None else "")
             )
         else:
-            self.spec_storage.set_text("Unavailable")
+            self._spec_values["storage"].set_text("Unavailable")
+
+        self._spec_values["cpu"].set_text(cpu_detail.get("model_name") or "Unknown CPU")
+        policy_bits = []
+        if cpu_detail.get("scaling_governor"):
+            policy_bits.append(cpu_detail["scaling_governor"])
+        if epp:
+            policy_bits.append(f"EPP: {epp}")
+        if cpu_detail.get("logical_cpus"):
+            policy_bits.append(f"{cpu_detail['logical_cpus']} threads")
+        self._spec_values["topology"].set_text(" · ".join(policy_bits) if policy_bits else "Unavailable")
+
+        uptime = metrics.get("uptime_seconds")
+        up_str = f" · up {uptime / 3600:.1f} h" if uptime is not None else ""
+        self._spec_values["system"].set_text(f"Arch Linux · {self._kernel_str}{up_str}")
 
         self.cpu_chart.set_data(self._cpu_hist, accent=self._accent)
         self.temp_chart.set_data(self._temp_hist)
 
         self._sync_profile_buttons(snap["choices"], profile)
+
+        # Real Display Backlight control via logind
+        if backlight:
+            self._backlight_name = backlight["name"]
+            self.backlight_row.set_visible(True)
+            self.backlight_scale.set_sensitive(self._on_run_action is not None)
+            self.backlight_apply_btn.set_sensitive(self._on_run_action is not None)
+            if not self._syncing_backlight:
+                self._syncing_backlight = True
+                try:
+                    self.backlight_scale.set_value(float(backlight["percent"]))
+                finally:
+                    self._syncing_backlight = False
+        else:
+            self._backlight_name = None
+            self.backlight_row.set_visible(False)
 
         if fans:
             self.fans_label.set_text(
@@ -306,7 +347,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         cap = battery.get("capacity")
         status = battery.get("status", "unavailable")
         hmode = battery.get("health_mode")
-        cap_limit = " · 80% cap ON" if str(hmode) == "1" else " · 100%" if str(hmode) == "0" else ""
+        cap_limit = " · 80% cap" if str(hmode) == "1" else " · 100%" if str(hmode) == "0" else ""
         self.battery_label.set_text(
             f"Battery: {cap}% ({status}){cap_limit}" if cap is not None else "Battery: unavailable"
         )
@@ -314,15 +355,9 @@ class DashboardPage(Gtk.ScrolledWindow):
         net = metrics.get("network", {})
         rx, tx = net.get("rx_bytes_per_second"), net.get("tx_bytes_per_second")
         if rx is not None and tx is not None:
-            rate_str = f"↓ {format_bytes(int(rx))}/s  ·  ↑ {format_bytes(int(tx))}/s"
-            self.net_label.set_text(f"Network: {rate_str}")
-            self.spec_net.set_text(rate_str)
+            self.net_label.set_text(f"Network: ↓ {format_bytes(int(rx))}/s  ·  ↑ {format_bytes(int(tx))}/s")
         else:
             self.net_label.set_text("Network: collecting sample…")
-            self.spec_net.set_text("Collecting sample…")
 
-        uptime = metrics.get("uptime_seconds")
-        up_str = f" · up {uptime / 3600:.1f} h" if uptime is not None else ""
-        self.spec_sys.set_text(f"{device_name} · {self._kernel_str}{up_str}")
         if profile:
             self.gauge_cpu.set_accent(accent_hex_for(profile))

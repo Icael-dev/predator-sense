@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Main libadwaita window styled after predator-sense2 with dynamic mode accents."""
+"""Main libadwaita window styled with a refined, airy PredatorSense layout."""
 from __future__ import annotations
 
 import threading
@@ -13,12 +13,14 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, GLib, Gtk
 
 from app.data import (
+    CpuTelemetryTracker,
     PredatorSenseClient,
     SystemMonitor,
     ThermalAlert,
     collect_capabilities,
     collect_doctor,
     collect_snapshot,
+    detect_power_managers,
     format_doctor,
     read_app_version,
     read_bg_log,
@@ -56,6 +58,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self._css_provider: Gtk.CssProvider | None = None
         self._monitor_lock = threading.Lock()
         self.monitor = SystemMonitor()
+        self.cpu_tracker = CpuTelemetryTracker()
         self.thermal_alert = ThermalAlert()
         self.connect("destroy", self._on_destroy)
 
@@ -107,7 +110,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.set_content(self.toast_overlay)
 
         split = Adw.NavigationSplitView()
-        split.set_min_sidebar_width(210)
+        split.set_min_sidebar_width(214)
         split.set_max_sidebar_width(236)
         self.toast_overlay.set_child(split)
 
@@ -115,11 +118,11 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         sidebar_box.add_css_class("ps-sidebar")
 
-        brand_pad = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        brand_pad.set_margin_top(14)
-        brand_pad.set_margin_bottom(10)
-        brand_pad.set_margin_start(14)
-        brand_pad.set_margin_end(14)
+        brand_pad = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        brand_pad.set_margin_top(18)
+        brand_pad.set_margin_bottom(14)
+        brand_pad.set_margin_start(16)
+        brand_pad.set_margin_end(16)
         brand_pad.append(make_label("PREDATOR", "ps-brand-bar"))
         brand_pad.append(make_label("CONTROL CENTER", "ps-eyebrow"))
         sidebar_box.append(brand_pad)
@@ -158,14 +161,10 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
 
         split.set_sidebar(Adw.NavigationPage.new(sidebar_box, "PredatorSense"))
 
-        # ---- Content area with predator-sense2 HeaderBar
+        # ---- Clean minimal HeaderBar (no duplicated wordmark)
         content_toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         header.add_css_class("ps-headerbar")
-
-        wordmark = make_label("PREDATOR", "ps-brand-bar")
-        wordmark.set_margin_start(10)
-        header.pack_start(wordmark)
 
         title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         title_box.set_valign(Gtk.Align.CENTER)
@@ -192,7 +191,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
             on_set_profile=(
                 (lambda p: self._run_action(f"profile {p}", lambda: self.client.set_power_profile(p)))
                 if self.client else None
-            )
+            ),
+            on_run_action=self._run_local_action,
         )
         self.page_performance = PerformancePage()
         self.page_lighting = LightingPage(self.client, self._run_action, self._toast)
@@ -240,11 +240,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         toast.set_timeout(3)
         self.toast_overlay.add_toast(toast)
 
-    def _run_action(self, title: str, operation: Callable[[], Any]) -> None:
-        if self.client is None:
-            self._toast("Hardware module not detected (monitoring only)")
-            return
-
+    def _run_local_action(self, title: str, operation: Callable[[], Any]) -> None:
+        """Run a non-kernel-module userspace action (e.g. logind display backlight)."""
         def worker() -> None:
             try:
                 res = operation()
@@ -255,6 +252,12 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
             GLib.idle_add(self._finish_action, title, res, err)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _run_action(self, title: str, operation: Callable[[], Any]) -> None:
+        if self.client is None:
+            self._toast("Hardware module not detected (monitoring only)")
+            return
+        self._run_local_action(title, operation)
 
     def _finish_action(self, title: str, res: Any, err: Exception | None) -> bool:
         if self._destroyed:
@@ -283,7 +286,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         def worker() -> None:
             try:
                 with self._monitor_lock:
-                    snap = collect_snapshot(self.client, self.monitor)
+                    snap = collect_snapshot(self.client, self.monitor, self.cpu_tracker)
                 err = None
             except Exception as exc:
                 snap = {}
@@ -325,17 +328,26 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
                 caps = collect_capabilities()
                 report_text = format_doctor(doctor)
                 bg_log = read_bg_log()
-                payload = (doctor, report_text, caps, bg_log, None)
+                power_mgrs = detect_power_managers()
+                payload = (doctor, report_text, caps, bg_log, power_mgrs, None)
             except Exception as exc:
-                payload = ({}, "", {}, "", exc)
+                payload = ({}, "", {}, "", [], exc)
             GLib.idle_add(self._apply_diagnostics, *payload)
 
         threading.Thread(target=worker, daemon=True).start()
         return True
 
-    def _apply_diagnostics(self, doctor: dict[str, Any], report_text: str,
-                           caps: dict[str, Any], bg_log: str, err: Exception | None) -> bool:
+    def _apply_diagnostics(
+        self,
+        doctor: dict[str, Any],
+        report_text: str,
+        caps: dict[str, Any],
+        bg_log: str,
+        power_mgrs: list[dict[str, Any]],
+        err: Exception | None,
+    ) -> bool:
         if self._destroyed:
             return False
-        self.page_diagnostics.update_report(doctor, report_text, caps, bg_log, err)
+        self.page_power.update_power_managers(power_mgrs)
+        self.page_diagnostics.update_report(doctor, report_text, caps, bg_log, power_mgrs, err)
         return False

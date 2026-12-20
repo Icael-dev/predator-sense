@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Battery Care page inspired by predator-sense2's faceted battery view."""
+"""Battery Care page with faceted hero gauge, extended pack telemetry
+(cycle count, battery temp, V×A fallback, thresholds), 80% cap, and calibration."""
 from __future__ import annotations
 
 from typing import Any, Callable
@@ -11,7 +12,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gtk
 
 from app.data import PredatorSenseClient, format_battery_capacity
-from app.widgets import CircularGauge, FacetedCard, make_label
+from app.widgets import CircularGauge, FacetedCard, make_card, make_label
 
 
 class BatteryPage(Gtk.ScrolledWindow):
@@ -28,24 +29,22 @@ class BatteryPage(Gtk.ScrolledWindow):
         self._run_action = run_action
         self._parent_window = parent_window
         self._accent = "#00cce6"
-        self._faceted_cards: list[FacetedCard] = []
         self._syncing = False
         self._limit_pending = False
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        root.set_margin_top(18)
-        root.set_margin_bottom(24)
-        root.set_margin_start(22)
-        root.set_margin_end(22)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        root.set_margin_top(20)
+        root.set_margin_bottom(28)
+        root.set_margin_start(24)
+        root.set_margin_end(24)
         self.set_child(root)
 
         root.append(make_label("BATTERY CARE", "ps-eyebrow"))
         root.append(make_label("Health, Charge Limit & Calibration", "ps-hero-title"))
 
-        # ---- Wide faceted panel: centered segmented LED gauge + 2-column specs table (psense-8.png)
-        hero = FacetedCard("BATTERY PACK TELEMETRY", accent=self._accent, spacing=20)
-        self._faceted_cards.append(hero)
-        hrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=28)
+        # ---- Focal Faceted Hero: LED gauge + clean 2-column specs table
+        self.hero = FacetedCard("BATTERY PACK TELEMETRY", accent=self._accent, spacing=20)
+        hrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=30)
         hrow.set_valign(Gtk.Align.CENTER)
 
         gauge_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -57,7 +56,7 @@ class BatteryPage(Gtk.ScrolledWindow):
         gauge_col.append(self.status_label)
         hrow.append(gauge_col)
 
-        specs_grid = Gtk.Grid(column_spacing=24, row_spacing=10)
+        specs_grid = Gtk.Grid(column_spacing=26, row_spacing=12)
         specs_grid.set_hexpand(True)
         specs_grid.set_valign(Gtk.Align.CENTER)
         self._spec_values: dict[str, Gtk.Label] = {}
@@ -70,25 +69,27 @@ class BatteryPage(Gtk.ScrolledWindow):
             ("design_cap", "DESIGN CAPACITY", 1, 2),
             ("health", "PACK HEALTH", 0, 3),
             ("wear", "WEAR LEVEL", 1, 3),
+            ("cycles", "CYCLE COUNT", 0, 4),
+            ("temp", "PACK TEMP", 1, 4),
         )
         for key, label, col, row in spec_defs:
             cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             cell.set_hexpand(True)
-            cell.append(make_label(label, "ps-section-title"))
-            val = make_label("—", "ps-mono", wrap=True)
+            cell.append(make_label(label, "ps-kv-label"))
+            val = make_label("—", "ps-kv-value", wrap=True)
             cell.append(val)
             specs_grid.attach(cell, col, row, 1, 1)
             self._spec_values[key] = val
         hrow.append(specs_grid)
-        hero.content.append(hrow)
-        root.append(hero)
+        self.hero.content.append(hrow)
+        root.append(self.hero)
 
-        # ---- Bottom row: Limit 80% switch + Calibrate Battery
-        bottom_grid = Gtk.Grid(column_spacing=12, row_spacing=12)
+        # ---- Bottom row: clean flat cards for Limit 80% & Calibration
+        bottom_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
         bottom_grid.set_column_homogeneous(True)
 
-        limit_card = FacetedCard("80% CHARGE LIMIT", accent=self._accent, simple=True, spacing=8)
-        self._faceted_cards.append(limit_card)
+        limit_card = make_card("ps-card-flat", spacing=10)
+        limit_card.append(make_label("80% CHARGE LIMIT", "ps-section-title"))
         lrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         ltxt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         ltxt.set_hexpand(True)
@@ -102,13 +103,15 @@ class BatteryPage(Gtk.ScrolledWindow):
         self.limit_switch.connect("notify::active", self._on_limit_toggled)
         lrow.append(ltxt)
         lrow.append(self.limit_switch)
-        limit_card.content.append(lrow)
+        limit_card.append(lrow)
+        self.thresh_label = make_label("Thresholds: —", "ps-muted")
+        limit_card.append(self.thresh_label)
         bottom_grid.attach(limit_card, 0, 0, 1, 1)
 
-        calib_card = FacetedCard("BATTERY CALIBRATION", accent=self._accent, simple=True, spacing=10)
-        self._faceted_cards.append(calib_card)
+        calib_card = make_card("ps-card-flat", spacing=10)
+        calib_card.append(make_label("BATTERY CALIBRATION", "ps-section-title"))
         self.calib_status = make_label("State: unavailable", "ps-muted", wrap=True)
-        calib_card.content.append(self.calib_status)
+        calib_card.append(self.calib_status)
         crow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.calib_start_btn = Gtk.Button(label="Calibrate Battery")
         self.calib_start_btn.add_css_class("ps-btn-danger")
@@ -124,14 +127,13 @@ class BatteryPage(Gtk.ScrolledWindow):
         )
         crow.append(self.calib_start_btn)
         crow.append(self.calib_stop_btn)
-        calib_card.content.append(crow)
+        calib_card.append(crow)
         bottom_grid.attach(calib_card, 1, 0, 1, 1)
         root.append(bottom_grid)
 
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color
-        for card in self._faceted_cards:
-            card.set_accent(hex_color)
+        self.hero.set_accent(hex_color)
 
     def clear_pending(self) -> None:
         self._limit_pending = False
@@ -184,13 +186,13 @@ class BatteryPage(Gtk.ScrolledWindow):
         self._spec_values["model"].set_text(model)
         self._spec_values["technology"].set_text(str(bat.get("technology") or "—"))
 
-        volt = "—"
+        volt_v: float | None = None
         if bat.get("voltage_now"):
             try:
-                volt = f"{int(bat['voltage_now']) / 1_000_000:.2f} V"
+                volt_v = int(bat["voltage_now"]) / 1_000_000.0
             except ValueError:
                 pass
-        self._spec_values["voltage"].set_text(volt)
+        self._spec_values["voltage"].set_text(f"{volt_v:.2f} V" if volt_v is not None else "—")
 
         pwr = "—"
         if bat.get("power_now"):
@@ -200,7 +202,11 @@ class BatteryPage(Gtk.ScrolledWindow):
                 pass
         elif bat.get("current_now"):
             try:
-                pwr = f"{int(bat['current_now']) / 1_000_000:.2f} A"
+                amps = int(bat["current_now"]) / 1_000_000.0
+                if volt_v is not None:
+                    pwr = f"{volt_v * amps:.2f} W ({amps:.2f} A)"
+                else:
+                    pwr = f"{amps:.2f} A"
             except ValueError:
                 pass
         self._spec_values["power"].set_text(pwr)
@@ -214,6 +220,20 @@ class BatteryPage(Gtk.ScrolledWindow):
         else:
             self._spec_values["health"].set_text("—")
             self._spec_values["wear"].set_text("—")
+
+        cc = bat.get("cycle_count")
+        self._spec_values["cycles"].set_text(str(cc) if cc is not None else "—")
+        tc = bat.get("temp_c")
+        self._spec_values["temp"].set_text(f"{tc:.1f} °C" if tc is not None else "—")
+
+        tbits = []
+        if bat.get("charge_start_threshold") is not None:
+            tbits.append(f"start {bat['charge_start_threshold']}%")
+        if thresh is not None:
+            tbits.append(f"end {thresh}%")
+        if bat.get("charge_behaviour"):
+            tbits.append(str(bat["charge_behaviour"]))
+        self.thresh_label.set_text(" · ".join(tbits) if tbits else "Thresholds: not exposed")
 
         hmode = bat.get("health_mode")
         if not self._limit_pending:

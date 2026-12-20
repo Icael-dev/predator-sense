@@ -60,6 +60,127 @@ class AppDataTests(unittest.TestCase):
         self.assertEqual(snap["temps"], {})
         self.assertEqual(snap["choices"], [])
         self.assertFalse(snap["lightbar_present"])
+        self.assertIn("backlight", snap)
+        self.assertEqual(snap["cpu_detail"], {})
+
+    def test_parse_cpu_list(self):
+        self.assertEqual(app_data.parse_cpu_list("0-3,5,7-8"), (0, 1, 2, 3, 5, 7, 8))
+        self.assertEqual(app_data.parse_cpu_list(""), ())
+        self.assertEqual(app_data.parse_cpu_list("invalid"), ())
+
+    def test_cpu_telemetry_tracker_hybrid_and_epp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = root / "proc"
+            sysr = root / "sys"
+            proc.mkdir()
+            (sysr / "devices/cpu_core").mkdir(parents=True)
+            (sysr / "devices/cpu_atom").mkdir(parents=True)
+            (sysr / "devices/cpu_core/cpus").write_text("0-1\n")
+            (sysr / "devices/cpu_atom/cpus").write_text("2\n")
+            (proc / "cpuinfo").write_text("model name\t: Test Hybrid CPU\n")
+            for idx in (0, 1, 2):
+                cdir = sysr / f"devices/system/cpu/cpu{idx}"
+                (cdir / "topology").mkdir(parents=True)
+                (cdir / "cpufreq").mkdir(parents=True)
+                (cdir / "topology/physical_package_id").write_text("0\n")
+                (cdir / "topology/core_id").write_text(f"{idx}\n")
+                (cdir / "cpufreq/scaling_cur_freq").write_text("2400000\n")
+            p0 = sysr / "devices/system/cpu/cpufreq/policy0"
+            p0.mkdir(parents=True)
+            (p0 / "scaling_driver").write_text("intel_pstate\n")
+            (p0 / "scaling_governor").write_text("powersave\n")
+            (p0 / "energy_performance_preference").write_text("balance_performance\n")
+            (p0 / "energy_performance_available_preferences").write_text("performance balance_performance power\n")
+
+            (proc / "stat").write_text(
+                "cpu  100 0 100 800 0 0 0 0\n"
+                "cpu0 50 0 50 400 0 0 0 0\n"
+                "cpu1 25 0 25 450 0 0 0 0\n"
+                "cpu2 10 0 10 480 0 0 0 0\n"
+            )
+            tracker = app_data.CpuTelemetryTracker(proc_root=proc, sys_root=sysr)
+            first = tracker.read()
+            self.assertEqual(first["model_name"], "Test Hybrid CPU")
+            self.assertTrue(first["is_hybrid"])
+            self.assertEqual(first["p_cores"], (0, 1))
+            self.assertEqual(first["e_cores"], (2,))
+            self.assertEqual(first["epp"], "balance_performance")
+            self.assertEqual(first["per_core_usage"], ())
+
+            (proc / "stat").write_text(
+                "cpu  200 0 200 1000 0 0 0 0\n"
+                "cpu0 100 0 100 400 0 0 0 0\n"
+                "cpu1 50 0 50 500 0 0 0 0\n"
+                "cpu2 20 0 20 560 0 0 0 0\n"
+            )
+            second = tracker.read()
+            self.assertEqual(len(second["per_core_usage"]), 3)
+            self.assertAlmostEqual(second["per_core_usage"][0], 100.0)
+            self.assertEqual(second["avg_freq_mhz"], 2400.0)
+
+    def test_read_and_set_backlight(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "intel_backlight"
+            fw = root / "nvidia_wmi_ec_backlight"
+            raw.mkdir()
+            fw.mkdir()
+            (raw / "type").write_text("raw\n")
+            (raw / "max_brightness").write_text("100\n")
+            (raw / "brightness").write_text("50\n")
+            (fw / "type").write_text("firmware\n")
+            (fw / "max_brightness").write_text("200\n")
+            (fw / "actual_brightness").write_text("100\n")
+
+            info = app_data.read_backlight_info(root)
+            self.assertEqual(info["name"], "nvidia_wmi_ec_backlight")
+            self.assertEqual(info["percent"], 50)
+
+            bad = app_data.set_backlight_percent("../escape", 50, sys_root=root)
+            self.assertNotEqual(bad.returncode, 0)
+
+            called = {}
+            def fake_run(cmd, **_kw):
+                called["cmd"] = cmd
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with mock.patch("shutil.which", return_value="/usr/bin/busctl"):
+                res = app_data.set_backlight_percent("nvidia_wmi_ec_backlight", 75, sys_root=root, runner=fake_run)
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(called["cmd"][-1], "150")
+
+    def test_detect_power_managers_fail_closed(self):
+        states = {
+            "power-profiles-daemon.service": "active",
+            "tuned.service": "inactive",
+            "auto-cpufreq.service": "not-found",
+            "system76-power.service": "failed",
+            "tlp.service": "",
+        }
+        pms = app_data.detect_power_managers(state_query=lambda u: states.get(u, "unknown"))
+        by_name = {p["name"]: p for p in pms}
+        self.assertTrue(by_name["power-profiles-daemon"]["active"])
+        self.assertFalse(by_name["tuned"]["active"])
+        self.assertFalse(by_name["tuned"]["unknown"])
+        self.assertTrue(by_name["system76-power"]["unknown"])
+        self.assertTrue(by_name["tlp"]["unknown"])
+
+    def test_read_battery_extras(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bat = Path(tmp) / "BAT1"
+            bat.mkdir()
+            (bat / "cycle_count").write_text("42\n")
+            (bat / "temp").write_text("315\n")
+            (bat / "charge_control_start_threshold").write_text("40\n")
+            (bat / "charge_behaviour").write_text("[auto] inhibit-charge\n")
+            extras = app_data.read_battery_extras(str(bat))
+            self.assertEqual(extras["cycle_count"], 42)
+            self.assertAlmostEqual(extras["temp_c"], 31.5)
+            self.assertEqual(extras["charge_start_threshold"], 40)
+            self.assertIn("auto", extras["charge_behaviour"])
 
 
 if __name__ == "__main__":
