@@ -288,6 +288,7 @@ static int predatorsense_battery_probe(struct wmi_device *wdev, const void *ctx)
 	return 0;
 
 out_free:
+	mutex_destroy(&bat->lock);
 	kfree(bat);
 	return err;
 }
@@ -300,6 +301,7 @@ static void predatorsense_battery_remove(struct wmi_device *wdev)
 		return;
 	device_unregister(bat->class_dev);
 	the_battery = NULL;
+	mutex_destroy(&bat->lock);
 	kfree(bat);
 }
 

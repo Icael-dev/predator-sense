@@ -17,8 +17,8 @@ PWD  := $(shell pwd)
 # rejects outright. When the kernel config says CONFIG_CC_IS_CLANG=y we
 # switch the whole build to LLVM=1 so the module is compiled with the
 # same toolchain. Override explicitly with `make LLVM=0` (or LLVM=1).
-LLVM ?= $(if $(shell grep -sx 'CONFIG_CC_IS_CLANG=y' $(KDIR)/.config),1,)
-KBUILD_LLVM := $(if $(LLVM),LLVM=$(LLVM),)
+LLVM ?= $(if $(shell grep -sx 'CONFIG_CC_IS_CLANG=y' $(KDIR)/.config 2>/dev/null),1,)
+KBUILD_LLVM := $(if $(filter-out 0,$(LLVM)),LLVM=$(LLVM),)
 
 all:
 	$(MAKE) -C $(KDIR) M=$(PWD) $(KBUILD_LLVM) modules

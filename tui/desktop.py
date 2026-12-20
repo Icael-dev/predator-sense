@@ -26,7 +26,6 @@ try:
 except (ImportError, ValueError) as error:
     sys.stderr.write(
         f"Missing GTK 4 Python bindings for the desktop interface: {error}\n"
-        "  Fedora: sudo dnf install gtk4 python3-gobject\n"
         "  Arch:   sudo pacman -S gtk4 python-gobject\n"
     )
     raise SystemExit(1)

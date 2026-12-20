@@ -1,21 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # Top-level make for the userspace half of predatorsense.
-# The kernel module has its own Makefile under kernel/; the OS-aware
+# The kernel module has its own Makefile under kernel/; the Arch Linux
 # kernel-module installer lives in ./install.sh (repo root).
 #
 # Targets:
 #   make install         install CLI + udev rule + systemd unit + modules-load
 #   make uninstall       reverse the above
-#   make module-install  detect OS + build/sign/install the kernel module
-#                        (Fedora -> kernel-install hook, Arch/CachyOS -> manual)
-#   make hook-install    force the Fedora kernel-install hook routine
-#   make manual-install  force a one-shot build for the current kernel
+#   make module-install  build/sign/install the kernel module for the current kernel
+#   make manual-install  alias for module-install
 #   make help            show this
 #
 # Install root knobs (defaults match /usr/local hierarchy):
 #   PREFIX=/usr/local           (--> $PREFIX/bin, $PREFIX/share/predatorsense)
-#   DESTDIR=                    (for staged installs; rpm/deb packaging)
+#   DESTDIR=                    (for staged installs; packaging)
 #   UDEVDIR=/etc/udev/rules.d
 #   SYSTEMD_USER_DIR=/etc/systemd/user
 #   MODULES_LOAD_DIR=/etc/modules-load.d
@@ -54,27 +52,24 @@ D  := \033[2m
 N  := \033[0m
 endif
 
-.PHONY: all install uninstall purge help module-install manual-install hook-install
+.PHONY: all install uninstall purge help module-install manual-install
 
 all: help
 
 help:
 	@printf '$(B)predatorsense -- install targets$(N)\n\n'
 	@printf '$(B)Install:$(N)\n'
-	@printf '  $(G)sudo make module-install$(N)   [recommended] detect the OS and run the right\n'
-	@printf '                            routine: Fedora -> kernel-install hook (auto-rebuild\n'
-	@printf '                            on every kernel upgrade); Arch/CachyOS -> build for\n'
-	@printf '                            the current kernel. Unsigned by default.\n'
-	@printf '  $(G)sudo make hook-install$(N)     Force the Fedora kernel-install hook routine.\n'
-	@printf '  $(G)sudo make manual-install$(N)   Force a one-shot build for the current kernel.\n'
-	@printf '                            Re-run after each kernel upgrade.\n'
+	@printf '  $(G)sudo make module-install$(N)   [recommended] build and install the kernel module\n'
+	@printf '                            for the current Arch kernel. Unsigned by default.\n'
+	@printf '  $(G)sudo make manual-install$(N)   Alias for module-install (one-shot build for\n'
+	@printf '                            the current kernel). Re-run after each kernel upgrade.\n'
 	@printf '  $(D)... add $(B)SECUREBOOT=1$(N)$(D) to any of the above to sign the module for\n'
-	@printf '      Secure Boot (auto-detects an sbctl/MOK/akmods key).$(N)\n'
+	@printf '      Secure Boot (auto-detects an sbctl key, or pass explicit keys to install.sh).$(N)\n'
 	@printf '  $(G)sudo make install$(N)          Userspace only (CLI / assets / udev / systemd /\n'
 	@printf '                            modules-load.d). Doesn'\''t build the kernel module.\n'
 	@printf '                            All *-install targets above include this.\n\n'
 	@printf '$(B)Uninstall:$(N)\n'
-	@printf '  $(G)sudo make uninstall$(N)        Remove EVERYTHING (kmod, RPM, userspace,\n'
+	@printf '  $(G)sudo make uninstall$(N)        Remove EVERYTHING (kmod, userspace,\n'
 	@printf '                            modules-load.d, systemd unit + its enable). Leaves\n'
 	@printf '                            per-user data under ~/.config/predatorsense/ alone.\n'
 	@printf '  $(G)sudo make purge$(N)            Like uninstall + nuke ~/.config/predatorsense/\n'
@@ -152,46 +147,41 @@ uninstall:
 	    if [ -n "$$UID_" ] && [ -S "/run/user/$$UID_/bus" ]; then \
 	        printf '$(G)==>$(N) Stopping + disabling user units for %s\n' "$$SUDO_USER"; \
 	        sudo -u "$$SUDO_USER" XDG_RUNTIME_DIR="/run/user/$$UID_" \
+	            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$$UID_/bus" \
 	            systemctl --user disable --now predatorsense-restore 2>/dev/null || true; \
 	        sudo -u "$$SUDO_USER" XDG_RUNTIME_DIR="/run/user/$$UID_" \
+	            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$$UID_/bus" \
 	            systemctl --user disable --now predatorsense-powerwatch 2>/dev/null || true; \
 	    fi; \
 	    if [ -n "$$HOME_" ]; then \
 	        rm -f "$$HOME_/.config/systemd/user/default.target.wants/predatorsense-restore.service"; \
 	        rm -f "$$HOME_/.config/systemd/user/default.target.wants/predatorsense-powerwatch.service"; \
-	        if [ -f "$$HOME_/.cache/predatorsense/background.pid" ]; then \
-	            printf '$(G)==>$(N) Killing background worker\n'; \
-	            kill "$$(cat $$HOME_/.cache/predatorsense/background.pid)" 2>/dev/null || true; \
-	            rm -f "$$HOME_/.cache/predatorsense/background.pid"; \
+	        PIDFILE="$$HOME_/.cache/predatorsense/background.pid"; \
+	        if [ -f "$$PIDFILE" ] && [ ! -L "$$PIDFILE" ]; then \
+	            PID=$$(head -n 1 "$$PIDFILE" 2>/dev/null | tr -d '[:space:]'); \
+	            case "$$PID" in \
+	                ''|*[!0-9]*) ;; \
+	                *) \
+	                    if [ -r "/proc/$$PID/cmdline" ] && \
+	                       tr '\0' ' ' < "/proc/$$PID/cmdline" 2>/dev/null | grep -q '_run-loop'; then \
+	                        printf '$(G)==>$(N) Killing background worker\n'; \
+	                        sudo -u "$$SUDO_USER" kill "$$PID" 2>/dev/null || true; \
+	                    fi ;; \
+	            esac; \
+	            rm -f "$$PIDFILE"; \
 	        fi; \
 	    fi; \
 	fi
-	@# rmmod the kernel module if loaded.
-	@if lsmod 2>/dev/null | grep -q '^predatorsense'; then \
+	@# rmmod the kernel module if loaded (skip during DESTDIR staged uninstall).
+	@if [ -z "$(DESTDIR)" ] && grep -sq '^predatorsense ' /proc/modules; then \
 	    printf '$(G)==>$(N) Removing kernel module\n'; \
-	    rmmod predatorsense 2>/dev/null || rmmod predatorsense 2>/dev/null || true; \
+	    rmmod predatorsense 2>/dev/null || true; \
 	fi
-	@# dnf-remove the kmod RPM and the akmod-* metapackage (if any), and
-	@# clear the staged SRPM so akmods.service won't try to rebuild later.
-	@if rpm -q kmod-predatorsense >/dev/null 2>&1 || \
-	    rpm -qa 2>/dev/null | grep -q '^kmod-predatorsense-'; then \
-	    printf '$(G)==>$(N) Removing kmod RPM(s)\n'; \
-	    dnf remove -y akmod-predatorsense 'kmod-predatorsense*' 2>/dev/null || \
-	        rpm -e --nodeps $$(rpm -qa 2>/dev/null | grep '^kmod-predatorsense\|^akmod-predatorsense') 2>/dev/null || true; \
+	@# Drop installed .ko under /lib/modules/*/extra/predatorsense.
+	@if [ -z "$(DESTDIR)" ]; then \
+	    find /lib/modules -maxdepth 3 -type d -name predatorsense -path '*/extra/predatorsense' \
+	        -exec rm -rf {} + 2>/dev/null || true; \
 	fi
-	@rm -f /usr/src/akmods/predatorsense-kmod-*.src.rpm 2>/dev/null
-	@# Tear down the kernel-install hook + staged sources (hook-install path).
-	@if [ -e /etc/kernel/install.d/99-predatorsense.install ]; then \
-	    printf '$(G)==>$(N) Removing /etc/kernel/install.d/99-predatorsense.install\n'; \
-	    rm -f /etc/kernel/install.d/99-predatorsense.install; \
-	fi
-	@if [ -d /usr/src/predatorsense ]; then \
-	    printf '$(G)==>$(N) Removing /usr/src/predatorsense\n'; \
-	    rm -rf /usr/src/predatorsense; \
-	fi
-	@# Drop kernel-install-installed .ko under /lib/modules/*/extra/predatorsense.
-	@find /lib/modules -maxdepth 3 -type d -name predatorsense -path '*/extra/predatorsense' \
-	    -exec rm -rf {} + 2>/dev/null || true
 	@# Remove userspace files.
 	@printf '$(G)==>$(N) Removing $(DESTDIR)$(BINDIR)/predatorsense\n'
 	@rm -f  $(DESTDIR)$(BINDIR)/predatorsense
@@ -213,30 +203,25 @@ uninstall:
 	@printf '$(G)==>$(N) Removing TUI launcher + files\n'
 	@rm -f  $(DESTDIR)$(BINDIR)/predatorsense-tui
 	@rm -rf $(DESTDIR)$(SHAREDIR)/tui
-	@udevadm control --reload 2>/dev/null || true
+	@if [ -z "$(DESTDIR)" ]; then \
+	    udevadm control --reload 2>/dev/null || true; \
+	fi
 	@printf '\n$(B)Uninstalled.$(N)\n'
 	@printf '  $(D)Per-user data left alone: ~/.config/predatorsense/ (profiles,$(N)\n'
 	@printf '  $(D)keymap, custom designs/animations) and ~/.cache/predatorsense/.$(N)\n'
-	@printf '  $(D)akmods signing keys at /etc/pki/akmods/ left in place.$(N)\n'
+	@printf '  $(D)sbctl signing keys at /var/lib/sbctl/ left in place.$(N)\n'
 
 # Signing is off by default (non-SecureBoot). Pass SECUREBOOT=1 to sign:
 #   sudo make module-install SECUREBOOT=1
 SECUREBOOT       ?=
-SB_FLAG          := $(if $(SECUREBOOT),--secureboot,)
+SB_FLAG          := $(if $(filter-out 0,$(SECUREBOOT)),--secureboot,)
 
 module-install: install
 	@if [ "$$EUID" -ne 0 ]; then \
 	    echo "module-install must be run as root (sudo make module-install)"; \
 	    exit 1; \
 	fi
-	PREDATORSENSE_SKIP_USERSPACE=1 ./install.sh --auto $(SB_FLAG)
-
-hook-install: install
-	@if [ "$$EUID" -ne 0 ]; then \
-	    echo "hook-install must be run as root (sudo make hook-install)"; \
-	    exit 1; \
-	fi
-	PREDATORSENSE_SKIP_USERSPACE=1 ./install.sh --hook $(SB_FLAG)
+	PREDATORSENSE_SKIP_USERSPACE=1 ./install.sh --manual $(SB_FLAG)
 
 manual-install: install
 	@if [ "$$EUID" -ne 0 ]; then \

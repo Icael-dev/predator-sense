@@ -17,15 +17,15 @@
 # means a manual re-trigger (without -c add) still re-applies the perms.
 
 ACTION=="add|change", SUBSYSTEM=="predatorsense", \
-    RUN+="/bin/sh -c '\
-        cd /sys$env{DEVPATH} 2>/dev/null && \
+    RUN+="/bin/sh -c 'if cd -- \"$$1\" 2>/dev/null; then \
         chgrp predatorsense mode color brightness effect_id apply frame \
             speed direction set modes \
             health_mode calibration_mode charge_control_end_threshold \
             lcd_overdrive boot_sound \
             2>/dev/null; \
         chmod g+w mode color brightness effect_id apply frame \
-            speed direction set modes \
+            speed direction set \
             health_mode calibration_mode charge_control_end_threshold \
             lcd_overdrive boot_sound \
-            2>/dev/null'"
+            2>/dev/null; \
+    fi' sh /sys$env{DEVPATH}"

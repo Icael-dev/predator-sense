@@ -11,8 +11,8 @@ Currently shipping:
   PredatorSense-style sidebar, dashboard cards, read-only monitoring,
   keyboard/lightbar controls, power profiles, battery status and diagnostics.
   Hardware changes are sent through the existing CLI and require an explicit
-  button press. Install GTK support with `sudo dnf install gtk4 python3-gobject`
-  on Fedora or `sudo pacman -S gtk4 python-gobject` on Arch/CachyOS.
+  button press. Install GTK support with `sudo pacman -S gtk4 python-gobject`
+  on Arch/CachyOS.
 - **`predatorsense tui`** — Textual terminal UI with a live keyboard
   preview, controls, effects, designs, animations, profiles, per-key
   painting, plus system/power/battery/thermal/lightbar/unified tabs. The
@@ -22,11 +22,10 @@ Currently shipping:
 
 ## Install
 
-The TUI is installed by `sudo make module-install` (or `hook-install` /
-`manual-install`) alongside the CLI. Manual:
+The TUI is installed by `sudo make module-install` (or `manual-install`)
+alongside the CLI. Manual:
 
 ```bash
-sudo dnf install python3-textual            # Fedora
 sudo pacman -S python-textual               # Arch / CachyOS
 # or: pip install --user textual
 

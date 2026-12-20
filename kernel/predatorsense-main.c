@@ -17,6 +17,7 @@
 #include <linux/slab.h>
 #include <linux/mutex.h>
 #include <linux/idr.h>
+#include <linux/ctype.h>
 #include <linux/version.h>
 
 #include "predatorsense.h"
@@ -56,6 +57,44 @@ struct predatorsense_kbd {
  */
 struct class *predatorsense_class;
 static DEFINE_IDA(predatorsense_ida);
+static bool battery_registered;
+static bool gaming_registered;
+
+static int hex_nibble(char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
+int predatorsense_parse_hex_rgb(const char *buf, size_t count,
+				u8 *r, u8 *g, u8 *b)
+{
+	size_t i = 0;
+	size_t end = count;
+	int d[6];
+	int j;
+
+	while (end > 0 && isspace((unsigned char)buf[end - 1]))
+		end--;
+	if (i < end && buf[i] == '#')
+		i++;
+	if (end - i != 6)
+		return -EINVAL;
+	for (j = 0; j < 6; j++) {
+		d[j] = hex_nibble(buf[i + j]);
+		if (d[j] < 0)
+			return -EINVAL;
+	}
+	*r = (u8)((d[0] << 4) | d[1]);
+	*g = (u8)((d[2] << 4) | d[3]);
+	*b = (u8)((d[4] << 4) | d[5]);
+	return 0;
+}
 
 static const char * const predatorsense_mode_names[PMODE__COUNT] = {
 	[PMODE_OFF]       = "off",
@@ -103,10 +142,10 @@ static int predatorsense_send_cmd(struct predatorsense_kbd *kbd, u8 op,
 
 	ret = hid_hw_raw_request(kbd->hdev, 0, b, PREDATORSENSE_CMD_BUF_LEN,
 				 HID_FEATURE_REPORT, HID_REQ_SET_REPORT);
-	if (ret < 0) {
-		hid_warn(kbd->hdev, "SET_REPORT(op=0x%02x) failed: %d\n",
-			 op, ret);
-		return ret;
+	if (ret != PREDATORSENSE_CMD_BUF_LEN) {
+		hid_warn(kbd->hdev, "SET_REPORT(op=0x%02x) failed: %d (expected %d)\n",
+			 op, ret, PREDATORSENSE_CMD_BUF_LEN);
+		return ret < 0 ? ret : -EIO;
 	}
 	return 0;
 }
@@ -133,9 +172,10 @@ static int predatorsense_send_frame(struct predatorsense_kbd *kbd)
 	}
 
 	ret = hid_hw_output_report(kbd->hdev, b, PREDATORSENSE_FRAME_BUF_LEN);
-	if (ret < 0) {
-		hid_warn(kbd->hdev, "output_report(frame) failed: %d\n", ret);
-		return ret;
+	if (ret != PREDATORSENSE_FRAME_BUF_LEN) {
+		hid_warn(kbd->hdev, "output_report(frame) failed: %d (expected %d)\n",
+			 ret, PREDATORSENSE_FRAME_BUF_LEN);
+		return ret < 0 ? ret : -EIO;
 	}
 	return 0;
 }
@@ -227,26 +267,22 @@ static ssize_t mode_show(struct device *dev, struct device_attribute *attr,
 			 char *buf)
 {
 	struct predatorsense_kbd *kbd = dev_get_drvdata(dev);
+	enum predatorsense_mode mode;
 
-	return sysfs_emit(buf, "%s\n", predatorsense_mode_names[kbd->mode]);
+	mutex_lock(&kbd->lock);
+	mode = kbd->mode;
+	mutex_unlock(&kbd->lock);
+	return sysfs_emit(buf, "%s\n", predatorsense_mode_names[mode]);
 }
 
 static ssize_t mode_store(struct device *dev, struct device_attribute *attr,
 			  const char *buf, size_t count)
 {
 	struct predatorsense_kbd *kbd = dev_get_drvdata(dev);
-	char name[16];
-	size_t n;
 	int i;
 
-	n = strscpy(name, buf, sizeof(name));
-	if (n == -E2BIG)
-		return -EINVAL;
-	if (n > 0 && name[n - 1] == '\n')
-		name[n - 1] = '\0';
-
 	for (i = 0; i < PMODE__COUNT; i++) {
-		if (strcmp(name, predatorsense_mode_names[i]) == 0) {
+		if (sysfs_streq(buf, predatorsense_mode_names[i])) {
 			mutex_lock(&kbd->lock);
 			kbd->mode = i;
 			mutex_unlock(&kbd->lock);
@@ -261,23 +297,26 @@ static ssize_t color_show(struct device *dev, struct device_attribute *attr,
 			  char *buf)
 {
 	struct predatorsense_kbd *kbd = dev_get_drvdata(dev);
+	u8 r, g, b;
 
-	return sysfs_emit(buf, "#%02x%02x%02x\n", kbd->r, kbd->g, kbd->b);
+	mutex_lock(&kbd->lock);
+	r = kbd->r;
+	g = kbd->g;
+	b = kbd->b;
+	mutex_unlock(&kbd->lock);
+	return sysfs_emit(buf, "#%02x%02x%02x\n", r, g, b);
 }
 
 static ssize_t color_store(struct device *dev, struct device_attribute *attr,
 			   const char *buf, size_t count)
 {
 	struct predatorsense_kbd *kbd = dev_get_drvdata(dev);
-	unsigned int r, g, b;
-	const char *p = buf;
+	u8 r, g, b;
+	int ret;
 
-	if (*p == '#')
-		p++;
-	if (sscanf(p, "%2x%2x%2x", &r, &g, &b) != 3)
-		return -EINVAL;
-	if (r > 0xFF || g > 0xFF || b > 0xFF)
-		return -ERANGE;
+	ret = predatorsense_parse_hex_rgb(buf, count, &r, &g, &b);
+	if (ret)
+		return ret;
 
 	mutex_lock(&kbd->lock);
 	kbd->r = r;
@@ -292,8 +331,12 @@ static ssize_t brightness_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
 	struct predatorsense_kbd *kbd = dev_get_drvdata(dev);
+	u8 brightness;
 
-	return sysfs_emit(buf, "%u\n", kbd->brightness);
+	mutex_lock(&kbd->lock);
+	brightness = kbd->brightness;
+	mutex_unlock(&kbd->lock);
+	return sysfs_emit(buf, "%u\n", brightness);
 }
 
 static ssize_t brightness_store(struct device *dev,
@@ -321,8 +364,12 @@ static ssize_t effect_id_show(struct device *dev,
 			      struct device_attribute *attr, char *buf)
 {
 	struct predatorsense_kbd *kbd = dev_get_drvdata(dev);
+	u8 effect_id;
 
-	return sysfs_emit(buf, "%u\n", kbd->effect_id_override);
+	mutex_lock(&kbd->lock);
+	effect_id = kbd->effect_id_override;
+	mutex_unlock(&kbd->lock);
+	return sysfs_emit(buf, "%u\n", effect_id);
 }
 
 static ssize_t effect_id_store(struct device *dev,
@@ -373,9 +420,11 @@ static ssize_t frame_read(struct file *fp, struct kobject *kobj,
 	struct device *dev = kobj_to_dev(kobj);
 	struct predatorsense_kbd *kbd = dev_get_drvdata(dev);
 
+	if (off < 0)
+		return -EINVAL;
 	if (off >= sizeof(kbd->frame))
 		return 0;
-	if (off + count > sizeof(kbd->frame))
+	if (count > sizeof(kbd->frame) - off)
 		count = sizeof(kbd->frame) - off;
 
 	mutex_lock(&kbd->lock);
@@ -391,7 +440,9 @@ static ssize_t frame_write(struct file *fp, struct kobject *kobj,
 	struct device *dev = kobj_to_dev(kobj);
 	struct predatorsense_kbd *kbd = dev_get_drvdata(dev);
 
-	if (off + count > sizeof(kbd->frame))
+	if (off < 0)
+		return -EINVAL;
+	if (off >= sizeof(kbd->frame) || count > sizeof(kbd->frame) - off)
 		return -EFBIG;
 
 	mutex_lock(&kbd->lock);
@@ -640,6 +691,8 @@ static int __init predatorsense_init(void)
 		 */
 		pr_warn("predatorsense: battery half failed (%d); keyboard still up\n",
 			ret);
+	} else {
+		battery_registered = true;
 	}
 	ret = predatorsense_gaming_init();
 	if (ret) {
@@ -649,16 +702,22 @@ static int __init predatorsense_init(void)
 		 */
 		pr_warn("predatorsense: gaming half failed (%d); continuing\n",
 			ret);
+	} else {
+		gaming_registered = true;
 	}
 	return 0;
 }
 
 static void __exit predatorsense_exit(void)
 {
-	predatorsense_gaming_exit();
-	predatorsense_battery_exit();
+	if (gaming_registered)
+		predatorsense_gaming_exit();
+	if (battery_registered)
+		predatorsense_battery_exit();
 	hid_unregister_driver(&predatorsense_driver);
+	ida_destroy(&predatorsense_ida);
 	class_destroy(predatorsense_class);
+	predatorsense_class = NULL;
 }
 
 module_init(predatorsense_init);

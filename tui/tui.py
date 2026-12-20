@@ -45,7 +45,7 @@ try:
 except ImportError as e:
     sys.stderr.write(
         f"Missing dependency for the TUI: {e}\n"
-        f"  Fedora:    sudo dnf install python3-textual\n"
+        f"  Arch:      sudo pacman -S python-textual\n"
         f"  pip:       pip install --user textual\n"
     )
     sys.exit(1)

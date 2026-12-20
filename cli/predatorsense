@@ -18,16 +18,22 @@ group (udev rule -- see Phase 4).
 from __future__ import annotations
 
 import argparse
+import ast
 import binascii
+import contextlib
+import fcntl
 import glob
 import datetime
 import json
 import os
+import pwd
 import re
 import select
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Iterable
@@ -72,24 +78,136 @@ def _real_home() -> Path:
     return Path(os.path.expanduser("~"))
 
 
-def _chown_to_invoker(path: Path) -> None:
-    """If running as root via sudo, hand ownership of `path` to the
-    invoking user. No-op for pure root or non-root.
-    """
+def _invoker_ids() -> tuple[int, int] | None:
+    """Return (uid, gid) of SUDO_USER when running as root via sudo."""
     sudo_user = os.environ.get("SUDO_USER")
     if not sudo_user or os.geteuid() != 0:
+        return None
+    try:
+        pw = pwd.getpwnam(sudo_user)
+        return pw.pw_uid, pw.pw_gid
+    except KeyError:
+        return None
+
+
+def _chown_to_invoker(path: Path) -> None:
+    """If running as root via sudo, hand ownership of `path` to the
+    invoking user without following symlinks. No-op for pure root/non-root.
+    """
+    ids = _invoker_ids()
+    if ids is None or path.is_symlink():
         return
     try:
-        import pwd
-        pw = pwd.getpwnam(sudo_user)
-        os.chown(str(path), pw.pw_uid, pw.pw_gid)
-    except (KeyError, OSError, ImportError):
+        os.chown(str(path), ids[0], ids[1], follow_symlinks=False)
+    except OSError:
         pass
+
+
+def _ensure_dir_owned(path: Path) -> None:
+    """Create `path` and parents, chowning newly created dirs to SUDO_USER."""
+    parts: list[Path] = []
+    p = path
+    while not p.exists() and p != p.parent:
+        parts.append(p)
+        p = p.parent
+    path.mkdir(parents=True, exist_ok=True)
+    for created in reversed(parts):
+        _chown_to_invoker(created)
+
+
+def _atomic_write_text(path: Path, text: str, mode: int = 0o644) -> None:
+    """Write `text` atomically via temp file + fsync + fchown + replace.
+
+    Refuses to follow a symlink at `path` (prevents symlink attacks under sudo).
+    """
+    if path.is_symlink():
+        die(f"refusing to write through symlink: {path}")
+    _ensure_dir_owned(path.parent)
+    ids = _invoker_ids()
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+            os.fchmod(fh.fileno(), mode)
+            if ids is not None:
+                try:
+                    os.fchown(fh.fileno(), ids[0], ids[1])
+                except OSError:
+                    pass
+        os.replace(tmp_name, str(path))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def _safe_name(name: str, kind: str = "name") -> str:
+    """Validate a profile/theme/plugin name against path traversal."""
+    if not _SAFE_NAME_RE.fullmatch(name) or ".." in name:
+        die(f"invalid {kind} {name!r}: use letters, digits, '.', '_', or '-'")
+    return name
+
+
+def _check_plugin_safe_for_root(path: Path) -> None:
+    """Refuse to execute untrusted/user-writable Python plugins as root."""
+    if os.geteuid() != 0:
+        return
+    try:
+        resolved = path.resolve(strict=True)
+        st = resolved.stat()
+    except OSError as e:
+        die(f"cannot inspect plugin {path}: {e}")
+    if st.st_uid != 0 or (st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+        die(
+            f"refusing to execute plugin {path} as root "
+            "(not root-owned or writable by non-root). "
+            "Run without sudo (as a member of the 'predatorsense' group)."
+        )
+
+
+def _read_plugin_description(path: Path) -> str:
+    """Extract module-level string DESCRIPTION without executing Python code."""
+    try:
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(path))
+    except (OSError, UnicodeDecodeError, SyntaxError):
+        return "(failed to parse)"
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "DESCRIPTION":
+                    if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                        return node.value.value
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == "DESCRIPTION":
+                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                    return node.value.value
+    return ""
+
+
+def _resolve_child_file(base_dir: Path, filename: str) -> Path | None:
+    """Return resolved `base_dir / filename` only if it stays directly inside `base_dir`."""
+    try:
+        base_res = base_dir.resolve(strict=True)
+        cand_res = (base_res / filename).resolve(strict=True)
+    except OSError:
+        return None
+    if cand_res.parent != base_res or not cand_res.is_file():
+        return None
+    return cand_res
 
 
 PROFILE_DIR = _real_home() / ".config" / "predatorsense" / "profiles"
 RUNTIME_DIR = _real_home() / ".cache" / "predatorsense"
 BG_PID_FILE = RUNTIME_DIR / "background.pid"
+BG_LOCK_FILE = RUNTIME_DIR / "background.lock"
 DEFAULT_PROFILE_NAME = "default"
 KEEPALIVE_INTERVAL_S = 30.0
 SCRIPT_PATH = str(Path(__file__).resolve())
@@ -274,8 +392,29 @@ def parse_frame_arg(arg: str, num_cells: int) -> bytes:
 # --------------------------------------------------- background process
 
 def _ensure_runtime_dir() -> None:
-    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-    _chown_to_invoker(RUNTIME_DIR)
+    _ensure_dir_owned(RUNTIME_DIR)
+
+
+@contextlib.contextmanager
+def _bg_lock():
+    """Serialize background worker stop/spawn transitions across processes."""
+    _ensure_runtime_dir()
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(BG_LOCK_FILE), flags, 0o600)
+    ids = _invoker_ids()
+    if ids is not None:
+        try:
+            os.fchown(fd, ids[0], ids[1])
+        except OSError:
+            pass
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -289,19 +428,28 @@ def _pid_alive(pid: int) -> bool:
         return True
 
 
-def stop_background() -> None:
-    """Kill the previously-spawned animation / keepalive process, if any.
+def _pid_matches_worker(pid: int) -> bool:
+    """Return True only if `pid` appears to be our `_run-loop` worker."""
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    parts = [p.decode("utf-8", errors="ignore") for p in cmdline.split(b"\x00") if p]
+    return "_run-loop" in parts and any("predatorsense" in p for p in parts)
 
-    Silently survives the case where the PID is dead or owned by another
-    user (e.g. user mixed sudo and non-sudo). On permission failure we
-    just clear the PID file and move on -- the orphan will exit when
-    its writes start failing, or the user can `pkill -f predatorsense`.
-    """
+
+def _stop_background_locked() -> None:
+    if BG_PID_FILE.is_symlink():
+        BG_PID_FILE.unlink(missing_ok=True)
+        return
     if not BG_PID_FILE.exists():
         return
     try:
         pid = int(BG_PID_FILE.read_text().strip())
     except (OSError, ValueError):
+        BG_PID_FILE.unlink(missing_ok=True)
+        return
+    if pid <= 1 or not _pid_matches_worker(pid):
         BG_PID_FILE.unlink(missing_ok=True)
         return
     try:
@@ -312,34 +460,38 @@ def stop_background() -> None:
                 break
             time.sleep(0.05)
         else:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-    except ProcessLookupError:
+            if _pid_matches_worker(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+    except (ProcessLookupError, PermissionError):
         pass
-    except PermissionError:
-        pass  # owned by another user; user has to clean up manually
     BG_PID_FILE.unlink(missing_ok=True)
 
 
+def stop_background() -> None:
+    """Kill the previously-spawned animation / keepalive process, if any."""
+    with _bg_lock():
+        _stop_background_locked()
+
+
 def _spawn_background(args: list[str]) -> int:
-    _ensure_runtime_dir()
-    proc = subprocess.Popen(
-        args,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-        close_fds=True,
-    )
-    BG_PID_FILE.write_text(str(proc.pid))
-    _chown_to_invoker(BG_PID_FILE)
-    return proc.pid
+    with _bg_lock():
+        _stop_background_locked()
+        proc = subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+        _atomic_write_text(BG_PID_FILE, str(proc.pid), mode=0o644)
+        return proc.pid
 
 
 def start_animator(name: str, brightness: int | None, timeout: int = 0) -> None:
-    stop_background()
     args = [sys.executable, SCRIPT_PATH, "_run-loop", "--anim", name,
             "--timeout", str(timeout)]
     if brightness is not None:
@@ -404,16 +556,7 @@ def _autosave_lightbar() -> None:
         return
     existing["lightbar"] = lb
     existing.setdefault("_autosaved", True)
-    # Ensure dirs are owned by the invoking user (handles sudo).
-    parts: list[Path] = []
-    p = PROFILE_DIR
-    while not p.exists() and p != p.parent:
-        parts.append(p); p = p.parent
-    PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    for created in reversed(parts):
-        _chown_to_invoker(created)
-    snap_path.write_text(json.dumps(existing, indent=2, sort_keys=True))
-    _chown_to_invoker(snap_path)
+    _atomic_write_text(snap_path, json.dumps(existing, indent=2, sort_keys=True))
 
 
 def save_default(dev: Path, *, animation_name: str | None = None,
@@ -445,17 +588,8 @@ def save_default(dev: Path, *, animation_name: str | None = None,
     if lb is not None:
         snap["lightbar"] = lb
 
-    # Ensure dirs are owned by the invoking user (handles sudo).
-    parts: list[Path] = []
-    p = PROFILE_DIR
-    while not p.exists() and p != p.parent:
-        parts.append(p); p = p.parent
-    PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    for created in reversed(parts):
-        _chown_to_invoker(created)
     out = PROFILE_DIR / f"{DEFAULT_PROFILE_NAME}.json"
-    out.write_text(json.dumps(snap, indent=2, sort_keys=True))
-    _chown_to_invoker(out)
+    _atomic_write_text(out, json.dumps(snap, indent=2, sort_keys=True))
 
 
 # --------------------------------------------------------------- keymap
@@ -511,17 +645,7 @@ def load_keymap(path: Path | None = None, *, dev: Path | None = None) -> dict:
 
 def save_keymap(m: dict, path: Path | None = None) -> Path:
     path = path or KEYMAP_DEFAULT
-    # mkdir the leaf and every intermediate, chowning each to the real
-    # user if we're running under sudo (so they own the file afterwards).
-    parts = []
-    p = path.parent
-    while not p.exists() and p != p.parent:
-        parts.append(p); p = p.parent
-    path.parent.mkdir(parents=True, exist_ok=True)
-    for created in reversed(parts):
-        _chown_to_invoker(created)
-    path.write_text(json.dumps(m, indent=2, sort_keys=True))
-    _chown_to_invoker(path)
+    _atomic_write_text(path, json.dumps(m, indent=2, sort_keys=True))
     return path
 
 
@@ -621,6 +745,7 @@ def find_animation(arg: str) -> Path:
 
 def load_animation(path: Path):
     import importlib.util
+    _check_plugin_safe_for_root(path)
     spec = importlib.util.spec_from_file_location("ps_anim", path)
     if not spec or not spec.loader:
         die(f"cannot load {path}")
@@ -649,10 +774,11 @@ def cmd_rgb_animate(args: argparse.Namespace) -> None:
     if not args.name:
         die("usage: predatorsense rgb animate <name> | rgb animate --list")
 
-    # Resolve the animation now so we fail fast on a typo (the detached
-    # child won't have a terminal to complain at).
-    find_animation(args.name)
+    # Resolve and validate the animation before mutating sysfs or saving default.
+    anim_path = find_animation(args.name)
+    _check_plugin_safe_for_root(anim_path)
 
+    stop_background()
     # Save default first so a crash in the spawn doesn't lose state.
     dev = find_device()
     write_text_attr(dev, "mode", "perkey")
@@ -1163,8 +1289,6 @@ def cmd_rgb_image(args: argparse.Namespace) -> None:
         from PIL import Image
     except ImportError:
         die("`predatorsense rgb image` needs Pillow.\n"
-            "  Fedora:  sudo dnf install python3-pillow\n"
-            "  Ubuntu:  sudo apt install python3-pil\n"
             "  Arch:    sudo pacman -S python-pillow")
     try:
         img = Image.open(args.path).convert("RGB")
@@ -1657,10 +1781,7 @@ def _read_power_policy() -> dict:
 
 
 def _write_power_policy(d: dict) -> None:
-    POWER_POLICY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    _chown_to_invoker(POWER_POLICY_PATH.parent)
-    POWER_POLICY_PATH.write_text(json.dumps(d, indent=2, sort_keys=True))
-    _chown_to_invoker(POWER_POLICY_PATH)
+    _atomic_write_text(POWER_POLICY_PATH, json.dumps(d, indent=2, sort_keys=True))
 
 
 def _on_ac_power() -> bool | None:
@@ -1969,11 +2090,7 @@ def _read_power_rgb() -> dict:
 
 
 def _write_power_rgb(d: dict) -> None:
-    POWER_RGB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    # Chown the dir if we got root via sudo.
-    _chown_to_invoker(POWER_RGB_PATH.parent)
-    POWER_RGB_PATH.write_text(json.dumps(d, indent=2, sort_keys=True))
-    _chown_to_invoker(POWER_RGB_PATH)
+    _atomic_write_text(POWER_RGB_PATH, json.dumps(d, indent=2, sort_keys=True))
 
 
 def _maybe_apply_power_rgb(profile: str) -> None:
@@ -2576,12 +2693,11 @@ def _find_unified(name_or_path: str) -> Path:
     p = Path(name_or_path)
     if p.suffix == ".json" and p.is_file():
         return p
-    name = name_or_path
-    if not name.endswith(".json"):
-        name = name + ".json"
+    safe = _safe_name(name_or_path.removesuffix(".json"), "unified theme")
+    filename = safe + ".json"
     for d in _unified_dirs():
-        cand = d / name
-        if cand.is_file():
+        cand = _resolve_child_file(d, filename)
+        if cand is not None:
             return cand
     die(f"unified theme {name_or_path!r} not found. Try "
         f"`predatorsense unified list`.")
@@ -2613,34 +2729,48 @@ def _apply_keyboard_section(kb: dict, timeout: int) -> None:
     """Apply the 'keyboard' half of a unified theme."""
     if not isinstance(kb, dict):
         return
-    mode = (kb.get("mode") or "").strip().lower()
-    color = (kb.get("color") or "").lstrip("#")
+    mode = str(kb.get("mode") or "").strip().lower()
+    if mode not in MODES:
+        print(f"  keyboard half skipped: invalid mode {mode!r}", file=sys.stderr)
+        return
+    raw_color = str(kb.get("color") or "").strip()
+    color = ""
+    if raw_color:
+        try:
+            r, g, b = parse_rgb(raw_color)
+            color = rgb_hex(r, g, b)
+        except SystemExit:
+            print(f"  keyboard half skipped: invalid color {raw_color!r}", file=sys.stderr)
+            return
     try:
-        bright = int(kb.get("brightness", 200))
+        bright = max(0, min(255, int(kb.get("brightness", 200))))
     except (TypeError, ValueError):
         bright = 200
+    cmd_base = [sys.executable, SCRIPT_PATH]
     if mode == "off":
         # Use the canonical off path so background workers are stopped.
-        subprocess.run([sys.argv[0], "rgb", "off"],
+        subprocess.run([*cmd_base, "rgb", "off"],
                        stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=5)
         return
     if mode == "static":
         # Static is its own command; `rgb effect` explicitly rejects it.
-        args = [sys.argv[0], "rgb", "static", "#" + (color or "ff0000"),
+        args = [*cmd_base, "rgb", "static", color or "#ff0000",
                 "--brightness", str(bright)]
         if timeout > 0:
             args += ["--timeout", str(timeout)]
     else:
         # Firmware effect (breathing / rainbow / snake / ...).
-        args = [sys.argv[0], "rgb", "effect", mode]
+        args = [*cmd_base, "rgb", "effect", mode]
         if color:
             args += ["--color", color]
         args += ["--brightness", str(bright)]
         if timeout > 0:
             args += ["--timeout", str(timeout)]
     try:
-        subprocess.run(args, timeout=10)
+        res = subprocess.run(args, timeout=10, capture_output=True, text=True)
+        if res.returncode != 0 and res.stderr:
+            print(f"  keyboard half failed: {res.stderr.strip()}", file=sys.stderr)
     except Exception as e:
         print(f"  keyboard half failed: {e}", file=sys.stderr)
 
@@ -2722,14 +2852,10 @@ def cmd_unified_save(args: argparse.Namespace) -> None:
     }
     if lb_out is not None:
         theme["lightbar"] = lb_out
+    safe_name = _safe_name(args.name, "unified theme")
     dest_dir = _real_home() / ".config" / "predatorsense" / "designs" / "unified"
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    _chown_to_invoker(dest_dir.parent.parent)
-    _chown_to_invoker(dest_dir.parent)
-    _chown_to_invoker(dest_dir)
-    dest = dest_dir / f"{args.name}.json"
-    dest.write_text(json.dumps(theme, indent=2, sort_keys=True))
-    _chown_to_invoker(dest)
+    dest = dest_dir / f"{safe_name}.json"
+    _atomic_write_text(dest, json.dumps(theme, indent=2, sort_keys=True))
     print(f"saved unified theme: {dest}")
 
 
@@ -2754,10 +2880,11 @@ def _find_unified_anim(name_or_path: str) -> Path:
     p = Path(name_or_path)
     if p.suffix == ".py" and p.is_file():
         return p
-    name = name_or_path if name_or_path.endswith(".py") else name_or_path + ".py"
+    safe = _safe_name(name_or_path.removesuffix(".py"), "unified animation")
+    filename = safe + ".py"
     for d in _unified_anim_dirs():
-        cand = d / name
-        if cand.is_file():
+        cand = _resolve_child_file(d, filename)
+        if cand is not None:
             return cand
     die(f"unified animation {name_or_path!r} not found in: "
         + ", ".join(str(d) for d in _unified_anim_dirs()))
@@ -2838,20 +2965,20 @@ def cmd_unified_anim(args: argparse.Namespace) -> None:
             print("no unified animations found")
             return
         for name, p in sorted(anims.items()):
-            spec = importlib.util.spec_from_file_location(name, p)
-            mod = importlib.util.module_from_spec(spec)
-            try:
-                spec.loader.exec_module(mod)
-                desc = getattr(mod, "DESCRIPTION", "")
-            except Exception:
-                desc = "(failed to import)"
+            desc = _read_plugin_description(p)
             print(f"  {name:18s}  {desc}")
         return
 
     path = _find_unified_anim(args.name)
+    _check_plugin_safe_for_root(path)
     spec = importlib.util.spec_from_file_location(path.stem, path)
+    if not spec or not spec.loader:
+        die(f"cannot load {path}")
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    try:
+        spec.loader.exec_module(mod)
+    except Exception as e:
+        die(f"{path}: load failed: {e!r}")
     if not hasattr(mod, "step"):
         die(f"{path.name} doesn't define step(t)")
     fps = max(1, int(getattr(mod, "FPS", 6)))
@@ -2924,12 +3051,11 @@ def _find_lb_animation(name_or_path: str) -> Path:
     p = Path(name_or_path)
     if p.suffix == ".py" and p.is_file():
         return p
-    name = name_or_path
-    if not name.endswith(".py"):
-        name = name + ".py"
+    safe = _safe_name(name_or_path.removesuffix(".py"), "lightbar animation")
+    filename = safe + ".py"
     for d in _lb_animation_dirs():
-        cand = d / name
-        if cand.is_file():
+        cand = _resolve_child_file(d, filename)
+        if cand is not None:
             return cand
     die(f"animation {name_or_path!r} not found in: "
         + ", ".join(str(d) for d in _lb_animation_dirs()))
@@ -2980,20 +3106,20 @@ def cmd_lightbar_anim(args: argparse.Namespace) -> None:
             print("no lightbar animations found")
             return
         for name, p in sorted(anims.items()):
-            spec = importlib.util.spec_from_file_location(name, p)
-            mod = importlib.util.module_from_spec(spec)
-            try:
-                spec.loader.exec_module(mod)
-                desc = getattr(mod, "DESCRIPTION", "")
-            except Exception:
-                desc = "(failed to import)"
+            desc = _read_plugin_description(p)
             print(f"  {name:24s}  {desc}")
         return
 
     path = _find_lb_animation(args.name)
+    _check_plugin_safe_for_root(path)
     spec = importlib.util.spec_from_file_location(path.stem, path)
+    if not spec or not spec.loader:
+        die(f"cannot load {path}")
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    try:
+        spec.loader.exec_module(mod)
+    except Exception as e:
+        die(f"{path}: load failed: {e!r}")
     if not hasattr(mod, "step"):
         die(f"{path.name} doesn't define step(t)")
     fps = max(1, int(getattr(mod, "FPS", 10)))
@@ -3163,24 +3289,17 @@ def cmd_profile_save(args: argparse.Namespace) -> None:
             pass
     snapshot["device_id"] = device_usb_id(dev)
     snapshot["num_cells"] = device_num_cells(dev)
-    # Create + chown the directory tree to the invoking user (handles sudo).
-    parts = []
-    p = PROFILE_DIR
-    while not p.exists() and p != p.parent:
-        parts.append(p); p = p.parent
-    PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    for created in reversed(parts):
-        _chown_to_invoker(created)
-    out = PROFILE_DIR / f"{args.name}.json"
-    out.write_text(json.dumps(snapshot, indent=2, sort_keys=True))
-    _chown_to_invoker(out)
+    safe_name = _safe_name(args.name, "profile")
+    out = PROFILE_DIR / f"{safe_name}.json"
+    _atomic_write_text(out, json.dumps(snapshot, indent=2, sort_keys=True))
     print(f"saved {out}")
 
 
 def cmd_profile_load(args: argparse.Namespace) -> None:
-    src = PROFILE_DIR / f"{args.name}.json"
-    if not src.exists():
-        die(f"profile not found: {src}")
+    safe_name = _safe_name(args.name, "profile")
+    src = _resolve_child_file(PROFILE_DIR, f"{safe_name}.json")
+    if src is None:
+        die(f"profile not found: {PROFILE_DIR / f'{safe_name}.json'}")
     snap = json.loads(src.read_text())
 
     # Power profile policy is global, not tied to a single RGB profile.
@@ -3233,6 +3352,8 @@ def cmd_profile_load(args: argparse.Namespace) -> None:
     # Animation-typed profile: respawn the animator.
     anim = snap.get("animation_name")
     if anim:
+        anim_name = _safe_name(str(anim), "animation")
+        _check_plugin_safe_for_root(find_animation(anim_name))
         # Brightness is stored as a sysfs string ("200"); coerce to int.
         try:
             b = int(snap.get("brightness", "")) if snap.get("brightness") else None
@@ -3242,8 +3363,8 @@ def cmd_profile_load(args: argparse.Namespace) -> None:
         # the animator's first frame.
         if b is not None:
             write_text_attr(dev, "brightness", str(b))
-        start_animator(anim, b, timeout)
-        print(f"resumed animation '{anim}' (timeout={timeout}s)")
+        start_animator(anim_name, b, timeout)
+        print(f"resumed animation '{anim_name}' (timeout={timeout}s)")
         return
 
     # Static-typed profile: restore the frame + mode + brightness.
@@ -3333,9 +3454,10 @@ def cmd_profile_show(args: argparse.Namespace) -> None:
     """Print the JSON contents of a saved profile — useful for
     verifying the lightbar half was actually captured.
     """
-    src = PROFILE_DIR / f"{args.name}.json"
-    if not src.exists():
-        die(f"profile not found: {src}")
+    safe_name = _safe_name(args.name, "profile")
+    src = _resolve_child_file(PROFILE_DIR, f"{safe_name}.json")
+    if src is None:
+        die(f"profile not found: {PROFILE_DIR / f'{safe_name}.json'}")
     print(src.read_text(), end="")
 
 
@@ -3347,8 +3469,9 @@ def cmd_profile_list(_: argparse.Namespace) -> None:
 
 
 def cmd_profile_delete(args: argparse.Namespace) -> None:
-    p = PROFILE_DIR / f"{args.name}.json"
-    if not p.exists():
+    safe_name = _safe_name(args.name, "profile")
+    p = PROFILE_DIR / f"{safe_name}.json"
+    if p.is_symlink() or _resolve_child_file(PROFILE_DIR, f"{safe_name}.json") is None:
         die(f"profile not found: {p}")
     p.unlink()
     print(f"deleted {p}")

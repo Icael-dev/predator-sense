@@ -312,10 +312,11 @@ static const struct attribute_group *predatorsense_gaming_groups[] = {
  *   9  0x02
  *  10..15  0x00 padding
  */
-static int wmbh_set_lightbar(struct predatorsense_gaming *g)
+static int wmbh_set_lightbar_locked(struct predatorsense_gaming *g)
 {
+	u8 mode = g->lb_mode;
 	u8 in_buf[16] = {
-		g->lb_mode,
+		mode,
 		g->lb_speed,
 		g->lb_brightness,
 		0x00,
@@ -330,13 +331,14 @@ static int wmbh_set_lightbar(struct predatorsense_gaming *g)
 	acpi_status status;
 	int ret = 0;
 
-	mutex_lock(&g->lock);
 	status = wmidev_evaluate_method(g->wdev, 0,
 					WMBH_SET_KB_BACKLIGHT, &in, &out);
-	mutex_unlock(&g->lock);
 
-	if (ACPI_FAILURE(status))
+	if (ACPI_FAILURE(status)) {
+		dev_warn(&g->wdev->dev,
+			 "lightbar mode=%u ACPI status 0x%x\n", mode, status);
 		return -EIO;
+	}
 
 	obj = out.pointer;
 	if (!obj || obj->type != ACPI_TYPE_BUFFER ||
@@ -347,11 +349,21 @@ static int wmbh_set_lightbar(struct predatorsense_gaming *g)
 	if (obj->buffer.pointer[0] != 0) {
 		dev_warn(&g->wdev->dev,
 			 "lightbar mode=%u rejected (ret=0x%02x)\n",
-			 g->lb_mode, obj->buffer.pointer[0]);
+			 mode, obj->buffer.pointer[0]);
 		ret = -EINVAL;
 	}
 done:
 	kfree(out.pointer);
+	return ret;
+}
+
+static int wmbh_set_lightbar(struct predatorsense_gaming *g)
+{
+	int ret;
+
+	mutex_lock(&g->lock);
+	ret = wmbh_set_lightbar_locked(g);
+	mutex_unlock(&g->lock);
 	return ret;
 }
 
@@ -390,19 +402,6 @@ static const char *lb_name_for(u8 id)
 	return "?";
 }
 
-static int lb_id_for(const char *name, u8 *out)
-{
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(lb_modes_catalog); i++) {
-		if (!strcmp(name, lb_modes_catalog[i].name)) {
-			*out = lb_modes_catalog[i].id;
-			return 0;
-		}
-	}
-	return -ENOENT;
-}
-
 static int lb_id_is_known(u8 id)
 {
 	int i;
@@ -417,8 +416,12 @@ static ssize_t lb_mode_show(struct device *dev,
 			    struct device_attribute *attr, char *buf)
 {
 	struct predatorsense_gaming *g = dev_get_drvdata(dev);
+	u8 mode;
 
-	return sysfs_emit(buf, "%s\n", lb_name_for(g->lb_mode));
+	mutex_lock(&g->lock);
+	mode = g->lb_mode;
+	mutex_unlock(&g->lock);
+	return sysfs_emit(buf, "%s\n", lb_name_for(mode));
 }
 
 static ssize_t lb_mode_store(struct device *dev,
@@ -426,20 +429,24 @@ static ssize_t lb_mode_store(struct device *dev,
 			     const char *buf, size_t count)
 {
 	struct predatorsense_gaming *g = dev_get_drvdata(dev);
-	char name[16];
 	unsigned int v;
 	u8 id;
+	int i;
 
-	if (count >= sizeof(name))
-		return -EINVAL;
-
-	/* Accept either "wave" or "4" / "0xff" — be lenient. */
-	if (sscanf(buf, "%15s", name) == 1 && !lb_id_for(name, &id)) {
-		g->lb_mode = id;
-		return count;
+	/* Accept either "wave" or "4" / "0xff". */
+	for (i = 0; i < ARRAY_SIZE(lb_modes_catalog); i++) {
+		if (sysfs_streq(buf, lb_modes_catalog[i].name)) {
+			id = lb_modes_catalog[i].id;
+			mutex_lock(&g->lock);
+			g->lb_mode = id;
+			mutex_unlock(&g->lock);
+			return count;
+		}
 	}
 	if (kstrtouint(buf, 0, &v) == 0 && v <= 0xff && lb_id_is_known(v)) {
+		mutex_lock(&g->lock);
 		g->lb_mode = v;
+		mutex_unlock(&g->lock);
 		return count;
 	}
 	return -EINVAL;
@@ -450,8 +457,12 @@ static ssize_t lb_brightness_show(struct device *dev,
 				  struct device_attribute *attr, char *buf)
 {
 	struct predatorsense_gaming *g = dev_get_drvdata(dev);
+	u8 brightness;
 
-	return sysfs_emit(buf, "%u\n", g->lb_brightness);
+	mutex_lock(&g->lock);
+	brightness = g->lb_brightness;
+	mutex_unlock(&g->lock);
+	return sysfs_emit(buf, "%u\n", brightness);
 }
 static ssize_t lb_brightness_store(struct device *dev,
 				   struct device_attribute *attr,
@@ -465,7 +476,9 @@ static ssize_t lb_brightness_store(struct device *dev,
 		return err;
 	if (v > 255)
 		return -ERANGE;
+	mutex_lock(&g->lock);
 	g->lb_brightness = v;
+	mutex_unlock(&g->lock);
 	return count;
 }
 static DEVICE_ATTR(brightness, 0644, lb_brightness_show, lb_brightness_store);
@@ -474,8 +487,12 @@ static ssize_t lb_speed_show(struct device *dev,
 			     struct device_attribute *attr, char *buf)
 {
 	struct predatorsense_gaming *g = dev_get_drvdata(dev);
+	u8 speed;
 
-	return sysfs_emit(buf, "%u\n", g->lb_speed);
+	mutex_lock(&g->lock);
+	speed = g->lb_speed;
+	mutex_unlock(&g->lock);
+	return sysfs_emit(buf, "%u\n", speed);
 }
 static ssize_t lb_speed_store(struct device *dev,
 			      struct device_attribute *attr,
@@ -489,7 +506,9 @@ static ssize_t lb_speed_store(struct device *dev,
 		return err;
 	if (v > 255)
 		return -ERANGE;
+	mutex_lock(&g->lock);
 	g->lb_speed = v;
+	mutex_unlock(&g->lock);
 	return count;
 }
 static DEVICE_ATTR(speed, 0644, lb_speed_show, lb_speed_store);
@@ -498,8 +517,12 @@ static ssize_t lb_direction_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
 	struct predatorsense_gaming *g = dev_get_drvdata(dev);
+	u8 dir;
 
-	return sysfs_emit(buf, "%u\n", g->lb_dir);
+	mutex_lock(&g->lock);
+	dir = g->lb_dir;
+	mutex_unlock(&g->lock);
+	return sysfs_emit(buf, "%u\n", dir);
 }
 static ssize_t lb_direction_store(struct device *dev,
 				  struct device_attribute *attr,
@@ -513,7 +536,9 @@ static ssize_t lb_direction_store(struct device *dev,
 		return err;
 	if (v > 255)
 		return -ERANGE;
+	mutex_lock(&g->lock);
 	g->lb_dir = v;
+	mutex_unlock(&g->lock);
 	return count;
 }
 static DEVICE_ATTR(direction, 0644, lb_direction_show, lb_direction_store);
@@ -522,26 +547,32 @@ static ssize_t lb_color_show(struct device *dev,
 			     struct device_attribute *attr, char *buf)
 {
 	struct predatorsense_gaming *g = dev_get_drvdata(dev);
+	u8 r, gr, b;
 
-	return sysfs_emit(buf, "%02x%02x%02x\n",
-			  g->lb_r, g->lb_g, g->lb_b);
+	mutex_lock(&g->lock);
+	r = g->lb_r;
+	gr = g->lb_g;
+	b = g->lb_b;
+	mutex_unlock(&g->lock);
+	return sysfs_emit(buf, "%02x%02x%02x\n", r, gr, b);
 }
 static ssize_t lb_color_store(struct device *dev,
 			      struct device_attribute *attr,
 			      const char *buf, size_t count)
 {
 	struct predatorsense_gaming *g = dev_get_drvdata(dev);
-	const char *p = buf;
-	unsigned int r, gr, b;
+	u8 r, gr, b;
+	int err;
 
 	/* Accept "#rrggbb" or "rrggbb". */
-	if (*p == '#')
-		p++;
-	if (sscanf(p, "%2x%2x%2x", &r, &gr, &b) != 3)
-		return -EINVAL;
+	err = predatorsense_parse_hex_rgb(buf, count, &r, &gr, &b);
+	if (err)
+		return err;
+	mutex_lock(&g->lock);
 	g->lb_r = r;
 	g->lb_g = gr;
 	g->lb_b = b;
+	mutex_unlock(&g->lock);
 	return count;
 }
 static DEVICE_ATTR(color, 0644, lb_color_show, lb_color_store);
@@ -551,41 +582,69 @@ static ssize_t lb_apply_store(struct device *dev,
 			      const char *buf, size_t count)
 {
 	struct predatorsense_gaming *g = dev_get_drvdata(dev);
-	int err = wmbh_set_lightbar(g);
+	unsigned int v;
+	int err;
 
+	err = kstrtouint(buf, 0, &v);
+	if (err)
+		return err;
+	if (v == 0)
+		return count;
+	err = wmbh_set_lightbar(g);
 	return err ? err : count;
 }
 static DEVICE_ATTR(apply, 0200, NULL, lb_apply_store);
 
 /* Convenience compact "set" attribute: write "<mode> <bright> <speed> <r> <g> <b>"
  * (decimal or 0x hex per token) and the driver atomically updates state
- * and commits. Mirrors the keyboard half's "static_mode" knob.
+ * and commits.
  */
 static ssize_t lb_set_store(struct device *dev,
 			    struct device_attribute *attr,
 			    const char *buf, size_t count)
 {
 	struct predatorsense_gaming *g = dev_get_drvdata(dev);
-	unsigned int mode, bright, speed, r, gr, b;
-	int n, err;
+	char tmp[96];
+	char *p = tmp;
+	char *tok;
+	unsigned int vals[6];
+	int i, err;
 
-	n = sscanf(buf, "%u %u %u %u %u %u",
-		   &mode, &bright, &speed, &r, &gr, &b);
-	if (n != 6)
+	if (count >= sizeof(tmp))
 		return -EINVAL;
-	if (mode > 0xff || bright > 255 || speed > 255 ||
-	    r > 255 || gr > 255 || b > 255)
-		return -ERANGE;
-	if (!lb_id_is_known(mode))
+	memcpy(tmp, buf, count);
+	tmp[count] = '\0';
+
+	for (i = 0; i < 6; i++) {
+		tok = strsep(&p, " \t\r\n");
+		while (tok && *tok == '\0')
+			tok = strsep(&p, " \t\r\n");
+		if (!tok)
+			return -EINVAL;
+		err = kstrtouint(tok, 0, &vals[i]);
+		if (err)
+			return err;
+		if (vals[i] > 255)
+			return -ERANGE;
+	}
+	/* Reject unexpected trailing tokens. */
+	while (p) {
+		tok = strsep(&p, " \t\r\n");
+		if (tok && *tok != '\0')
+			return -EINVAL;
+	}
+	if (!lb_id_is_known(vals[0]))
 		return -EINVAL;
 
-	g->lb_mode = mode;
-	g->lb_brightness = bright;
-	g->lb_speed = speed;
-	g->lb_r = r;
-	g->lb_g = gr;
-	g->lb_b = b;
-	err = wmbh_set_lightbar(g);
+	mutex_lock(&g->lock);
+	g->lb_mode       = vals[0];
+	g->lb_brightness = vals[1];
+	g->lb_speed      = vals[2];
+	g->lb_r          = vals[3];
+	g->lb_g          = vals[4];
+	g->lb_b          = vals[5];
+	err = wmbh_set_lightbar_locked(g);
+	mutex_unlock(&g->lock);
 	return err ? err : count;
 }
 static DEVICE_ATTR(set, 0200, NULL, lb_set_store);
@@ -693,6 +752,7 @@ static int predatorsense_gaming_probe(struct wmi_device *wdev, const void *ctx)
 	return 0;
 
 out_free:
+	mutex_destroy(&g->lock);
 	kfree(g);
 	return err;
 }
@@ -707,6 +767,7 @@ static void predatorsense_gaming_remove(struct wmi_device *wdev)
 		device_unregister(g->lightbar_dev);
 	device_unregister(g->class_dev);
 	the_gaming = NULL;
+	mutex_destroy(&g->lock);
 	kfree(g);
 }
 

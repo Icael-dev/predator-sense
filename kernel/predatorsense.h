@@ -164,6 +164,9 @@ enum predatorsense_mode {
 struct class;
 extern struct class *predatorsense_class;
 
+int  predatorsense_parse_hex_rgb(const char *buf, size_t count,
+				 u8 *r, u8 *g, u8 *b);
+
 int  predatorsense_battery_init(void);
 void predatorsense_battery_exit(void);
 

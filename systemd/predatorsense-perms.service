@@ -17,7 +17,7 @@
 
 [Unit]
 Description=Predator-sense power-management sysfs permissions
-After=multi-user.target
+After=systemd-modules-load.service local-fs.target
 
 [Service]
 Type=oneshot

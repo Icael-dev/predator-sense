@@ -1,119 +1,54 @@
 # Install
 
-End-to-end setup for PredatorSense-compatible Acer hardware interfaces.
-Tested on Fedora 43 + CachyOS 7.0.5 with Secure Boot **enabled**. The kernel-module
-step is **OS-aware**: it detects Fedora vs Arch/CachyOS and runs the right
-build + signing routine.
+End-to-end setup for PredatorSense-compatible Acer hardware interfaces on
+**Arch Linux** (and Arch-based derivatives such as CachyOS and EndeavourOS).
 
 ## 1. Kernel module
 
-One command does the right thing per distro:
+Install the build toolchain and headers matching your running kernel, then build
+and install the module:
 
 ```bash
-sudo make module-install        # = ./install.sh --auto
+sudo pacman -S --needed base-devel linux-headers   # or linux-cachyos-headers
+sudo make module-install                           # = ./install.sh --manual
+# signed:  sudo make module-install SECUREBOOT=1
 ```
 
-`install.sh` reads `/etc/os-release` (`ID` / `ID_LIKE`) and dispatches:
+What it does:
 
-- **Fedora / RHEL-like → `hook`** — installs a `kernel-install` hook that
-  rebuilds + re-signs the module on every kernel upgrade.
-- **Arch / CachyOS / other → `manual`** — one-shot build for the current
-  kernel; re-run after each kernel upgrade.
+1. Builds against `/lib/modules/$(uname -r)/build`. Clang/LLD-built kernels
+   (such as CachyOS) are handled automatically: the module Makefile detects
+   `CONFIG_CC_IS_CLANG=y` and adds `LLVM=1` (building with GCC against a Clang
+   kernel fails on `-mllvm`, `-mretpoline-external-thunk`, etc.).
+2. Installs to `/lib/modules/$(uname -r)/extra/predatorsense/`, runs
+   `depmod -a`, writes `/etc/modules-load.d/predatorsense.conf`, and loads the
+   module with `modprobe`. Unsigned unless `SECUREBOOT=1`.
 
-Force a routine with `sudo make hook-install` or `sudo make manual-install`.
-Either way the module ends up loaded and `/etc/modules-load.d/predatorsense.conf`
-is in place (auto-load at boot).
+The module is built **only for the currently running kernel**. Re-run
+`sudo make module-install` (or `sudo ./install.sh`) after a kernel upgrade.
+DKMS integration for automatic rebuilds is planned.
 
 **Signing is OFF by default** (non-Secure Boot). To sign for Secure Boot,
-add `SECUREBOOT=1` to any target (e.g. `sudo make module-install
-SECUREBOOT=1`) — see [1c. Secure Boot](#1c-secure-boot-signing).
+add `SECUREBOOT=1` (e.g. `sudo make module-install SECUREBOOT=1`) — see
+[1a. Secure Boot](#1a-secure-boot-signing).
 
-### 1a. Fedora — kernel-install hook
-
-```bash
-sudo dnf install kernel-devel-$(uname -r) make gcc
-sudo make hook-install                                   # = install.sh --hook
-# signed:  sudo make hook-install SECUREBOOT=1
-```
-
-What it does:
-
-1. Stages the sources to `/usr/src/predatorsense/`.
-2. Installs the hook to `/etc/kernel/install.d/99-predatorsense.install`.
-3. Builds + installs once for the running kernel, then modprobes.
-   With `SECUREBOOT=1` it first autodetects/creates an akmods-style signing
-   key under `/etc/pki/akmods/` and signs.
-
-On every future `kernel-install add KVER` (run by the kernel RPM
-scriptlets on upgrade) the hook rebuilds, (re-signs if a key exists),
-installs to `/lib/modules/$KVER/extra/predatorsense/`, and depmods. It always
-exits 0 so it can never block a kernel install; errors land in
-`journalctl -t predatorsense-hook -b`.
-
-### 1b. Arch / CachyOS — manual build
-
-```bash
-sudo pacman -S --needed base-devel linux-cachyos-headers   # or linux-headers
-sudo make manual-install                                   # = install.sh --manual
-# signed:  sudo make manual-install SECUREBOOT=1
-```
-
-What it does:
-
-1. Builds against `/lib/modules/$(uname -r)/build`. CachyOS kernels are
-   **Clang/LLD-built**; the module Makefile detects `CONFIG_CC_IS_CLANG=y`
-   and adds `LLVM=1` automatically (building with GCC against a Clang
-   kernel fails on `-mllvm`, `-mretpoline-external-thunk`, etc.).
-2. Installs to `/lib/modules/$(uname -r)/extra/predatorsense/`, `depmod -a`,
-   writes modules-load.d, modprobes. Unsigned unless `SECUREBOOT=1`.
-
-CachyOS doesn't enforce module signatures (`lockdown` is `none`), so the
-unsigned module loads even with Secure Boot enabled. Trade-off: re-run after
-every kernel upgrade.
-
-### 1b′. Debian / Ubuntu (and any other distro) — manual build
-
-The `--manual` routine is the **universal one-shot** path; it works on any
-distro with kernel headers + a C toolchain + systemd, not just Arch.
-
-```bash
-# Debian / Ubuntu / Mint / Pop!_OS:
-sudo apt install linux-headers-$(uname -r) build-essential
-sudo ./install.sh                  # auto-detects -> manual on non-Fedora
-```
-
-It builds against `/lib/modules/$(uname -r)/build`, installs to
-`/lib/modules/$(uname -r)/extra/predatorsense/`, `depmod`s, writes modules-load.d,
-and modprobes — identical to the Arch path. If `install.sh` can't find the
-kernel headers it aborts with a per-distro install hint.
-
-**Auto-rebuild on kernel upgrade is currently Fedora-only** (the
-kernel-install hook). On Arch, Debian/Ubuntu, and every other distro, re-run
-`sudo ./install.sh` after a kernel upgrade. A cross-distro DKMS path is planned.
-
-### 1c. Secure Boot (signing)
+### 1a. Secure Boot (signing)
 
 Signing is opt-in. Add `SECUREBOOT=1` (or pass `--secureboot` to
-`install.sh`). The installer resolves a key in this order:
+`install.sh`). The installer automatically looks for an **sbctl** `db` keypair
+at `/var/lib/sbctl/keys/db/db.{key,pem}`, or accepts your own keys via
+`--mok-priv PATH --mok-cert PATH`.
 
-1. akmods keys under `/etc/pki/akmods/` (priv + der/cer/crt);
-2. `/var/lib/shim-signed/mok/MOK.{priv,der}`;
-3. **sbctl** `db` keypair at `/var/lib/sbctl/keys/db/db.{key,pem}`.
-
-It signs the `.ko` via the kernel's `sign-file`. (`sbctl sign` itself only
-handles EFI binaries, not ELF modules — we use its key with `sign-file`.)
-Provide your own with `--mok-priv PATH --mok-cert PATH`. On Fedora `--hook`,
-if no key exists one is generated and the `mokutil --import` line printed for
-you to enroll. If `SECUREBOOT=1` is set but no key is found, the install
-aborts rather than producing a module that won't load.
+It signs the `.ko` via `/lib/modules/$(uname -r)/build/scripts/sign-file`.
+(`sbctl sign` itself only handles EFI binaries, not ELF modules — we use its
+key with `sign-file`.) If `SECUREBOOT=1` is set and no key is found, the
+install aborts rather than producing a module that won't load.
 
 ### install.sh flags reference
 
 ```
---auto                (default) detect OS: Fedora -> hook, Arch/other -> manual
---hook                kernel-install hook; auto-rebuild on every upgrade (Fedora)
---manual              build + install for current kernel
---secureboot          sign the module (off by default); resolves a key
+--manual              (default) build + install for the current kernel
+--secureboot          sign the module (off by default); uses sbctl or --mok-*
 --mok-priv PATH       explicit signing private key (.priv/.key); implies --secureboot
 --mok-cert PATH       explicit signing cert (.der/.cer/.crt/.pem); implies --secureboot
 --no-sign             explicitly disable signing (the default)
@@ -132,15 +67,15 @@ sudo make install PREFIX=/usr
 
 That installs:
 
-| File                                                | From repo                            |
-|-----------------------------------------------------|--------------------------------------|
-| `$PREFIX/bin/predatorsense`                        | `cli/predatorsense`                 |
-| `$PREFIX/share/predatorsense/predatorsense_monitor.py` | `cli/predatorsense_monitor.py`   |
-| `$PREFIX/share/predatorsense/animations/*`         | `cli/animations/`                    |
-| `$PREFIX/share/predatorsense/designs/*`            | `cli/designs/`                       |
-| `$PREFIX/share/predatorsense/keymaps/*`            | `cli/keymaps/`                       |
-| `/etc/udev/rules.d/70-predatorsense.rules`         | `udev/70-predatorsense.rules`       |
-| `/etc/systemd/user/predatorsense-restore.service`  | `systemd/...`                        |
+| File                                                 | From repo                         |
+|------------------------------------------------------|-----------------------------------|
+| `$PREFIX/bin/predatorsense`                          | `cli/predatorsense`               |
+| `$PREFIX/share/predatorsense/predatorsense_monitor.py` | `cli/predatorsense_monitor.py`  |
+| `$PREFIX/share/predatorsense/animations/*`           | `cli/animations/`                 |
+| `$PREFIX/share/predatorsense/designs/*`              | `cli/designs/`                    |
+| `$PREFIX/share/predatorsense/keymaps/*`              | `cli/keymaps/`                    |
+| `/etc/udev/rules.d/70-predatorsense.rules`           | `udev/70-predatorsense.rules`     |
+| `/etc/systemd/user/predatorsense-restore.service`    | `systemd/...`                     |
 
 ## 3. Drop the sudo
 
@@ -175,9 +110,9 @@ reload forces the rule to run.
 ## 4. Restore-at-login + live power switching
 
 `make install` copies the service files but does not enable these **user**
-services. The full manual `make module-install` installer attempts to enable
-them for the invoking user when a user session is available. You can manage
-them explicitly:
+services. The full `make module-install` installer attempts to enable them for
+the invoking user when a user session is available. You can manage them
+explicitly:
 
 ```bash
 # Restore the last keyboard + lightbar scheme AND the power profile for
@@ -202,12 +137,11 @@ via `~/.config/systemd/user/predatorsense-restore.service`.
 ## Uninstall
 
 ```bash
-sudo make uninstall            # everything: kernel module (hook or manual),
-                               # userspace, units, modules-load.d. Also removes the
-                               # kernel-install hook + /usr/src/predatorsense.
+sudo make uninstall            # everything: kernel module, userspace, units,
+                               # modules-load.d
 
-# kernel-module side only (module, hook, /usr/src/predatorsense, modules-load.d,
-# udev rule, predatorsense group) without touching the userspace CLI:
+# kernel-module side only (module, modules-load.d, udev rule, predatorsense
+# group) without touching the userspace CLI:
 sudo ./install.sh --uninstall
 ```
 
