@@ -9,7 +9,6 @@ optional frontend; the Textual TUI remains available for terminal and SSH use.
 from __future__ import annotations
 
 import os
-import re
 import sys
 import threading
 from collections import deque
@@ -30,6 +29,7 @@ except (ImportError, ValueError) as error:
     )
     raise SystemExit(1)
 
+from tui_common import POWER_LABELS, parse_color
 from client import PredatorSenseClient
 from predatorsense_monitor import (
     SystemMonitor,
@@ -782,7 +782,9 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
             f"CPU   {sparkline(self.cpu_history)}\nTEMP  {sparkline(self.temp_history)}"
         )
 
-        self.power_current.set_text(profile or "Unavailable")
+        self.power_current.set_text(
+            POWER_LABELS.get(profile, profile) if profile else "Unavailable"
+        )
         source_text = (
             "AC adapter" if on_ac is True
             else "Battery" if on_ac is False
@@ -914,10 +916,7 @@ class PredatorSenseWindow(Gtk.ApplicationWindow):
 
     @staticmethod
     def _normalize_color(entry: Gtk.Entry) -> str | None:
-        color = entry.get_text().strip()
-        if not re.fullmatch(r"#?[0-9a-fA-F]{6}", color):
-            return None
-        return color if color.startswith("#") else f"#{color}"
+        return parse_color(entry.get_text())
 
     def _apply_keyboard(self, _button) -> None:
         if self.client is None:

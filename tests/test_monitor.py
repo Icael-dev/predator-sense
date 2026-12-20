@@ -6,8 +6,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from predatorsense_monitor import (
-    SystemMonitor, ThermalAlert, assess_model, collect_diagnostics,
-    collect_doctor, format_bytes, format_diagnostics, format_doctor, sparkline,
+    SystemMonitor, ThermalAlert, assess_model, collect_capabilities,
+    collect_diagnostics, collect_doctor, format_bytes, format_diagnostics,
+    format_doctor, sparkline,
 )
 
 
@@ -272,6 +273,31 @@ class SystemMonitorTests(unittest.TestCase):
             )
 
         self.assertEqual(diagnostics["metrics"]["cpu_percent"], 80.0)
+
+    def test_collect_capabilities_is_lightweight(self):
+        (self.sys / "class/predatorsense/keyboard0").mkdir(parents=True)
+        (self.proc / "stat").write_text("cpu  1 0 1 1 0 0 0 0 0 0\n")
+        caps = collect_capabilities(proc_root=self.proc, sys_root=self.sys)
+        self.assertNotIn("metrics", caps)
+        self.assertEqual(caps["sources"]["cpu"], "detected")
+        self.assertEqual(caps["sources"]["predatorsense"]["components"]["keyboard"], "detected")
+        self.assertEqual(caps["sources"]["predatorsense"]["components"]["lightbar"], "not_detected")
+
+    def test_doctor_reports_failed_and_unknown_services(self):
+        states = {
+            "predatorsense-perms.service": "active",
+            "predatorsense-restore.service": "failed",
+            "predatorsense-powerwatch.service": "unknown",
+        }
+        report = collect_doctor(
+            proc_root=self.proc, sys_root=self.sys,
+            systemd_query=lambda unit, _user: states[unit],
+        )
+        by_name = {c["name"]: c for c in report["checks"]}
+        self.assertEqual(by_name["service:predatorsense-perms.service"]["status"], "pass")
+        self.assertEqual(by_name["service:predatorsense-restore.service"]["status"], "warn")
+        self.assertIn("failed", by_name["service:predatorsense-restore.service"]["details"])
+        self.assertEqual(by_name["service:predatorsense-powerwatch.service"]["status"], "warn")
 
 
 class ThermalAlertTests(unittest.TestCase):

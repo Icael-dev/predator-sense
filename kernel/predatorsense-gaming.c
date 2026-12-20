@@ -90,24 +90,20 @@ static u64 unpack_u64_le(const u8 *p, size_t n)
  * The return is a 4-byte buffer whose first byte is the WMI RETURN_CODE
  * (0 = SUCCESS, 1 = FAIL_TO_GET_DATA, 2 = TIMEOUT, 3 = WRONG_PARAMETERS).
  */
-static int wmbh_set_u64(struct predatorsense_gaming *g, u8 method, u64 input)
+static int wmbh_eval_set_locked(struct predatorsense_gaming *g, u8 method,
+				void *in_buf, size_t in_len, const char *label)
 {
-	u8 in_buf[8];
-	struct acpi_buffer in  = { sizeof(in_buf), in_buf };
+	struct acpi_buffer in  = { in_len, in_buf };
 	struct acpi_buffer out = { ACPI_ALLOCATE_BUFFER, NULL };
 	union acpi_object *obj;
 	acpi_status status;
 	int ret = 0;
 
-	pack_u64_le(in_buf, input);
-
-	mutex_lock(&g->lock);
 	status = wmidev_evaluate_method(g->wdev, 0, method, &in, &out);
-	mutex_unlock(&g->lock);
 
 	if (ACPI_FAILURE(status)) {
 		dev_warn(&g->wdev->dev,
-			 "WMBH method %u ACPI status 0x%x\n", method, status);
+			 "%s ACPI status 0x%x\n", label, status);
 		return -EIO;
 	}
 
@@ -115,21 +111,35 @@ static int wmbh_set_u64(struct predatorsense_gaming *g, u8 method, u64 input)
 	if (!obj || obj->type != ACPI_TYPE_BUFFER ||
 	    obj->buffer.length < 1) {
 		dev_warn(&g->wdev->dev,
-			 "WMBH method %u: unexpected response type\n", method);
+			 "%s: unexpected response type\n", label);
 		ret = -EINVAL;
 		goto done;
 	}
 	if (obj->buffer.pointer[0] != 0) {
 		dev_warn(&g->wdev->dev,
-			 "WMBH method %u in=0x%llx rejected (ret=0x%02x)\n",
-			 method, input, obj->buffer.pointer[0]);
+			 "%s rejected (ret=0x%02x)\n",
+			 label, obj->buffer.pointer[0]);
 		ret = -EINVAL;
 	} else {
-		dev_dbg(&g->wdev->dev,
-			"WMBH method %u in=0x%llx accepted\n", method, input);
+		dev_dbg(&g->wdev->dev, "%s accepted\n", label);
 	}
 done:
 	kfree(out.pointer);
+	return ret;
+}
+
+static int wmbh_set_u64(struct predatorsense_gaming *g, u8 method, u64 input)
+{
+	u8 in_buf[8];
+	char label[48];
+	int ret;
+
+	pack_u64_le(in_buf, input);
+	snprintf(label, sizeof(label), "WMBH method %u in=0x%llx", method, input);
+
+	mutex_lock(&g->lock);
+	ret = wmbh_eval_set_locked(g, method, in_buf, sizeof(in_buf), label);
+	mutex_unlock(&g->lock);
 	return ret;
 }
 
@@ -314,9 +324,8 @@ static const struct attribute_group *predatorsense_gaming_groups[] = {
  */
 static int wmbh_set_lightbar_locked(struct predatorsense_gaming *g)
 {
-	u8 mode = g->lb_mode;
 	u8 in_buf[16] = {
-		mode,
+		g->lb_mode,
 		g->lb_speed,
 		g->lb_brightness,
 		0x00,
@@ -325,36 +334,11 @@ static int wmbh_set_lightbar_locked(struct predatorsense_gaming *g)
 		0x03, 0x02,
 		0, 0, 0, 0, 0, 0
 	};
-	struct acpi_buffer in  = { sizeof(in_buf), in_buf };
-	struct acpi_buffer out = { ACPI_ALLOCATE_BUFFER, NULL };
-	union acpi_object *obj;
-	acpi_status status;
-	int ret = 0;
+	char label[32];
 
-	status = wmidev_evaluate_method(g->wdev, 0,
-					WMBH_SET_KB_BACKLIGHT, &in, &out);
-
-	if (ACPI_FAILURE(status)) {
-		dev_warn(&g->wdev->dev,
-			 "lightbar mode=%u ACPI status 0x%x\n", mode, status);
-		return -EIO;
-	}
-
-	obj = out.pointer;
-	if (!obj || obj->type != ACPI_TYPE_BUFFER ||
-	    obj->buffer.length < 1) {
-		ret = -EINVAL;
-		goto done;
-	}
-	if (obj->buffer.pointer[0] != 0) {
-		dev_warn(&g->wdev->dev,
-			 "lightbar mode=%u rejected (ret=0x%02x)\n",
-			 mode, obj->buffer.pointer[0]);
-		ret = -EINVAL;
-	}
-done:
-	kfree(out.pointer);
-	return ret;
+	snprintf(label, sizeof(label), "lightbar mode=%u", g->lb_mode);
+	return wmbh_eval_set_locked(g, WMBH_SET_KB_BACKLIGHT,
+				    in_buf, sizeof(in_buf), label);
 }
 
 static int wmbh_set_lightbar(struct predatorsense_gaming *g)

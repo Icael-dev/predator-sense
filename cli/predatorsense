@@ -2243,8 +2243,6 @@ def cmd_power_rgb_apply(_: argparse.Namespace) -> None:
     cmd_rgb_static(ns)
 
 
-PPD_UNIT = "power-profiles-daemon.service"
-
 # Other daemons that also drive /sys/firmware/acpi/platform_profile (or
 # otherwise fight us for CPU/thermal control). On a plug/unplug event
 # they re-apply their own choice, which is exactly what stomps on our
@@ -2289,15 +2287,6 @@ def _active_power_managers() -> list[tuple[str, str]]:
 def _masked_power_managers() -> list[tuple[str, str]]:
     return [(label, unit) for label, unit in POWER_MANAGER_UNITS
             if _unit_is_masked(unit)]
-
-
-# Back-compat shims: the original code only knew about PPD.
-def _ppd_is_active() -> bool:
-    return _unit_is_active(PPD_UNIT)
-
-
-def _ppd_is_masked() -> bool:
-    return _unit_is_masked(PPD_UNIT)
 
 
 def _do_detach_ppd() -> None:
@@ -2535,13 +2524,7 @@ def _require_lightbar() -> None:
 
 
 def _hex_to_rgb(s: str) -> tuple[int, int, int]:
-    s = s.strip().lstrip("#")
-    if len(s) != 6:
-        die(f"colour must be RRGGBB hex, got {s!r}")
-    try:
-        return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
-    except ValueError:
-        die(f"colour must be RRGGBB hex, got {s!r}")
+    return parse_rgb(s)
 
 
 def _write_lb(attr: str, value: str) -> None:
@@ -2718,21 +2701,47 @@ def cmd_lightbar_wake(args: argparse.Namespace) -> None:
     print(f"lightbar woken (mode={target}, red, brightness 100)")
 
 
+def _lb_dict_to_set_payload(lb: dict) -> str | None:
+    """Convert a lightbar JSON dict to the kernel `set` attr payload string."""
+    mode_name = str(lb.get("mode") or "").strip().lower()
+    if mode_name not in LB_MODE_IDS:
+        return None
+    mode_id = LB_MODE_IDS[mode_name]
+    try:
+        bright = max(0, min(255, int(lb.get("brightness", 100))))
+    except (TypeError, ValueError):
+        bright = 100
+    try:
+        speed = max(0, min(255, int(lb.get("speed", 5))))
+    except (TypeError, ValueError):
+        speed = 5
+    r, g, b = _parse_lb_hex_rgb(str(lb.get("color") or "ff0000"))
+    return f"{mode_id} {bright} {speed} {r} {g} {b}"
+
+
+def _plugin_dirs(*subdirs: str) -> list[Path]:
+    """Search order: user overrides, source checkout, system installs."""
+    out: list[Path] = []
+    cfg = _real_home() / ".config" / "predatorsense"
+    for part in subdirs:
+        cfg = cfg / part
+    if cfg.is_dir():
+        out.append(cfg)
+    here = Path(__file__).resolve().parent
+    for root in (here, Path("/usr/local/share/predatorsense"), Path("/usr/share/predatorsense")):
+        cand = root
+        for part in subdirs:
+            cand = cand / part
+        if cand.is_dir():
+            out.append(cand)
+    return out
+
+
 # ---- unified themes (keyboard + lightbar in one shot) -----------------------
 
 def _unified_dirs() -> list[Path]:
     """Search order: user overrides, source checkout, system installs."""
-    out: list[Path] = []
-    cfg = _real_home() / ".config" / "predatorsense" / "designs" / "unified"
-    if cfg.is_dir():
-        out.append(cfg)
-    here = Path(__file__).resolve().parent
-    for cand in (here / "designs" / "unified",
-                 Path("/usr/local/share/predatorsense/designs/unified"),
-                 Path("/usr/share/predatorsense/designs/unified")):
-        if cand.is_dir():
-            out.append(cand)
-    return out
+    return _plugin_dirs("designs", "unified")
 
 
 def _find_unified(name_or_path: str) -> Path:
@@ -2828,26 +2837,12 @@ def _apply_lightbar_section(lb: dict) -> None:
     if not PREDATORSENSE_LIGHTBAR_DIR.exists():
         print("  lightbar half skipped: no /sys/class/predatorsense/lightbar0")
         return
-    mode_name = (lb.get("mode") or "").strip().lower()
-    if mode_name not in LB_MODE_IDS:
-        print(f"  lightbar half skipped: unknown mode {mode_name!r}")
+    payload = _lb_dict_to_set_payload(lb)
+    if payload is None:
+        print(f"  lightbar half skipped: unknown mode {lb.get('mode')!r}")
         return
-    mode_id = LB_MODE_IDS[mode_name]
     try:
-        bright = int(lb.get("brightness", 100))
-    except (TypeError, ValueError):
-        bright = 100
-    try:
-        speed = int(lb.get("speed", 5))
-    except (TypeError, ValueError):
-        speed = 5
-    color = (lb.get("color") or "ff0000").lstrip("#")
-    try:
-        r = int(color[0:2], 16); g = int(color[2:4], 16); b = int(color[4:6], 16)
-    except (ValueError, IndexError):
-        r, g, b = 0xff, 0, 0
-    try:
-        _write_lb("set", f"{mode_id} {bright} {speed} {r} {g} {b}")
+        _write_lb("set", payload)
         _autosave_lightbar()
     except SystemExit:
         pass
@@ -2919,17 +2914,7 @@ def cmd_unified_save(args: argparse.Namespace) -> None:
 
 def _unified_anim_dirs() -> list[Path]:
     """Same lookup order as _unified_dirs but for animations."""
-    out: list[Path] = []
-    cfg = _real_home() / ".config" / "predatorsense" / "animations" / "unified"
-    if cfg.is_dir():
-        out.append(cfg)
-    here = Path(__file__).resolve().parent
-    for cand in (here / "animations" / "unified",
-                 Path("/usr/local/share/predatorsense/animations/unified"),
-                 Path("/usr/share/predatorsense/animations/unified")):
-        if cand.is_dir():
-            out.append(cand)
-    return out
+    return _plugin_dirs("animations", "unified")
 
 
 def _find_unified_anim(name_or_path: str) -> Path:
@@ -2985,25 +2970,10 @@ def _apply_unified_step(state: dict) -> None:
 
     lb = state.get("lightbar")
     if isinstance(lb, dict) and PREDATORSENSE_LIGHTBAR_DIR.exists():
-        mode_name = (lb.get("mode") or "static").strip().lower()
-        if mode_name in LB_MODE_IDS:
-            mode_id = LB_MODE_IDS[mode_name]
+        payload = _lb_dict_to_set_payload({"mode": "static", **lb})
+        if payload is not None:
             try:
-                bright = int(lb.get("brightness", 100))
-            except (TypeError, ValueError):
-                bright = 100
-            try:
-                speed = int(lb.get("speed", 5))
-            except (TypeError, ValueError):
-                speed = 5
-            hex_c = (lb.get("color") or "ff0000").lstrip("#")
-            try:
-                r = int(hex_c[0:2], 16); g = int(hex_c[2:4], 16); b = int(hex_c[4:6], 16)
-            except (ValueError, IndexError):
-                r, g, b = 0xff, 0, 0
-            try:
-                (PREDATORSENSE_LIGHTBAR_DIR / "set").write_text(
-                    f"{mode_id} {bright} {speed} {r} {g} {b}")
+                (PREDATORSENSE_LIGHTBAR_DIR / "set").write_text(payload)
             except OSError as e:
                 sys.stderr.write(f"lightbar step failed: {e}\n")
 
@@ -3080,27 +3050,8 @@ def cmd_lightbar_modes(_: argparse.Namespace) -> None:
 # ---- lightbar animations ----------------------------------------------------
 
 def _lb_animation_dirs() -> list[Path]:
-    """Search order:
-       1. ~/.config/predatorsense/animations/lightbar/   (user overrides)
-       2. Source-checkout sibling (cli/ and tui/ next to each other)
-       3. /usr/local/share/predatorsense/animations/lightbar/
-       4. /usr/share/predatorsense/animations/lightbar/
-
-    Note: the Makefile installs `cli/animations/*` to
-    `$SHAREDIR/animations/*` (no `cli/` segment), so the system paths
-    below intentionally drop that segment too.
-    """
-    out: list[Path] = []
-    cfg = _real_home() / ".config" / "predatorsense" / "animations" / "lightbar"
-    if cfg.is_dir():
-        out.append(cfg)
-    here = Path(__file__).resolve().parent
-    for cand in (here / "animations" / "lightbar",
-                 Path("/usr/local/share/predatorsense/animations/lightbar"),
-                 Path("/usr/share/predatorsense/animations/lightbar")):
-        if cand.is_dir():
-            out.append(cand)
-    return out
+    """Search order: user overrides, source checkout, system installs."""
+    return _plugin_dirs("animations", "lightbar")
 
 
 def _find_lb_animation(name_or_path: str) -> Path:
@@ -3217,46 +3168,32 @@ def cmd_lightbar_anim(args: argparse.Namespace) -> None:
     print("animation stopped, lightbar off")
 
 
-def cmd_tui(args: argparse.Namespace) -> None:
-    """Launch the Textual TUI. Searches the usual install paths + a
-    source checkout. Forwards any extra argv straight through.
-    """
+def _launch_frontend(script_name: str, extra_args: list[str], label: str) -> None:
+    """Locate and exec a frontend script (`tui.py` or `desktop.py`)."""
     candidates = [
-        Path("/usr/local/share/predatorsense/tui/tui.py"),
-        Path("/usr/share/predatorsense/tui/tui.py"),
-        # Source checkout: alongside cli/predatorsense
-        Path(__file__).resolve().parent.parent / "tui" / "tui.py",
-        # Or under /usr/local/bin's sibling /usr/local/share
-        Path(sys.argv[0]).resolve().parent.parent / "share" / "predatorsense" / "tui" / "tui.py",
+        Path(f"/usr/local/share/predatorsense/tui/{script_name}"),
+        Path(f"/usr/share/predatorsense/tui/{script_name}"),
+        Path(__file__).resolve().parent.parent / "tui" / script_name,
+        Path(sys.argv[0]).resolve().parent.parent / "share" / "predatorsense" / "tui" / script_name,
     ]
-    tui_path = next((p for p in candidates if p.is_file()), None)
-    if tui_path is None:
-        die("can't find tui.py — install via `sudo make install` "
+    target = next((p for p in candidates if p.is_file()), None)
+    if target is None:
+        die(f"can't find {script_name} — install via `sudo make install` "
             "or run from a source checkout (cli/ + tui/ as siblings)")
-    extra = getattr(args, "tui_args", []) or []
     try:
-        os.execvp(sys.executable, [sys.executable, str(tui_path), *extra])
+        os.execvp(sys.executable, [sys.executable, str(target), *extra_args])
     except OSError as e:
-        die(f"failed to exec TUI: {e}")
+        die(f"failed to exec {label}: {e}")
+
+
+def cmd_tui(args: argparse.Namespace) -> None:
+    """Launch the Textual TUI. Forwards any extra argv straight through."""
+    _launch_frontend("tui.py", getattr(args, "tui_args", []) or [], "TUI")
 
 
 def cmd_gui(args: argparse.Namespace) -> None:
     """Launch the optional GTK desktop interface."""
-    candidates = [
-        Path("/usr/local/share/predatorsense/tui/desktop.py"),
-        Path("/usr/share/predatorsense/tui/desktop.py"),
-        Path(__file__).resolve().parent.parent / "tui" / "desktop.py",
-        Path(sys.argv[0]).resolve().parent.parent / "share" / "predatorsense" / "tui" / "desktop.py",
-    ]
-    gui_path = next((path for path in candidates if path.is_file()), None)
-    if gui_path is None:
-        die("can't find desktop.py — install via `sudo make install` "
-            "or run from a source checkout (cli/ + tui/ as siblings)")
-    extra = getattr(args, "gui_args", []) or []
-    try:
-        os.execvp(sys.executable, [sys.executable, str(gui_path), *extra])
-    except OSError as error:
-        die(f"failed to exec desktop interface: {error}")
+    _launch_frontend("desktop.py", getattr(args, "gui_args", []) or [], "desktop interface")
 
 
 def cmd_battery_behaviour(args: argparse.Namespace) -> None:
@@ -3478,28 +3415,10 @@ def _restore_lightbar_from_snap(snap: dict) -> None:
         sys.stderr.write("lightbar restore: /sys/class/predatorsense/lightbar0 not present "
                          "(predatorsense not loaded yet?); skipping\n")
         return
-    mode_name = (lb.get("mode") or "").strip().lower()
-    if mode_name not in LB_MODE_IDS:
-        sys.stderr.write(f"lightbar restore: unknown saved mode {mode_name!r}; skipping\n")
+    payload = _lb_dict_to_set_payload(lb)
+    if payload is None:
+        sys.stderr.write(f"lightbar restore: unknown saved mode {lb.get('mode')!r}; skipping\n")
         return
-    mode_id = LB_MODE_IDS[mode_name]
-    try:
-        bright = int(lb.get("brightness") or 100)
-    except (TypeError, ValueError):
-        bright = 100
-    try:
-        speed = int(lb.get("speed") or 5)
-    except (TypeError, ValueError):
-        speed = 5
-    hex_color = (lb.get("color") or "ff0000").strip().lstrip("#")
-    try:
-        r = int(hex_color[0:2], 16)
-        g = int(hex_color[2:4], 16)
-        b = int(hex_color[4:6], 16)
-    except (ValueError, IndexError):
-        r, g, b = 0xff, 0, 0
-
-    payload = f"{mode_id} {bright} {speed} {r} {g} {b}"
     target = PREDATORSENSE_LIGHTBAR_DIR / "set"
     # Retry loop to ride out the udev → chgrp race on cold boot.
     last_err = None

@@ -570,6 +570,25 @@ class PredatorSenseClient:
     def list_designs(self) -> dict[str, Path]:
         return _list_share_dir("designs")
 
+    def list_unified_themes(self) -> dict[str, Path]:
+        """{name: path}; precedence: user > /usr/local/share > /usr/share > checkout."""
+        out: dict[str, Path] = {}
+        search_roots = list(reversed(SHARE_DIRS))
+        checkout = _SHARE_DIR / "cli"
+        if checkout.is_dir():
+            search_roots.insert(0, checkout)
+        for root in search_roots:
+            d = root / "designs" / "unified"
+            if not d.is_dir():
+                continue
+            for f in sorted(d.glob("*.json")):
+                out[f.stem] = f
+        user = USER_CONFIG / "designs" / "unified"
+        if user.is_dir():
+            for f in sorted(user.glob("*.json")):
+                out[f.stem] = f
+        return out
+
 
 def _list_share_dir(kind: str) -> dict[str, Path]:
     """{name: path}; precedence: user > /usr/local/share > /usr/share > checkout."""

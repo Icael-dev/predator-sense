@@ -136,61 +136,37 @@ static int read_mode(struct predatorsense_battery *bat, u8 query, int *out)
 
 /* --------------------------------------------------- sysfs attributes */
 
-static ssize_t health_mode_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	struct predatorsense_battery *bat = dev_get_drvdata(dev);
-	int v, err;
+#define DEFINE_BAT_BOOL_ATTR(_name, _func)				\
+static ssize_t _name##_show(struct device *dev,				\
+			    struct device_attribute *attr, char *buf)	\
+{									\
+	struct predatorsense_battery *bat = dev_get_drvdata(dev);	\
+	int v, err;							\
+									\
+	err = read_mode(bat, _func, &v);				\
+	if (err)							\
+		return err;						\
+	return sysfs_emit(buf, "%d\n", v);				\
+}									\
+									\
+static ssize_t _name##_store(struct device *dev,			\
+			     struct device_attribute *attr,		\
+			     const char *buf, size_t count)		\
+{									\
+	struct predatorsense_battery *bat = dev_get_drvdata(dev);	\
+	bool enable;							\
+	int err;							\
+									\
+	err = kstrtobool(buf, &enable);					\
+	if (err)							\
+		return err;						\
+	err = wmbe_set(bat, _func, enable);				\
+	return err ? err : count;					\
+}									\
+static DEVICE_ATTR_RW(_name)
 
-	err = read_mode(bat, WMBE_FUNC_HEALTH, &v);
-	if (err)
-		return err;
-	return sysfs_emit(buf, "%d\n", v);
-}
-
-static ssize_t health_mode_store(struct device *dev,
-				 struct device_attribute *attr,
-				 const char *buf, size_t count)
-{
-	struct predatorsense_battery *bat = dev_get_drvdata(dev);
-	bool enable;
-	int err;
-
-	err = kstrtobool(buf, &enable);
-	if (err)
-		return err;
-	err = wmbe_set(bat, WMBE_FUNC_HEALTH, enable);
-	return err ? err : count;
-}
-static DEVICE_ATTR_RW(health_mode);
-
-static ssize_t calibration_mode_show(struct device *dev,
-				     struct device_attribute *attr, char *buf)
-{
-	struct predatorsense_battery *bat = dev_get_drvdata(dev);
-	int v, err;
-
-	err = read_mode(bat, WMBE_FUNC_CALIBRATION, &v);
-	if (err)
-		return err;
-	return sysfs_emit(buf, "%d\n", v);
-}
-
-static ssize_t calibration_mode_store(struct device *dev,
-				      struct device_attribute *attr,
-				      const char *buf, size_t count)
-{
-	struct predatorsense_battery *bat = dev_get_drvdata(dev);
-	bool enable;
-	int err;
-
-	err = kstrtobool(buf, &enable);
-	if (err)
-		return err;
-	err = wmbe_set(bat, WMBE_FUNC_CALIBRATION, enable);
-	return err ? err : count;
-}
-static DEVICE_ATTR_RW(calibration_mode);
+DEFINE_BAT_BOOL_ATTR(health_mode,      WMBE_FUNC_HEALTH);
+DEFINE_BAT_BOOL_ATTR(calibration_mode, WMBE_FUNC_CALIBRATION);
 
 /* charge_control_end_threshold mirrors mainline acer_wmi_battery /
  * power_supply convention. The hardware only supports a fixed-80%

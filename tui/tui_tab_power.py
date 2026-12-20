@@ -10,6 +10,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, ScrollableContainer
 from textual.widgets import Button, Checkbox, Static
 
+from tui_common import POWER_LABELS
 from tui_widgets import ButtonGrid, FanSpinner, Panel, InfoButton
 
 
@@ -22,18 +23,7 @@ class PowerTabMixin:
     # Raw names that are NOT allowed on battery without Advanced.
     _BATTERY_HIGH_POWER = ("balanced-performance", "performance")
 
-    # Map the raw kernel platform_profile names to the PredatorSense /
-    # user-facing names. The right column is what the firmware actually
-    # accepts; the left is what gamers expect to see. We rename
-    # `performance` -> "Turbo" and `balanced-performance` -> "Performance"
-    # to match PredatorSense Windows.
-    POWER_LABELS = {
-        "low-power":             "Eco",
-        "quiet":                 "Quiet",
-        "balanced":              "Balanced",
-        "balanced-performance":  "Performance",
-        "performance":           "Turbo",
-    }
+    POWER_LABELS = POWER_LABELS
 
     # ---------- compose
 

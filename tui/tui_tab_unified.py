@@ -62,7 +62,7 @@ class UnifiedTabMixin:
             return
         # Drop everything currently in the container then re-populate.
         await box.remove_children()
-        themes = self._list_unified_themes()
+        themes = self.client.list_unified_themes()
         if not themes:
             await box.mount(Static("[yellow]no unified themes found "
                                    "(install missing?)[/]"))
@@ -101,28 +101,6 @@ class UnifiedTabMixin:
         noun = "theme" if len(themes) == 1 else "themes"
         self.query_one("#uni_status", Static).update(
             f"  {len(themes)} {noun} available")
-
-    def _list_unified_themes(self) -> dict:
-        """Mirror _list_unified() from the CLI."""
-        from pathlib import Path as _P
-        out: dict[str, _P] = {}
-        candidates = [
-            _real_home() / ".config" / "predatorsense" / "designs" / "unified",
-            _P("/usr/local/share/predatorsense/designs/unified"),
-            _P("/usr/share/predatorsense/designs/unified"),
-        ]
-        # Source-checkout fallback (cli/ next to tui/)
-        try:
-            here = _P(__file__).resolve().parent
-            candidates.append(here.parent / "cli" / "designs" / "unified")
-        except Exception:
-            pass
-        for d in candidates:
-            if not d.is_dir():
-                continue
-            for f in d.glob("*.json"):
-                out.setdefault(f.stem, f)
-        return out
 
     def _apply_unified(self, name: str) -> None:
         self._run_cli(

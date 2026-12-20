@@ -672,43 +672,6 @@ class KeyboardView(Static):
             self.app.action_cell_clicked(cell)
 
 
-# ------------------------------------------------------------------ status bar
-
-class StatusBar(Static):
-    """Shows current mode / colour / brightness / running scheme."""
-
-    def __init__(self, client: PredatorSenseClient, *, id=None):
-        super().__init__(id=id)
-        self.client = client
-        self._last = None
-
-    def on_mount(self) -> None:
-        self.set_interval(0.5, self._refresh)
-        self._refresh()
-
-    def _refresh(self) -> None:
-        # Skip while on a hidden tab.
-        if self.size.area == 0:
-            return
-        try:
-            mode = self.client.get_mode() or "?"
-            color = self.client.get_color() or "—"
-            bright = self.client.get_brightness()
-            dev = self.client.device_name()
-        except Exception as e:
-            self.update(f"[bold red]error:[/] {e}")
-            return
-        markup = (
-            f"[b]{dev}[/]   mode=[cyan]{mode}[/]  colour=[magenta]{color}[/]  "
-            f"brightness=[yellow]{bright}[/]/255"
-        )
-        # Only repaint when something actually changed.
-        if markup == self._last:
-            return
-        self._last = markup
-        self.update(markup)
-
-
 # -------------------------------------------------------------- ButtonGrid
 
 class ButtonGrid(ScrollableContainer):

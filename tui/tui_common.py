@@ -12,6 +12,15 @@ import re
 
 HEX_RE = re.compile(r"#?[0-9a-fA-F]{6}$")
 
+# Map raw kernel platform_profile names to PredatorSense display names.
+POWER_LABELS = {
+    "low-power":            "Eco",
+    "quiet":                "Quiet",
+    "balanced":             "Balanced",
+    "balanced-performance": "Performance",
+    "performance":          "Turbo",
+}
+
 # Our own neon theme (registered in tui.py) leads the cycle so 't'
 # always returns home; Textual's built-ins follow for users who care.
 THEMES = [

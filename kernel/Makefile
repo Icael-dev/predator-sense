@@ -3,11 +3,11 @@
 # Out-of-tree build for predatorsense.
 
 obj-m += predatorsense.o
-predatorsense-objs := predatorsense-main.o predatorsense-battery.o \
-                       predatorsense-gaming.o
+predatorsense-y := predatorsense-main.o predatorsense-battery.o \
+                    predatorsense-gaming.o
 
 KDIR ?= /lib/modules/$(shell uname -r)/build
-PWD  := $(shell pwd)
+PWD  := $(CURDIR)
 
 # Auto-detect a Clang/LLVM-built kernel (Arch, CachyOS, and others).
 # Building an out-of-tree module with GCC against such a kernel fails:
