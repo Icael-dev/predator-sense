@@ -36,6 +36,7 @@ from app.widgets import (
 
 _HIDDEN_EFFECTS = frozenset({"off", "perkey"})
 _MULTICOLOR_EFFECTS = frozenset({"rainbow", "neon"})
+_LB_NO_COLOR_MODES = frozenset({"off", "rainbow", "neon", "wave"})
 
 _EFFECT_ICONS: dict[str, str] = {
     "off": "⏻",
@@ -47,6 +48,8 @@ _EFFECT_ICONS: dict[str, str] = {
     "rainbow": "✦",
     "snake": "∿",
     "ripple": "◎",
+    "scanner": "⇄",
+    "strobe": "⚡",
     "rain": "⋮",
     "explosion": "✺",
     "pulse": "◉",
@@ -165,6 +168,8 @@ class LightingPage(Gtk.ScrolledWindow):
         self._accent = "#00b0c8"
         self._playing = True
         self._effect_btns: dict[str, Gtk.Button] = {}
+        self._lb_mode_btns: dict[str, Gtk.Button] = {}
+        self._selected_lb_mode = "static"
         self._design_btns: dict[str, Gtk.Button] = {}
         self._active_design: str | None = read_active_design()
         self._anim_btns: dict[str, Gtk.Button] = {}
@@ -606,21 +611,61 @@ class LightingPage(Gtk.ScrolledWindow):
         box.append(prev_card)
 
         ctrl_card = make_card("ps-card-flat", spacing=12)
-        ctrl_card.append(make_label("LIGHTBAR CONTROLS", "ps-section-title"))
+        ctrl_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        ctrl_title = make_label("LIGHTBAR CONTROLS", "ps-section-title")
+        ctrl_title.set_hexpand(True)
+        ctrl_hdr.append(ctrl_title)
+        ctrl_hdr.append(make_pill("SELECT → APPLY", "cyan"))
+        ctrl_card.append(ctrl_hdr)
 
-        self.lb_modes = list(PredatorSenseClient.LIGHTBAR_MODES)
-        self.lb_mode_dd = Gtk.DropDown.new_from_strings(self.lb_modes)
+        # 1. Mode tiles at the top (consistent with Keyboard RGB)
+        self.lb_modes = [m for m in PredatorSenseClient.LIGHTBAR_MODES if m != "off"]
         cur_lb = self.client.get_lightbar() if self.client and self.client.lightbar_present() else {}
-        if cur_lb.get("mode") in self.lb_modes:
-            self.lb_mode_dd.set_selected(self.lb_modes.index(cur_lb["mode"]))
-        self.lb_mode_dd.connect("notify::selected", lambda _w, _p: self._sync_preview())
+        init_lb_mode = str(cur_lb.get("mode") or "static").lower()
+        self._selected_lb_mode = init_lb_mode if init_lb_mode in self.lb_modes else "static"
+
+        ctrl_card.append(make_label("EFFECT MODE", "ps-kv-label"))
+        lb_flow = Gtk.FlowBox()
+        lb_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        lb_flow.set_row_spacing(8)
+        lb_flow.set_column_spacing(8)
+        lb_flow.set_max_children_per_line(4)
+        lb_flow.set_homogeneous(True)
+        for mode in self.lb_modes:
+            btn = Gtk.Button()
+            btn.add_css_class("ps-effect-tile")
+            if mode == self._selected_lb_mode:
+                btn.add_css_class("active")
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            inner.set_halign(Gtk.Align.CENTER)
+            inner.set_valign(Gtk.Align.CENTER)
+            inner.append(make_label(_EFFECT_ICONS.get(mode.lower(), "◈"), "", xalign=0.5))
+            inner.append(make_label(mode.replace("_", " ").title(), "ps-muted", xalign=0.5))
+            btn.set_child(inner)
+            btn.connect("clicked", self._on_lb_mode_clicked, mode)
+            lb_flow.append(btn)
+            self._lb_mode_btns[mode] = btn
+        ctrl_card.append(lb_flow)
+
+        div_lb = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        div_lb.add_css_class("ps-divider")
+        ctrl_card.append(div_lb)
+
+        # 2. Color swatches + picker below (auto-disabled for multicolor/off modes)
+        ctrl_card.append(make_label("COLOR", "ps-kv-label"))
+        self.lb_swatch_box = self._make_swatch_bar(self._on_lb_swatch)
+        ctrl_card.append(self.lb_swatch_box)
 
         raw_col = str(cur_lb.get("color", "")).lstrip("#")
         init_col = f"#{raw_col}" if len(raw_col) == 6 else "#00b0c8"
-        lb_color_row, self.lb_color_entry, _ = _make_color_picker(
+        self.lb_color_row, self.lb_color_entry, _ = _make_color_picker(
             init_col, on_change=lambda _c: self._sync_preview()
         )
+        ctrl_card.append(self.lb_color_row)
+        self.lb_color_hint = make_label("", "ps-muted", wrap=True)
+        ctrl_card.append(self.lb_color_hint)
 
+        # 3. Brightness & Speed (1–10) side by side
         self.lb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
         self.lb_brightness.set_draw_value(True)
         try:
@@ -638,19 +683,15 @@ class LightingPage(Gtk.ScrolledWindow):
             self.lb_speed.set_value(5)
         self.lb_speed.connect("value-changed", lambda _s: self._sync_preview())
 
-        ctrl_card.append(self._make_swatch_bar(self._on_lb_swatch))
-
-        grid = Gtk.Grid(column_spacing=20, row_spacing=10)
-        grid.set_column_homogeneous(True)
-        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        self._control_row(left_col, "Mode", self.lb_mode_dd)
-        self._control_row(left_col, "Color", lb_color_row)
-        self._control_row(right_col, "Brightness", self.lb_brightness)
+        sliders_grid = Gtk.Grid(column_spacing=20, row_spacing=10)
+        sliders_grid.set_column_homogeneous(True)
+        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._control_row(left_col, "Brightness", self.lb_brightness)
         self._control_row(right_col, "Speed (1–10)", self.lb_speed)
-        grid.attach(left_col, 0, 0, 1, 1)
-        grid.attach(right_col, 1, 0, 1, 1)
-        ctrl_card.append(grid)
+        sliders_grid.attach(left_col, 0, 0, 1, 1)
+        sliders_grid.attach(right_col, 1, 0, 1, 1)
+        ctrl_card.append(sliders_grid)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.lb_off_btn = Gtk.Button(label="Off")
@@ -669,6 +710,7 @@ class LightingPage(Gtk.ScrolledWindow):
         actions.append(self.lb_apply_btn)
         ctrl_card.append(actions)
         box.append(ctrl_card)
+        self._update_lb_color_sensitivity()
         return box
 
     # -------------------------------------------------------------- Tab 3: Unified Scenes
@@ -879,6 +921,24 @@ class LightingPage(Gtk.ScrolledWindow):
         self.kb_color_entry.set_text(hex_color)
         self._sync_preview()
 
+    def _on_lb_mode_clicked(self, _btn, mode: str) -> None:
+        self._selected_lb_mode = mode
+        for m, b in self._lb_mode_btns.items():
+            (b.add_css_class if m == mode else b.remove_css_class)("active")
+        self._update_lb_color_sensitivity()
+        self._sync_preview()
+
+    def _update_lb_color_sensitivity(self) -> None:
+        if not hasattr(self, "lb_swatch_box"):
+            return
+        uses_color = self._selected_lb_mode.lower() not in _LB_NO_COLOR_MODES
+        self.lb_swatch_box.set_sensitive(uses_color)
+        self.lb_color_row.set_sensitive(uses_color)
+        if uses_color:
+            self.lb_color_hint.set_text("Applied to the selected single-color lightbar effect.")
+        else:
+            self.lb_color_hint.set_text("This lightbar mode uses built-in multi-color cycling.")
+
     def _on_lb_swatch(self, hex_color: str) -> None:
         self.lb_color_entry.set_text(hex_color)
         self._sync_preview()
@@ -896,7 +956,7 @@ class LightingPage(Gtk.ScrolledWindow):
         kb_b = int(self.kb_brightness.get_value())
         lb_b = int(self.lb_brightness.get_value())
         lb_s = max(1, min(10, int(round(self.lb_speed.get_value()))))
-        lb_mode = self.lb_modes[self.lb_mode_dd.get_selected()] if self.lb_modes else "static"
+        lb_mode = self._selected_lb_mode or "static"
 
         self.kb_preview.set_state(kb_mode=self._selected_kb_mode, kb_color=kb_col, kb_bright=kb_b)
         self.lb_preview.set_state(mode=lb_mode, color=lb_col, brightness=lb_b, speed=lb_s)
@@ -934,9 +994,9 @@ class LightingPage(Gtk.ScrolledWindow):
         if self.client is None or not self.client.lightbar_present():
             self._notify("Lightbar interface unavailable")
             return
-        mode = self.lb_modes[self.lb_mode_dd.get_selected()]
+        mode = self._selected_lb_mode or "static"
         color = None
-        if mode != "off":
+        if mode not in _LB_NO_COLOR_MODES:
             color = parse_color(self.lb_color_entry.get_text())
             if color is None:
                 self._notify("Enter a valid hex color like #00b0c8")
