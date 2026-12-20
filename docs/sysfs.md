@@ -96,3 +96,16 @@ python3 -c "import sys; sys.stdout.buffer.write(bytes([0x00, 0xff, 0x00] * int(s
 echo perkey > mode
 echo 1      > apply
 ```
+
+## Gaming & Fan Control — `/sys/class/predatorsense/gaming<N>/`
+
+When the firmware exposes the Acer WMI **`WMBH`** interface, the module also
+provides fan mode and manual speed controls alongside gaming attributes:
+
+| Attr | Mode | Values | Meaning |
+|------|------|--------|---------|
+| `fan_mode`  | rw | `auto`, `max`, `manual` | Selects EC automatic fan curve, maximum Turbo speed, or manual duty-cycle control. |
+| `fan_speed` | rw | `<cpu_pct> <gpu_pct>` (`0..100`) | Reads or sets target CPU and GPU fan percentages when in `manual` mode. |
+
+Access for non-root users in the `predatorsense` group is configured by
+`udev/70-predatorsense.rules` and `predatorsense-perms.service`.
