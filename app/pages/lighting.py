@@ -17,6 +17,7 @@ from app.data import (
     PredatorSenseClient,
     animation_supports_color,
     parse_color,
+    read_active_design,
     read_anim_color,
     read_anim_speed,
     read_keymap,
@@ -164,6 +165,8 @@ class LightingPage(Gtk.ScrolledWindow):
         self._accent = "#00b0c8"
         self._playing = True
         self._effect_btns: dict[str, Gtk.Button] = {}
+        self._design_btns: dict[str, Gtk.Button] = {}
+        self._active_design: str | None = read_active_design()
         self._anim_btns: dict[str, Gtk.Button] = {}
         self._colorable_anims: set[str] = set()
         self._selected_anim: str | None = None
@@ -312,7 +315,10 @@ class LightingPage(Gtk.ScrolledWindow):
         self.kb_off_btn.set_sensitive(self.client is not None)
         self.kb_off_btn.connect(
             "clicked",
-            lambda _b: self._run_action("keyboard off", self.client.rgb_off) if self.client else None,
+            lambda _b: (
+                self._set_active_design(None),
+                self._run_action("keyboard off", self.client.rgb_off),
+            ) if self.client else None,
         )
         phdr.append(plbl)
         phdr.append(play_btn)
@@ -456,7 +462,9 @@ class LightingPage(Gtk.ScrolledWindow):
             "ps-muted", wrap=True,
         )
         dh_lbl.set_hexpand(True)
+        self.design_card_pill = make_pill("○ NONE", "muted")
         des_hdr.append(dh_lbl)
+        des_hdr.append(self.design_card_pill)
         des_hdr.append(make_pill("INSTANT", "cyan"))
         des_view.append(des_hdr)
 
@@ -474,21 +482,13 @@ class LightingPage(Gtk.ScrolledWindow):
             btn.add_css_class("ps-btn-chip")
             btn.connect(
                 "clicked",
-                lambda _b, n=name: (
-                    setattr(self, "_preview_follow_live", True),
-                    self._run_action(
-                        f"design {n}",
-                        lambda: self.client.rgb_design(
-                            n,
-                            brightness=int(self.kb_brightness.get_value()),
-                            timeout=self._effective_timeout(),
-                        ),
-                    ),
-                ),
+                lambda _b, n=name: self._launch_design(n),
             )
             dflow.append(btn)
+            self._design_btns[name] = btn
         if designs:
             des_view.append(dflow)
+        self._sync_design_buttons()
         self.kb_cat_stack.add_named(des_view, "designs")
 
         # ---- Sub-view C: Per-Key Animations (live background worker, instant click)
@@ -749,11 +749,44 @@ class LightingPage(Gtk.ScrolledWindow):
         else:
             self.kb_color_hint.set_text("This effect uses built-in multi-color lighting.")
 
+    def _set_active_design(self, name: str | None) -> None:
+        self._active_design = name
+        self._sync_design_buttons()
+
+    def _sync_design_buttons(self) -> None:
+        if not hasattr(self, "design_card_pill"):
+            return
+        if self._active_design and self._active_design in self._design_btns:
+            set_pill(
+                self.design_card_pill,
+                f"● {self._active_design.replace('_', ' ').upper()}",
+                "green",
+            )
+        else:
+            set_pill(self.design_card_pill, "○ NONE", "muted")
+        for n, b in self._design_btns.items():
+            (b.add_css_class if n == self._active_design else b.remove_css_class)("active")
+
+    def _launch_design(self, name: str) -> None:
+        if self.client is None:
+            return
+        self._preview_follow_live = True
+        self._set_active_design(name)
+        self._run_action(
+            f"design {name}",
+            lambda: self.client.rgb_design(
+                name,
+                brightness=int(self.kb_brightness.get_value()),
+                timeout=self._effective_timeout(),
+            ),
+        )
+
     def _launch_animation(self, name: str) -> None:
         if self.client is None:
             return
         self._selected_anim = name
         self._preview_follow_live = True
+        self._set_active_design(None)
         self._update_anim_color_sensitivity()
         color = None
         if name in self._colorable_anims:
@@ -878,12 +911,14 @@ class LightingPage(Gtk.ScrolledWindow):
         bright = int(self.kb_brightness.get_value())
         timeout = self._effective_timeout()
         if mode == "off":
+            self._set_active_design(None)
             self._run_action("keyboard off", self.client.rgb_off)
             return
         color = parse_color(self.kb_color_entry.get_text())
         if color is None:
             self._notify("Enter a valid hex color like #00b0c8")
             return
+        self._set_active_design(None)
         if mode == "static":
             self._run_action(
                 "keyboard lighting",
@@ -940,6 +975,13 @@ class LightingPage(Gtk.ScrolledWindow):
         if active_anim and active_anim != self._selected_anim:
             self._selected_anim = active_anim
             self._update_anim_color_sensitivity()
+        if live_mode and (live_mode != "perkey" or active_anim):
+            if self._active_design is not None:
+                self._set_active_design(None)
+        elif live_mode == "perkey" and not active_anim:
+            saved_design = read_active_design()
+            if saved_design != self._active_design:
+                self._set_active_design(saved_design)
         last_err = bg.get("last_error")
 
         if running and active_anim:

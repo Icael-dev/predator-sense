@@ -33,6 +33,7 @@ GAMING_SYSFS = Path("/sys/class/predatorsense/gaming0")
 KEYBOARD_SYSFS = Path("/sys/class/predatorsense/keyboard0")
 BACKLIGHT_SYSFS = Path("/sys/class/backlight")
 KEYMAP_PATH = Path(os.path.expanduser("~")) / ".config" / "predatorsense" / "keymap.json"
+DEFAULT_PROFILE_PATH = Path(os.path.expanduser("~")) / ".config" / "predatorsense" / "profiles" / "default.json"
 BG_LOG_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.log"
 BG_PID_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.pid"
 ANIM_SPEED_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "anim_speed"
@@ -1040,6 +1041,22 @@ def animation_supports_color(path: Path) -> bool:
     return False
 
 
+def read_active_design(path: Path = DEFAULT_PROFILE_PATH) -> str | None:
+    """Read last-applied per-key design name from default profile (symlink-safe)."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("mode") != "perkey" or data.get("animation_name"):
+        return None
+    name = data.get("design_name")
+    return name if isinstance(name, str) and name else None
+
+
 def read_bg_log(lines: int = 60) -> str:
     if BG_LOG_PATH.is_symlink() or not BG_LOG_PATH.is_file():
         return "(no background worker logs yet)"
@@ -1332,6 +1349,7 @@ __all__ = [
     "format_doctor",
     "parse_color",
     "parse_cpu_list",
+    "read_active_design",
     "read_all_gpus",
     "read_all_hwmon_temps",
     "read_anim_color",
