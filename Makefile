@@ -37,9 +37,7 @@ SYSTEMD_BUTTON_UNIT := systemd/predatorsense-button.service
 SYSTEMD_PERMS_UNIT := systemd/predatorsense-perms.service
 MODULES_LOAD_CONF := modules-load.d/predatorsense.conf
 
-# TUI bits. The TUI is now invoked via the `predatorsense tui`
-# subcommand of the main CLI; the standalone `predatorsense-tui`
-# launcher was retired in favour of that single entry point.
+# Shared Python client library used by the GTK 4 desktop app.
 TUI_DIR          := tui
 
 # ANSI colour escapes for printf'd help / status output. Single-quoted
@@ -124,17 +122,20 @@ install:
 	fi
 	@printf '$(G)==>$(N) Installing modules-load.d entry to $(DESTDIR)$(MODULES_LOAD_DIR)/$(notdir $(MODULES_LOAD_CONF))\n'
 	@install -Dm644 $(MODULES_LOAD_CONF) $(DESTDIR)$(MODULES_LOAD_DIR)/$(notdir $(MODULES_LOAD_CONF))
-	@# TUI: client library + TUI .py modules to $(SHAREDIR)/tui/.
-	@# The TUI is invoked via `predatorsense tui` (no separate binary).
+	@# Shared client library (client.py + tui_common.py) used by the GTK 4 app.
 	@if [ -d $(TUI_DIR) ]; then \
-	    printf '$(G)==>$(N) Installing TUI to %s/tui/\n' "$(DESTDIR)$(SHAREDIR)"; \
+	    printf '$(G)==>$(N) Installing shared client library to %s/tui/\n' "$(DESTDIR)$(SHAREDIR)"; \
 	    mkdir -p $(DESTDIR)$(SHAREDIR)/tui; \
-	    find $(TUI_DIR) -maxdepth 1 -type f \( -name '*.py' -o -name '*.md' -o -name '*.tcss' \) \
-	        -exec install -m644 -t $(DESTDIR)$(SHAREDIR)/tui {} + ; \
+	    install -m644 $(TUI_DIR)/client.py $(TUI_DIR)/tui_common.py "$(DESTDIR)$(SHAREDIR)/tui/"; \
 	fi
-	@# Clean up any old standalone launcher from previous installs.
+	@# Clean up obsolete TUI files and standalone launcher from previous installs.
 	@rm -f $(DESTDIR)$(BINDIR)/predatorsense-tui
-	@rm -f $(DESTDIR)$(SHAREDIR)/tui/desktop.py
+	@rm -f $(DESTDIR)$(SHAREDIR)/tui/desktop.py \
+	       $(DESTDIR)$(SHAREDIR)/tui/tui.py \
+	       $(DESTDIR)$(SHAREDIR)/tui/tui.tcss \
+	       $(DESTDIR)$(SHAREDIR)/tui/tui_widgets.py \
+	       $(DESTDIR)$(SHAREDIR)/tui/tui_tab_*.py \
+	       $(DESTDIR)$(SHAREDIR)/tui/README.md
 	@# Native GTK 4 + libadwaita desktop application.
 	@if [ -d app ]; then \
 	    printf '$(G)==>$(N) Installing desktop app to %s/app/\n' "$(DESTDIR)$(SHAREDIR)"; \

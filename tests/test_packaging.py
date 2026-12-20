@@ -43,6 +43,9 @@ class StagedInstallTests(unittest.TestCase):
                 (stage / "usr/share/predatorsense/assets/predatorsense-logo.png").is_file()
             )
             self.assertFalse((stage / "usr/share/predatorsense/tui/desktop.py").exists())
+            self.assertFalse((stage / "usr/share/predatorsense/tui/tui.py").exists())
+            self.assertTrue((stage / "usr/share/predatorsense/tui/client.py").is_file())
+            self.assertTrue((stage / "usr/share/predatorsense/tui/tui_common.py").is_file())
             self.assertTrue((stage / "usr/share/predatorsense/keymaps/04f2-0117.json").is_file())
             for unit in (
                 "predatorsense-restore.service",

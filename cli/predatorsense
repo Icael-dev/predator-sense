@@ -3505,11 +3505,6 @@ def _launch_frontend(rel_path: str, extra_args: list[str], label: str) -> None:
         die(f"failed to exec {label}: {e}")
 
 
-def cmd_tui(args: argparse.Namespace) -> None:
-    """Launch the Textual TUI. Forwards any extra argv straight through."""
-    _launch_frontend("tui/tui.py", getattr(args, "tui_args", []) or [], "TUI")
-
-
 def cmd_app(args: argparse.Namespace) -> None:
     """Launch the PredatorSense GTK 4 + libadwaita desktop application."""
     _launch_frontend("app/main.py", getattr(args, "app_args", []) or [], "desktop app")
@@ -4174,15 +4169,6 @@ def build_parser() -> argparse.ArgumentParser:
     una.add_argument("--timeout", type=parse_timeout_nonneg, default=0,
                      help="stop after N seconds (0 = run forever)")
     una.set_defaults(func=cmd_unified_anim)
-
-    # ---- TUI launcher --------------------------------------------------
-    tp = sub.add_parser(
-        "tui",
-        help="launch the Textual TUI (live keyboard preview + lightbar + "
-             "power + battery tabs)")
-    tp.add_argument("tui_args", nargs=argparse.REMAINDER,
-                    help="extra args passed through to tui.py")
-    tp.set_defaults(func=cmd_tui)
 
     ap = sub.add_parser(
         "app",
