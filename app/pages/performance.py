@@ -356,9 +356,10 @@ class PerformancePage(Gtk.Box):
         if name not in self._temp_cards:
             title = name.replace("_", " ").upper()
             card = FacetedCard(
-                title, accent=self._accent, spacing=12, orientation=Gtk.Orientation.HORIZONTAL
+                title, accent=self._accent, simple=True, spacing=8,
+                orientation=Gtk.Orientation.HORIZONTAL,
             )
-            left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
             left.set_valign(Gtk.Align.CENTER)
             left.set_hexpand(True)
             readout = make_label("—°", "ps-big-readout")
@@ -366,7 +367,7 @@ class PerformancePage(Gtk.Box):
             left.append(make_label("CELSIUS", "ps-muted"))
             gauge = CircularGauge(
                 "", "°C", min_val=20, max_val=105, warn_frac=0.68, crit_frac=0.82,
-                size=108, show_center_text=False,
+                size=80, show_center_text=False,
             )
             gauge.set_accent(self._accent)
             gauge.set_valign(Gtk.Align.CENTER)
@@ -733,8 +734,25 @@ class PerformancePage(Gtk.Box):
                 f"Thermal status normal · warning at {threshold_c:.0f} °C, clears at ≤ {threshold_c - hysteresis_c:.0f} °C"
             )
 
-        self.temp_empty.set_visible(not bool(temps))
-        for name, val in temps.items():
+        display_temps: dict[str, float | int] = dict(temps)
+        ram_vals = [float(s["temp_c"]) for s in hwmon_temps if s.get("chip") == "spd5118"]
+        if ram_vals:
+            display_temps["ram"] = round(max(ram_vals))
+        for s in hwmon_temps:
+            chip = s.get("chip", "")
+            lbl = str(s.get("label", ""))
+            tc = s.get("temp_c")
+            if tc is None:
+                continue
+            if chip == "iwlwifi_1":
+                display_temps["wi-fi"] = round(float(tc))
+            elif chip == "coretemp" and lbl.startswith("Peak Core"):
+                display_temps["cpu_peak"] = round(float(tc))
+            elif chip == "nvme" and lbl == "Sensor 1":
+                display_temps["nvme_2"] = round(float(tc))
+
+        self.temp_empty.set_visible(not bool(display_temps))
+        for name, val in display_temps.items():
             _card, readout, gauge = self._ensure_temp_card(name)
             readout.set_text(f"{val}°")
             gauge.set_value(float(val))
