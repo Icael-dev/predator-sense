@@ -381,6 +381,29 @@ button.ps-top-icon:hover {
     border-color: #2a2a2a;
 }
 
+button.ps-subtab {
+    background-color: #1a1a1a;
+    background-image: none;
+    color: #9aa0a6;
+    border: 1px solid #2a2a2a;
+    border-radius: 7px;
+    padding: 8px 18px;
+    font-weight: 600;
+    font-size: 12px;
+}
+
+button.ps-subtab:hover {
+    border-color: #ACCENT_HEX#;
+    color: #eaeff5;
+}
+
+button.ps-subtab.active {
+    background-color: #ACCENT_DARK#;
+    color: #ACCENT_BRIGHT#;
+    border: 1px solid #ACCENT_HEX#;
+    font-weight: 700;
+}
+
 .ps-perf-list {
     background-color: transparent;
 }

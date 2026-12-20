@@ -533,9 +533,9 @@ class AeroBladeFan(Gtk.DrawingArea):
 
 
 class KeyboardPreview(Gtk.DrawingArea):
-    """Stylized glowing backlit keyboard + rear lightbar preview (predator-sense2 vibe)."""
+    """Live animated backlit keyboard preview (predator-sense1 obsidian styling)."""
 
-    def __init__(self, *, height: int = 178):
+    def __init__(self, *, height: int = 186, show_lightbar: bool = True):
         super().__init__()
         self._kb_mode = "static"
         self._kb_color = "#00b0c8"
@@ -543,9 +543,33 @@ class KeyboardPreview(Gtk.DrawingArea):
         self._lb_mode = "static"
         self._lb_color = "#00b0c8"
         self._lb_bright = 180
+        self._show_lightbar = show_lightbar
+        self._phase = 0.0
+        self._playing = True
+        self._timer_id = 0
         self.set_hexpand(True)
         self.set_content_height(height)
         self.set_draw_func(self._draw)
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
+
+    def _on_map(self, _w) -> None:
+        if self._timer_id == 0:
+            self._timer_id = GLib.timeout_add(66, self._tick)
+
+    def _on_unmap(self, _w) -> None:
+        if self._timer_id != 0:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = 0
+
+    def _tick(self) -> bool:
+        if self._playing and self._kb_mode not in ("off", "static"):
+            self._phase = (self._phase + 0.08) % (2.0 * math.pi)
+            self.queue_draw()
+        return True
+
+    def set_playing(self, playing: bool) -> None:
+        self._playing = playing
 
     def set_state(
         self,
@@ -582,21 +606,21 @@ class KeyboardPreview(Gtk.DrawingArea):
     def _draw(self, _area, cr, width: int, height: int) -> None:
         w = float(width)
         h = float(height)
-        pad = 12.0
-        kb_h = h - 52.0
+        pad = 10.0
+        reserve_lb = 34.0 if self._show_lightbar else 12.0
+        kb_h = h - reserve_lb - 8.0
         kb_w = w - pad * 2.0
         if kb_w < 120 or kb_h < 60:
             return
 
-        # Chassis tray
-        self._draw_rounded(cr, pad, 10.0, kb_w, kb_h, 10.0)
+        # Chassis tray (#0f1116)
+        self._draw_rounded(cr, pad, 6.0, kb_w, kb_h, 10.0)
         cr.set_source_rgba(0.059, 0.067, 0.086, 1.0)
         cr.fill_preserve()
         cr.set_line_width(1.2)
-        cr.set_source_rgba(0.58, 0.64, 0.72, 0.20)
+        cr.set_source_rgba(0.145, 0.169, 0.212, 1.0)
         cr.stroke()
 
-        # Key rows layout (relative widths)
         rows = [
             [1.0] * 15,
             [1.0] * 13 + [2.0],
@@ -606,10 +630,12 @@ class KeyboardPreview(Gtk.DrawingArea):
             [1.2, 1.2, 1.2, 6.2, 1.2, 1.2, 1.2, 1.6],
         ]
         kr, kg, kb, _ = hex_to_rgba(self._kb_color)
-        intensity = 0.0 if self._kb_mode == "off" else max(0.08, self._kb_bright / 255.0)
-        is_rainbow = self._kb_mode in ("rainbow", "neon", "aura")
+        base_int = 0.0 if self._kb_mode == "off" else max(0.10, self._kb_bright / 255.0)
+        mode = self._kb_mode.lower()
+        is_rainbow = mode in ("rainbow", "neon", "aura", "snake", "meteor")
+        is_breath = mode in ("breathing", "breath", "pulse", "explosion")
 
-        inner_x, inner_y = pad + 14.0, 20.0
+        inner_x, inner_y = pad + 14.0, 16.0
         inner_w, inner_h = kb_w - 28.0, kb_h - 20.0
         gap = 4.0
         row_h = (inner_h - gap * (len(rows) - 1)) / len(rows)
@@ -621,41 +647,164 @@ class KeyboardPreview(Gtk.DrawingArea):
             y = inner_y + r_idx * (row_h + gap)
             for c_idx, unit in enumerate(row):
                 kw = avail_w * (unit / total_units)
+                t = (x - inner_x) / max(1.0, inner_w)
                 if is_rainbow:
-                    t = (x - inner_x) / max(1.0, inner_w)
-                    tr = 0.5 + 0.5 * math.sin(2 * math.pi * t)
-                    tg = 0.5 + 0.5 * math.sin(2 * math.pi * (t + 0.33))
-                    tb = 0.5 + 0.5 * math.sin(2 * math.pi * (t + 0.66))
-                    cr_c, cg_c, cb_c = tr, tg, tb
+                    ph = t * 2.0 * math.pi - self._phase
+                    cr_c = 0.5 + 0.5 * math.sin(ph)
+                    cg_c = 0.5 + 0.5 * math.sin(ph + 2.094)
+                    cb_c = 0.5 + 0.5 * math.sin(ph + 4.188)
+                    intensity = base_int
+                elif is_breath:
+                    wave = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(self._phase * 1.4))
+                    cr_c, cg_c, cb_c = kr, kg, kb
+                    intensity = base_int * wave
+                elif mode in ("ripple", "rain", "stars"):
+                    shimmer = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(self._phase * 2.0 + r_idx * 1.1 + c_idx * 0.9))
+                    cr_c, cg_c, cb_c = kr, kg, kb
+                    intensity = base_int * shimmer
                 else:
                     cr_c, cg_c, cb_c = kr, kg, kb
+                    intensity = base_int
 
-                # Under-glow
+                # Soft key under-glow
                 self._draw_rounded(cr, x - 1.0, y - 1.0, kw + 2.0, row_h + 2.0, 3.0)
-                cr.set_source_rgba(cr_c, cg_c, cb_c, 0.20 * intensity)
+                cr.set_source_rgba(cr_c, cg_c, cb_c, 0.22 * intensity)
                 cr.fill()
 
-                # Key cap
+                # Keycap body + illuminated border
                 self._draw_rounded(cr, x, y, kw, row_h, 3.0)
-                cr.set_source_rgba(0.07, 0.09, 0.13, 0.96)
+                cr.set_source_rgba(0.08, 0.095, 0.125, 0.96)
                 cr.fill_preserve()
                 cr.set_line_width(1.1)
-                cr.set_source_rgba(cr_c, cg_c, cb_c, 0.22 + 0.68 * intensity)
+                cr.set_source_rgba(cr_c, cg_c, cb_c, 0.18 + 0.74 * intensity)
                 cr.stroke()
 
                 x += kw + gap
 
-        # Glowing rear lightbar strip right underneath
-        lb_y = 10.0 + kb_h + 18.0
-        lb_h = 8.0
-        lr, lg, lb, _ = hex_to_rgba(self._lb_color)
-        lb_int = 0.0 if self._lb_mode == "off" else max(0.08, self._lb_bright / 255.0)
-        self._draw_rounded(cr, pad + 36.0, lb_y - 3.0, kb_w - 72.0, lb_h + 6.0, 6.0)
-        cr.set_source_rgba(lr, lg, lb, 0.22 * lb_int)
-        cr.fill()
-        self._draw_rounded(cr, pad + 40.0, lb_y, kb_w - 80.0, lb_h, 4.0)
-        cr.set_source_rgba(lr, lg, lb, 0.16 + 0.84 * lb_int)
-        cr.fill()
+        if self._show_lightbar:
+            lb_y = 6.0 + kb_h + 12.0
+            lb_h = 8.0
+            lr, lg, lb, _ = hex_to_rgba(self._lb_color)
+            lb_int = 0.0 if self._lb_mode == "off" else max(0.08, self._lb_bright / 255.0)
+            self._draw_rounded(cr, pad + 36.0, lb_y - 3.0, kb_w - 72.0, lb_h + 6.0, 6.0)
+            cr.set_source_rgba(lr, lg, lb, 0.24 * lb_int)
+            cr.fill()
+            self._draw_rounded(cr, pad + 40.0, lb_y, kb_w - 80.0, lb_h, 4.0)
+            cr.set_source_rgba(lr, lg, lb, 0.16 + 0.84 * lb_int)
+            cr.fill()
+
+
+class LightbarPreview(Gtk.DrawingArea):
+    """Stylized glowing rear exhaust lightbar strip inspired by predator-sense1."""
+
+    def __init__(self, *, height: int = 86):
+        super().__init__()
+        self._mode = "static"
+        self._color = "#00b0c8"
+        self._bright = 200
+        self._phase = 0.0
+        self._playing = True
+        self._timer_id = 0
+        self.set_hexpand(True)
+        self.set_content_height(height)
+        self.set_draw_func(self._draw)
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
+
+    def _on_map(self, _w) -> None:
+        if self._timer_id == 0:
+            self._timer_id = GLib.timeout_add(66, self._tick)
+
+    def _on_unmap(self, _w) -> None:
+        if self._timer_id != 0:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = 0
+
+    def _tick(self) -> bool:
+        if self._playing and self._mode not in ("off", "static"):
+            self._phase = (self._phase + 0.08) % (2.0 * math.pi)
+            self.queue_draw()
+        return True
+
+    def set_playing(self, playing: bool) -> None:
+        self._playing = playing
+
+    def set_state(self, *, mode: str | None = None, color: str | None = None, brightness: int | None = None) -> None:
+        if mode is not None:
+            self._mode = mode
+        if color is not None:
+            self._color = color
+        if brightness is not None:
+            self._bright = max(0, min(255, brightness))
+        self.queue_draw()
+
+    def _draw(self, _area, cr, width: int, height: int) -> None:
+        w = float(width)
+        h = float(height)
+        if w < 120 or h < 44:
+            return
+        pad = 6.0
+        rad = 10.0
+        x0, y0, cw, ch = pad, pad, w - pad * 2, h - pad * 2
+
+        # Outer dark exhaust bay (#0b0c0f)
+        cr.new_path()
+        cr.arc(x0 + cw - rad, y0 + rad, rad, -math.pi / 2, 0)
+        cr.arc(x0 + cw - rad, y0 + ch - rad, rad, 0, math.pi / 2)
+        cr.arc(x0 + rad, y0 + ch - rad, rad, math.pi / 2, math.pi)
+        cr.arc(x0 + rad, y0 + rad, rad, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+        cr.set_source_rgba(0.043, 0.047, 0.059, 1.0)
+        cr.fill_preserve()
+        cr.set_line_width(1.2)
+        cr.set_source_rgba(0.145, 0.169, 0.212, 1.0)
+        cr.stroke()
+
+        bar_l = x0 + 28.0
+        bar_r = x0 + cw - 28.0
+        cy = y0 + ch / 2.0
+        bar_h = min(18.0, ch * 0.28)
+        mode = self._mode.lower()
+        base_int = 0.0 if mode == "off" else max(0.08, self._bright / 255.0)
+        rr, gg, bb, _ = hex_to_rgba(self._color)
+        segs = 28
+        seg_w = (bar_r - bar_l) / segs
+
+        for i in range(segs):
+            t = i / max(1, segs - 1)
+            sx = bar_l + i * seg_w
+            if mode in ("rainbow", "wave", "neon"):
+                ph = t * 2.0 * math.pi - self._phase
+                cr_c = 0.5 + 0.5 * math.sin(ph)
+                cg_c = 0.5 + 0.5 * math.sin(ph + 2.094)
+                cb_c = 0.5 + 0.5 * math.sin(ph + 4.188)
+                lum = base_int
+            elif mode in ("breathing", "breath", "pulse"):
+                wave = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(self._phase * 1.4))
+                cr_c, cg_c, cb_c = rr, gg, bb
+                lum = base_int * wave
+            else:
+                cr_c, cg_c, cb_c = rr, gg, bb
+                lum = base_int
+
+            # Soft outer bloom
+            cr.set_source_rgba(cr_c, cg_c, cb_c, 0.26 * lum)
+            cr.rectangle(sx - 1.0, cy - bar_h * 0.9, seg_w + 2.0, bar_h * 1.8)
+            cr.fill()
+            # Bright core strip
+            cr.set_source_rgba(cr_c, cg_c, cb_c, 0.14 + 0.86 * lum)
+            cr.rectangle(sx, cy - bar_h * 0.42, seg_w + 0.5, bar_h * 0.84)
+            cr.fill()
+
+        # Subtle center exhaust notch accents
+        mid = (bar_l + bar_r) * 0.5
+        cr.set_line_width(2.4)
+        cr.set_source_rgba(0.043, 0.047, 0.059, 1.0)
+        cr.move_to(mid - 16.0, cy - bar_h * 0.55)
+        cr.line_to(mid - 12.0, cy + bar_h * 0.55)
+        cr.move_to(mid + 16.0, cy - bar_h * 0.55)
+        cr.line_to(mid + 12.0, cy + bar_h * 0.55)
+        cr.stroke()
 
 
 class SparkChart(Gtk.DrawingArea):
