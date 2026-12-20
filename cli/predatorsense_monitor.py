@@ -148,8 +148,53 @@ class SystemMonitor:
         except OSError:
             return None
 
+    @staticmethod
+    def _query_nvidia_smi() -> list[dict[str, Any]]:
+        smi = shutil.which("nvidia-smi")
+        if not smi:
+            return []
+        try:
+            res = subprocess.run(
+                [
+                    smi,
+                    "--query-gpu=utilization.gpu,memory.used,memory.total,power.draw,clocks.gr",
+                    "--format=csv,noheader,nounits",
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, check=False, timeout=1.5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if res.returncode != 0:
+            return []
+
+        def _parse_float(value: str) -> float | None:
+            try:
+                return float(value)
+            except ValueError:
+                return None
+
+        out: list[dict[str, Any]] = []
+        for line in res.stdout.splitlines():
+            parts = [part.strip() for part in line.split(",")]
+            if len(parts) < 5:
+                continue
+            mem_used = _parse_float(parts[1])
+            mem_total = _parse_float(parts[2])
+            util = _parse_float(parts[0])
+            out.append({
+                "utilization_percent": round(util) if util is not None and 0 <= util <= 100 else None,
+                "vram_used_bytes": int(mem_used * 1024 * 1024) if mem_used is not None and mem_used >= 0 else None,
+                "vram_total_bytes": int(mem_total * 1024 * 1024) if mem_total is not None and mem_total > 0 else None,
+                "power_watts": _parse_float(parts[3]),
+                "frequency_mhz": _parse_float(parts[4]),
+            })
+        return out
+
     def _gpus(self) -> list[dict[str, Any]]:
         cards: list[dict[str, Any]] = []
+        nv_cache: list[dict[str, Any]] | None = None
+        nv_idx = 0
         pattern = str(self.sys_root / "class/drm/card[0-9]*")
         for card_path in sorted(Path(path) for path in glob.glob(pattern)):
             if not re.fullmatch(r"card\d+", card_path.name):
@@ -158,22 +203,47 @@ class SystemMonitor:
             vendor = self._read_text(device_path / "vendor")
             if vendor is None:
                 continue
-            utilization = self._read_int(device_path / "gpu_busy_percent")
+            utilization: int | float | None = self._read_int(device_path / "gpu_busy_percent")
             if utilization is not None and not 0 <= utilization <= 100:
                 utilization = None
             vram_used = self._read_int(device_path / "mem_info_vram_used")
             vram_total = self._read_int(device_path / "mem_info_vram_total")
-            frequency_mhz = self._gpu_frequency_mhz(device_path)
+            frequency_mhz = self._gpu_frequency_mhz(device_path, card_path)
             power_watts = self._gpu_power_watts(device_path)
+            runtime_status = self._read_text(device_path / "power/runtime_status")
             try:
                 driver = (device_path / "driver").resolve(strict=True).name
             except (OSError, RuntimeError):
                 driver = None
+
+            if (
+                vendor.lower() == "0x10de"
+                and driver == "nvidia"
+                and runtime_status == "active"
+                and utilization is None
+            ):
+                if nv_cache is None:
+                    nv_cache = self._query_nvidia_smi()
+                if nv_idx < len(nv_cache):
+                    nv = nv_cache[nv_idx]
+                    nv_idx += 1
+                    if utilization is None:
+                        utilization = nv["utilization_percent"]
+                    if vram_used is None:
+                        vram_used = nv["vram_used_bytes"]
+                    if vram_total is None:
+                        vram_total = nv["vram_total_bytes"]
+                    if frequency_mhz is None:
+                        frequency_mhz = nv["frequency_mhz"]
+                    if power_watts is None:
+                        power_watts = nv["power_watts"]
+
             cards.append({
                 "card": card_path.name,
                 "vendor": vendor,
                 "device": self._read_text(device_path / "device"),
                 "driver": driver,
+                "runtime_status": runtime_status,
                 "utilization_percent": utilization,
                 "vram_used_bytes": vram_used if vram_used is not None and vram_used >= 0 else None,
                 "vram_total_bytes": vram_total if vram_total is not None and vram_total > 0 else None,
@@ -182,10 +252,14 @@ class SystemMonitor:
             })
         return cards
 
-    def _gpu_frequency_mhz(self, device_path: Path) -> float | None:
-        current_mhz = self._read_int(device_path / "gt_cur_freq_mhz")
-        if current_mhz is not None and current_mhz > 0:
-            return float(current_mhz)
+    def _gpu_frequency_mhz(self, device_path: Path, card_path: Path | None = None) -> float | None:
+        candidates = [device_path / "gt_cur_freq_mhz"]
+        if card_path is not None:
+            candidates.insert(0, card_path / "gt/gt0/rps_cur_freq_mhz")
+        for candidate in candidates:
+            current_mhz = self._read_int(candidate)
+            if current_mhz is not None and current_mhz > 0:
+                return float(current_mhz)
 
         for hwmon in sorted((device_path / "hwmon").glob("hwmon*")):
             frequency_hz = self._read_int(hwmon / "freq1_input")
@@ -569,8 +643,16 @@ def format_diagnostics(report: dict[str, Any]) -> str:
     )
     for gpu in metrics.get("gpus", []):
         utilization = gpu.get("utilization_percent")
-        detail = f"{gpu['card']} GPU usage: {utilization}%" if utilization is not None else \
-            f"{gpu['card']} GPU usage: unavailable"
+        if utilization is not None:
+            detail = f"{gpu['card']} GPU usage: {utilization:g}%"
+        elif gpu.get("runtime_status") == "suspended":
+            detail = f"{gpu['card']} GPU usage: suspended"
+        else:
+            detail = f"{gpu['card']} GPU usage: unavailable"
+        vram_used = gpu.get("vram_used_bytes")
+        vram_total = gpu.get("vram_total_bytes")
+        if vram_used is not None and vram_total is not None:
+            detail += f", VRAM {format_bytes(vram_used)} / {format_bytes(vram_total)}"
         frequency = gpu.get("frequency_mhz")
         power = gpu.get("power_watts")
         if frequency is not None:
