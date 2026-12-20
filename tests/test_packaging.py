@@ -37,7 +37,10 @@ class StagedInstallTests(unittest.TestCase):
             self.assertTrue((stage / "usr/share/predatorsense/app/pages/dashboard.py").is_file())
             self.assertTrue((stage / "usr/share/applications/predatorsense.desktop").is_file())
             self.assertTrue(
-                (stage / "usr/share/icons/hicolor/scalable/apps/predatorsense.svg").is_file()
+                (stage / "usr/share/icons/hicolor/256x256/apps/predatorsense.png").is_file()
+            )
+            self.assertTrue(
+                (stage / "usr/share/predatorsense/assets/predatorsense-logo.png").is_file()
             )
             self.assertFalse((stage / "usr/share/predatorsense/tui/desktop.py").exists())
             self.assertTrue((stage / "usr/share/predatorsense/keymaps/04f2-0117.json").is_file())

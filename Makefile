@@ -148,8 +148,13 @@ install:
 	        | install -Dm755 /dev/stdin "$(DESTDIR)$(BINDIR)/predatorsense-buttond"; \
 	    install -Dm644 assets/predatorsense.desktop \
 	        "$(DESTDIR)$(PREFIX)/share/applications/predatorsense.desktop"; \
-	    install -Dm644 assets/predatorsense.svg \
-	        "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/predatorsense.svg"; \
+	    install -Dm644 assets/predatorsense.png \
+	        "$(DESTDIR)$(PREFIX)/share/icons/hicolor/256x256/apps/predatorsense.png"; \
+	    install -Dm644 assets/predatorsense.png \
+	        "$(DESTDIR)$(SHAREDIR)/assets/predatorsense.png"; \
+	    install -Dm644 assets/predatorsense-logo.png \
+	        "$(DESTDIR)$(SHAREDIR)/assets/predatorsense-logo.png"; \
+	    rm -f "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/predatorsense.svg"; \
 	fi
 	@# Reload udev rules (hidraw for the Predator button) and enable the
 	@# user button listener automatically on real installs (skipped for DESTDIR).
@@ -261,7 +266,9 @@ uninstall:
 	@rm -f  $(DESTDIR)$(BINDIR)/predatorsense-buttond
 	@rm -rf $(DESTDIR)$(SHAREDIR)/app
 	@rm -f  $(DESTDIR)$(PREFIX)/share/applications/predatorsense.desktop
+	@rm -f  $(DESTDIR)$(PREFIX)/share/icons/hicolor/256x256/apps/predatorsense.png
 	@rm -f  $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/predatorsense.svg
+	@rm -rf $(DESTDIR)$(SHAREDIR)/assets
 	@if [ -z "$(DESTDIR)" ]; then \
 	    udevadm control --reload 2>/dev/null || true; \
 	fi

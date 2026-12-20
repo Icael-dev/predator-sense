@@ -138,17 +138,30 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         sidebar_box.add_css_class("ps-sidebar")
 
-        brand_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        brand_row.add_css_class("ps-sidebar-header")
-        brand_icon = Gtk.Image.new_from_icon_name("predatorsense")
-        brand_icon.set_pixel_size(28)
-        brand_row.append(brand_icon)
-        brand_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        brand_text.set_valign(Gtk.Align.CENTER)
-        brand_text.append(make_label("PREDATOR", "ps-brand-bar"))
-        brand_text.append(make_label("CONTROL CENTER", "ps-eyebrow"))
-        brand_row.append(brand_text)
-        sidebar_box.append(brand_row)
+        brand_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        brand_box.add_css_class("ps-sidebar-header")
+        logo_path = next(
+            (
+                p for p in (
+                    __import__("pathlib").Path(__file__).resolve().parent.parent / "assets" / "predatorsense-logo.png",
+                    __import__("pathlib").Path("/usr/local/share/predatorsense/assets/predatorsense-logo.png"),
+                    __import__("pathlib").Path("/usr/share/predatorsense/assets/predatorsense-logo.png"),
+                )
+                if p.is_file()
+            ),
+            None,
+        )
+        if logo_path is not None:
+            brand_pic = Gtk.Picture.new_for_filename(str(logo_path))
+            brand_pic.set_can_shrink(True)
+            brand_pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+            brand_pic.set_size_request(156, 34)
+            brand_pic.set_halign(Gtk.Align.START)
+            brand_box.append(brand_pic)
+        else:
+            brand_box.append(make_label("PREDATOR", "ps-brand-bar"))
+        brand_box.append(make_label("CONTROL CENTER", "ps-eyebrow"))
+        sidebar_box.append(brand_box)
 
         self.nav_list = Gtk.ListBox()
         self.nav_list.add_css_class("ps-nav-list")
