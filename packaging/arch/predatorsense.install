@@ -1,0 +1,27 @@
+post_install() {
+    cat <<'EOF'
+==> PredatorSense post-install steps:
+  1. Add your user to the 'predatorsense' group (log out and back in after):
+       sudo usermod -aG predatorsense <username>
+  2. Enable passwordless sysfs permissions:
+       sudo systemctl enable --now predatorsense-perms.service
+  3. Enable the PredatorSense hardware button listener (your user session):
+       systemctl --user enable --now predatorsense-button.service
+  4. Optional user services:
+       systemctl --user enable --now predatorsense-restore.service
+       systemctl --user enable --now predatorsense-powerwatch.service
+  5. Load the module (or reboot):
+       sudo modprobe predatorsense
+  6. Verify readiness:
+       predatorsense doctor
+EOF
+}
+
+post_upgrade() {
+    cat <<'EOF'
+==> PredatorSense upgraded.
+  DKMS rebuilds the kernel module automatically if matching headers are installed.
+  Restart the hardware button listener in your user session if needed:
+       systemctl --user restart predatorsense-button.service
+EOF
+}

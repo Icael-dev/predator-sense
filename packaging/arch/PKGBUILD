@@ -1,0 +1,60 @@
+# Maintainer: Icael-dev <https://github.com/Icael-dev>
+
+pkgname=predatorsense-dkms
+pkgver=0.20.14
+pkgrel=1
+pkgdesc="Native GTK 4 control center, CLI, and DKMS kernel module for Acer Predator laptops"
+arch=('x86_64')
+url="https://github.com/Icael-dev/predator-sense"
+license=('GPL-2.0-only')
+depends=(
+    'python'
+    'dkms'
+    'gtk4'
+    'libadwaita'
+    'python-gobject'
+    'python-cairo'
+    'systemd'
+    'udev'
+)
+optdepends=(
+    'linux-headers: build the kernel module for the stock Arch kernel'
+    'linux-cachyos-headers: build the kernel module for the CachyOS kernel'
+    'linux-zen-headers: build the kernel module for the Zen kernel'
+    'nvidia-utils: live NVIDIA dGPU telemetry via nvidia-smi'
+)
+provides=('predatorsense')
+conflicts=('predatorsense')
+install='predatorsense.install'
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+# Replace 'SKIP' with real checksum via `updpkgsums` after publishing the GitHub tag.
+sha256sums=('SKIP')
+
+package() {
+    local _srcdir="predator-sense-${pkgver}"
+    cd "${srcdir}/${_srcdir}"
+
+    # 1. Userspace: CLI, assets, animations, designs, GTK 4 app, udev, systemd, modules-load.
+    make install \
+        DESTDIR="${pkgdir}" \
+        PREFIX=/usr \
+        UDEVDIR=/usr/lib/udev/rules.d \
+        SYSTEMD_USER_DIR=/usr/lib/systemd/user \
+        SYSTEMD_SYSTEM_DIR=/usr/lib/systemd/system \
+        MODULES_LOAD_DIR=/usr/lib/modules-load.d
+
+    # 2. DKMS kernel module sources (/usr/src/predatorsense-${pkgver}/).
+    local _dkmsdir="${pkgdir}/usr/src/predatorsense-${pkgver}"
+    install -dm755 "${_dkmsdir}"
+    install -m644 VERSION "${_dkmsdir}/VERSION"
+    install -m644 kernel/Makefile kernel/dkms.conf "${_dkmsdir}/"
+    install -m644 kernel/*.c kernel/*.h "${_dkmsdir}/"
+
+    # 3. Declarative system group creation via systemd-sysusers.
+    install -Dm644 packaging/arch/predatorsense.sysusers \
+        "${pkgdir}/usr/lib/sysusers.d/predatorsense.conf"
+
+    # 4. License.
+    install -Dm644 LICENSE \
+        "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
