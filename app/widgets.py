@@ -105,10 +105,6 @@ class PredatorTopBanner(Gtk.Overlay):
         bar.set_valign(Gtk.Align.CENTER)
         bar.set_hexpand(True)
 
-        self.page_badge = make_label("DASHBOARD", "ps-eyebrow")
-        self.page_badge.set_valign(Gtk.Align.CENTER)
-        bar.append(self.page_badge)
-
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
         bar.append(spacer)
@@ -125,7 +121,7 @@ class PredatorTopBanner(Gtk.Overlay):
         self._bg.queue_draw()
 
     def set_page_title(self, title: str) -> None:
-        self.page_badge.set_text(title.upper())
+        self._page_label = title.upper()
 
     def _draw(self, _area, cr, width: int, height: int) -> None:
         w = float(width)
