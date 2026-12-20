@@ -66,6 +66,7 @@ class PerformancePage(Gtk.Box):
         self._mem_hist: deque[float] = deque(maxlen=60)
         self._swap_hist: deque[float] = deque(maxlen=60)
         self._gpu_hist: deque[float] = deque(maxlen=60)
+        self._gpu_igpu_hist: deque[float] = deque(maxlen=60)
         self._rx_hist: deque[float] = deque(maxlen=60)
         self._tx_hist: deque[float] = deque(maxlen=60)
         self._disk_r_hist: deque[float] = deque(maxlen=60)
@@ -248,7 +249,15 @@ class PerformancePage(Gtk.Box):
         box.append(self.gpu_gauges_grid)
 
         card = make_card("ps-card-flat", spacing=6)
-        self.gpu_chart = SparkChart("Primary Active GPU", accent="#38bdf8", unit="%", height=195)
+        self.gpu_chart = SparkChart(
+            "GPU Utilization",
+            accent="#22c55e",
+            secondary_accent="#38bdf8",
+            primary_label="NVIDIA",
+            secondary_label="Intel",
+            unit="%",
+            height=195,
+        )
         card.append(self.gpu_chart)
         box.append(card)
 
@@ -572,16 +581,33 @@ class PerformancePage(Gtk.Box):
         # ---- All GPUs
         self._sync_gpu_gauges(gpus)
         _clear_box(self.gpus_box)
-        primary_util = next(
-            (g["utilization_percent"] for g in gpus if g.get("utilization_percent") is not None),
+        nv_util = next(
+            (g["utilization_percent"] for g in gpus
+             if (g.get("vendor_id") == "0x10de" or g.get("driver") == "nvidia")
+             and g.get("utilization_percent") is not None),
             None,
         )
-        if primary_util is not None:
-            self._gpu_hist.append(float(primary_util))
-            self._row_subs["gpu"].set_text(f"{primary_util:.0f}% · {len(gpus)} GPU")
+        intel_util = next(
+            (g["utilization_percent"] for g in gpus
+             if (g.get("vendor_id") == "0x8086" or g.get("driver") in ("i915", "xe"))
+             and g.get("utilization_percent") is not None),
+            None,
+        )
+        active_utils = [float(g["utilization_percent"]) for g in gpus if g.get("utilization_percent") is not None]
+        if nv_util is not None:
+            self._gpu_hist.append(float(nv_util))
+        elif gpus and intel_util is None and active_utils:
+            self._gpu_hist.append(active_utils[0])
+        if intel_util is not None:
+            self._gpu_igpu_hist.append(float(intel_util))
+        if active_utils:
+            self._row_subs["gpu"].set_text(f"{max(active_utils):.0f}% · {len(gpus)} GPU")
         else:
             self._row_subs["gpu"].set_text(f"{len(gpus)} detected" if gpus else "Unavailable")
-        self.gpu_chart.set_data(self._gpu_hist)
+        self.gpu_chart.set_data(
+            self._gpu_hist,
+            secondary=self._gpu_igpu_hist if self._gpu_igpu_hist else None,
+        )
 
         for g in gpus:
             gcard = make_card("ps-card-flat", spacing=10)
