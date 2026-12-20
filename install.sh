@@ -235,6 +235,7 @@ setup_group_and_udev() {
         # stay root:root (permission denied for the group).
         step "Triggering udev (add) for predatorsense subsystem"
         udevadm trigger -s predatorsense -c add
+        udevadm trigger --subsystem-match=hidraw 2>/dev/null || true
         udevadm settle 2>/dev/null || sleep 0.3
         local mode_grp
         mode_grp=$(stat -c '%G' /sys/class/predatorsense/keyboard0/mode 2>/dev/null || true)
@@ -512,7 +513,7 @@ enable_restore_unit() {
         warn "Enable manually: systemctl --user enable --now predatorsense-restore"
         return
     fi
-    step "Enabling restore + powerwatch user services for $INVOKER"
+    step "Enabling restore + powerwatch + button user services for $INVOKER"
     # `--user` reads from the invoking user's environment; runuser sets
     # XDG_RUNTIME_DIR + DBUS_SESSION_BUS_ADDRESS for us. powerwatch is
     # what makes the power profile switch in real time on plug/unplug.
@@ -521,11 +522,13 @@ enable_restore_unit() {
                 DBUS_SESSION_BUS_ADDRESS=unix:path=$rundir/bus; \
          systemctl --user daemon-reload && \
          systemctl --user enable --now predatorsense-restore.service && \
-         systemctl --user enable --now predatorsense-powerwatch.service" 2>&1 \
+         systemctl --user enable --now predatorsense-powerwatch.service && \
+         systemctl --user enable --now predatorsense-button.service" 2>&1 \
         | sed 's/^/    /' \
         || warn "Couldn't auto-enable user services. Run by hand:
         systemctl --user enable --now predatorsense-restore.service
-        systemctl --user enable --now predatorsense-powerwatch.service"
+        systemctl --user enable --now predatorsense-powerwatch.service
+        systemctl --user enable --now predatorsense-button.service"
 }
 enable_restore_unit
 

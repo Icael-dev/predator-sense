@@ -151,6 +151,21 @@ install:
 	    install -Dm644 assets/predatorsense.svg \
 	        "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/predatorsense.svg"; \
 	fi
+	@# Reload udev rules (hidraw for the Predator button) and enable the
+	@# user button listener automatically on real installs (skipped for DESTDIR).
+	@if [ -z "$(DESTDIR)" ] && command -v udevadm >/dev/null 2>&1; then \
+	    udevadm control --reload 2>/dev/null || true; \
+	    udevadm trigger --subsystem-match=hidraw 2>/dev/null || true; \
+	fi
+	@if [ -z "$(DESTDIR)" ] && [ -n "$$SUDO_USER" ] && command -v systemctl >/dev/null 2>&1; then \
+	    UID_=$$(id -u "$$SUDO_USER" 2>/dev/null); \
+	    if [ -n "$$UID_" ] && [ -S "/run/user/$$UID_/bus" ]; then \
+	        sudo -u "$$SUDO_USER" XDG_RUNTIME_DIR="/run/user/$$UID_" \
+	            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$$UID_/bus" \
+	            sh -c 'systemctl --user daemon-reload && systemctl --user enable --now predatorsense-button.service' 2>/dev/null || \
+	            printf '$(Y)note:$(N) enable button listener manually: systemctl --user enable --now predatorsense-button\n'; \
+	    fi; \
+	fi
 	@# Brief; the comprehensive "Done -- here's what to do next" summary
 	@# is printed by ./install.sh at the very end so the
 	@# *-install targets give the user a single block of instructions at
