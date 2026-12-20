@@ -143,9 +143,9 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         logo_path = next(
             (
                 p for p in (
-                    __import__("pathlib").Path(__file__).resolve().parent.parent / "assets" / "predatorsense-logo.png",
-                    __import__("pathlib").Path("/usr/local/share/predatorsense/assets/predatorsense-logo.png"),
-                    __import__("pathlib").Path("/usr/share/predatorsense/assets/predatorsense-logo.png"),
+                    __import__("pathlib").Path(__file__).resolve().parent.parent / "assets" / "predator-emblem.png",
+                    __import__("pathlib").Path("/usr/local/share/predatorsense/assets/predator-emblem.png"),
+                    __import__("pathlib").Path("/usr/share/predatorsense/assets/predator-emblem.png"),
                 )
                 if p.is_file()
             ),
@@ -155,12 +155,14 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
             brand_pic = Gtk.Picture.new_for_filename(str(logo_path))
             brand_pic.set_can_shrink(True)
             brand_pic.set_content_fit(Gtk.ContentFit.CONTAIN)
-            brand_pic.set_size_request(156, 34)
-            brand_pic.set_halign(Gtk.Align.START)
+            brand_pic.set_size_request(46, 58)
+            brand_pic.set_halign(Gtk.Align.CENTER)
             brand_box.append(brand_pic)
         else:
-            brand_box.append(make_label("PREDATOR", "ps-brand-bar"))
-        brand_box.append(make_label("CONTROL CENTER", "ps-eyebrow"))
+            brand_box.append(make_label("PREDATOR", "ps-brand-bar", xalign=0.5))
+        cc_lbl = make_label("CONTROL CENTER", "ps-eyebrow", xalign=0.5)
+        cc_lbl.set_halign(Gtk.Align.CENTER)
+        brand_box.append(cc_lbl)
         sidebar_box.append(brand_box)
 
         self.nav_list = Gtk.ListBox()

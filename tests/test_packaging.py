@@ -42,6 +42,9 @@ class StagedInstallTests(unittest.TestCase):
             self.assertTrue(
                 (stage / "usr/share/predatorsense/assets/predatorsense-logo.png").is_file()
             )
+            self.assertTrue(
+                (stage / "usr/share/predatorsense/assets/predator-emblem.png").is_file()
+            )
             self.assertFalse((stage / "usr/share/predatorsense/tui/desktop.py").exists())
             self.assertFalse((stage / "usr/share/predatorsense/tui/tui.py").exists())
             self.assertTrue((stage / "usr/share/predatorsense/tui/client.py").is_file())

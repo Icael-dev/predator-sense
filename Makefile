@@ -155,6 +155,8 @@ install:
 	        "$(DESTDIR)$(SHAREDIR)/assets/predatorsense.png"; \
 	    install -Dm644 assets/predatorsense-logo.png \
 	        "$(DESTDIR)$(SHAREDIR)/assets/predatorsense-logo.png"; \
+	    install -Dm644 assets/predator-emblem.png \
+	        "$(DESTDIR)$(SHAREDIR)/assets/predator-emblem.png"; \
 	    rm -f "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/predatorsense.svg"; \
 	fi
 	@# Reload udev rules (hidraw for the Predator button) and enable the
