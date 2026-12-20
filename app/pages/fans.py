@@ -36,7 +36,7 @@ class FansPage(Gtk.ScrolledWindow):
         self._on_set_profile = on_set_profile
         self._on_run_action = on_run_action
         self._accent = "#00b0c8"
-        self._fan_cards: dict[int, tuple[FacetedCard, AeroBladeFan, Gtk.Label, Gtk.Label, Gtk.ProgressBar, Gtk.Label]] = {}
+        self._fan_cards: dict[int, tuple[FacetedCard, AeroBladeFan, Gtk.Label, Gtk.Label, Gtk.Label, Gtk.ProgressBar, Gtk.Label]] = {}
         self._profile_btns: dict[str, Gtk.Button] = {}
         self._known_choices: list[str] = []
         self._fan1_hist: deque[float] = deque(maxlen=60)
@@ -135,8 +135,11 @@ class FansPage(Gtk.ScrolledWindow):
         self.cpu_fan_scale.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
         self.cpu_fan_scale.set_value(60)
         self.cpu_fan_scale.set_sensitive(False)
+        self.cpu_fan_live_lbl = make_label("— RPM (—%)", "ps-kv-value", xalign=1.0)
+        self.cpu_fan_live_lbl.set_size_request(132, -1)
         sliders_grid.attach(cpu_lbl, 0, 0, 1, 1)
         sliders_grid.attach(self.cpu_fan_scale, 1, 0, 1, 1)
+        sliders_grid.attach(self.cpu_fan_live_lbl, 2, 0, 1, 1)
 
         gpu_lbl = make_label("GPU Fan", "ps-kv-label")
         gpu_lbl.set_size_request(76, -1)
@@ -148,8 +151,11 @@ class FansPage(Gtk.ScrolledWindow):
         self.gpu_fan_scale.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
         self.gpu_fan_scale.set_value(60)
         self.gpu_fan_scale.set_sensitive(False)
+        self.gpu_fan_live_lbl = make_label("— RPM (—%)", "ps-kv-value", xalign=1.0)
+        self.gpu_fan_live_lbl.set_size_request(132, -1)
         sliders_grid.attach(gpu_lbl, 0, 1, 1, 1)
         sliders_grid.attach(self.gpu_fan_scale, 1, 1, 1, 1)
+        sliders_grid.attach(self.gpu_fan_live_lbl, 2, 1, 1, 1)
         ctrl_card.append(sliders_grid)
 
         apply_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -178,7 +184,7 @@ class FansPage(Gtk.ScrolledWindow):
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color
         self.hero.set_accent(hex_color)
-        for card, fan, _rpm, _tmp, _bar, _pct in self._fan_cards.values():
+        for card, fan, _rpm, _pct_pill, _tmp, _bar, _pct in self._fan_cards.values():
             card.set_accent(hex_color)
             fan.set_accent(hex_color)
         self.rpm_chart.accent = hex_color
@@ -186,7 +192,7 @@ class FansPage(Gtk.ScrolledWindow):
 
     def _ensure_fan_card(
         self, idx: int
-    ) -> tuple[FacetedCard, AeroBladeFan, Gtk.Label, Gtk.Label, Gtk.ProgressBar, Gtk.Label]:
+    ) -> tuple[FacetedCard, AeroBladeFan, Gtk.Label, Gtk.Label, Gtk.Label, Gtk.ProgressBar, Gtk.Label]:
         if idx not in self._fan_cards:
             title = "CPU FAN (AEROBLADE)" if idx == 1 else "GPU FAN (AEROBLADE)" if idx == 2 else f"FAN {idx}"
             card = FacetedCard(
@@ -198,19 +204,23 @@ class FansPage(Gtk.ScrolledWindow):
             right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             right.set_valign(Gtk.Align.CENTER)
             right.set_hexpand(True)
+            readout_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             rpm_lbl = make_label("— RPM", "ps-big-readout")
+            pct_pill = make_pill("—%", "cyan")
+            readout_row.append(rpm_lbl)
+            readout_row.append(pct_pill)
             temp_lbl = make_label("Sensor: —", "ps-kv-value")
             bar = Gtk.ProgressBar()
             bar.set_show_text(False)
             pct_lbl = make_label("0% of 6500 RPM max", "ps-muted")
-            right.append(rpm_lbl)
+            right.append(readout_row)
             right.append(temp_lbl)
             right.append(bar)
             right.append(pct_lbl)
             card.content.append(fan)
             card.content.append(right)
             self.fans_row.append(card)
-            self._fan_cards[idx] = (card, fan, rpm_lbl, temp_lbl, bar, pct_lbl)
+            self._fan_cards[idx] = (card, fan, rpm_lbl, pct_pill, temp_lbl, bar, pct_lbl)
         return self._fan_cards[idx]
 
     def _sync_profiles(self, choices: list[str], current: str | None) -> None:
@@ -319,19 +329,23 @@ class FansPage(Gtk.ScrolledWindow):
 
         self.fans_empty.set_visible(not bool(fans))
         for idx, rpm in sorted(fans.items()):
-            _card, fan, rpm_lbl, temp_lbl, bar, pct_lbl = self._ensure_fan_card(idx)
+            _card, fan, rpm_lbl, pct_pill, temp_lbl, bar, pct_lbl = self._ensure_fan_card(idx)
             val = float(rpm)
             fan.set_rpm(val)
             rpm_lbl.set_text(f"{int(rpm)} RPM")
             frac = max(0.0, min(1.0, val / _MAX_FAN_RPM))
+            pct_int = int(round(frac * 100.0))
+            set_pill(pct_pill, f"{pct_int}%", "cyan" if pct_int < 70 else "amber" if pct_int < 88 else "red")
             bar.set_fraction(frac)
-            pct_lbl.set_text(f"{frac * 100:.0f}% of 6500 RPM max")
+            pct_lbl.set_text(f"{pct_int}% of {int(_MAX_FAN_RPM)} RPM max")
             if idx == 1:
                 t = temps.get("cpu_pkg", temps.get("cpu"))
                 temp_lbl.set_text(f"CPU Temp: {t} °C" if t is not None else "CPU Temp: —")
+                self.cpu_fan_live_lbl.set_text(f"{int(rpm)} RPM ({pct_int}%)")
             elif idx == 2:
                 t = temps.get("gpu")
                 temp_lbl.set_text(f"GPU Temp: {t} °C" if t is not None else "GPU Temp: —")
+                self.gpu_fan_live_lbl.set_text(f"{int(rpm)} RPM ({pct_int}%)")
             else:
                 temp_lbl.set_text("EC tachometer speed")
 
