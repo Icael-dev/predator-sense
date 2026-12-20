@@ -230,14 +230,12 @@ BG_PID_FILE = RUNTIME_DIR / "background.pid"
 BG_LOCK_FILE = RUNTIME_DIR / "background.lock"
 BG_LOG_FILE = RUNTIME_DIR / "background.log"
 DEFAULT_PROFILE_NAME = "default"
-KEEPALIVE_INTERVAL_S = 30.0
+KEEPALIVE_INTERVAL_S = 20.0
 SCRIPT_PATH = str(Path(__file__).resolve())
 
-# --timeout default. 0 = no auto-limit (the natural behaviour for both
-# static and animation modes). Capped at 60 per the user-facing contract.
-# When >0 the worker exits after that many seconds. The exit semantics
-# differ between static and animation -- see _loop_keepalive and
-# _loop_animation.
+# --timeout default. 0 = disabled / never turn off (spawns a lightweight
+# keepalive worker that re-pokes `apply` every KEEPALIVE_INTERVAL_S so the
+# EC's built-in idle timer never dims or turns off the keyboard backlight).
 DEFAULT_TIMEOUT_S = 0
 TIMEOUT_MAX_S     = 60
 
@@ -276,10 +274,11 @@ def _add_timeout_arg(parser, default=DEFAULT_TIMEOUT_S):
     parser.add_argument(
         "--timeout", type=parse_timeout, default=default,
         help=(f"inactivity timeout in seconds (0..{TIMEOUT_MAX_S}). "
-              f"Default 0 means 'no override' -- static modes use the EC's natural "
-              f"idle (dim after ~60s, wake on keypress); animations run forever. "
-              f"With a positive value, the background worker turns LEDs off after N "
-              f"seconds of keyboard inactivity and wakes them on the next keypress."),
+              f"0 disables auto-off so the keyboard backlight stays on "
+              f"(animations run forever; static/design modes run a lightweight "
+              f"keepalive every {int(KEEPALIVE_INTERVAL_S)}s to prevent EC idle dim). "
+              f"With a positive value, LEDs turn off after N seconds of inactivity "
+              f"and wake on the next keypress."),
     )
 
 # Modes supported by the kernel (kept in sync with predatorsense.h).
@@ -628,18 +627,18 @@ def cmd_bg_logs(args: argparse.Namespace) -> None:
 
 
 def start_keepalive(timeout: int) -> None:
-    """Spawn the keepalive worker. With timeout > 0 it re-pokes `apply`
-    every KEEPALIVE_INTERVAL_S seconds for that many seconds and then
-    exits, leaving the EC to handle the natural idle-off + wake-on-
-    keypress. With timeout == 0 we don't spawn anything -- the user
-    asked for the natural EC behaviour without override, which means
-    just one initial apply (the high-level command already did that).
+    """Spawn the keepalive worker.
+
+    timeout == 0: keep the backlight permanently ON by re-poking `apply`
+                  every KEEPALIVE_INTERVAL_S (overrides the EC's idle dim).
+    timeout >  0: keep alive while active, turn LEDs off after `timeout`
+                  seconds without keypress, and wake on the next keypress.
     """
     stop_background()
-    if timeout <= 0:
+    if timeout < 0:
         return
     args = [sys.executable, SCRIPT_PATH, "_run-loop", "--keepalive",
-            "--timeout", str(timeout)]
+            "--timeout", str(int(timeout))]
     _spawn_background(args)
 
 
@@ -1219,21 +1218,17 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
 
 
 def _loop_keepalive(timeout: int = 0) -> None:
-    """Idle-aware keepalive for static designs.
+    """Keepalive worker for static modes and designs.
 
-    timeout == 0: not spawned (start_keepalive skips it).
-    timeout >  0: re-poke `apply` every KEEPALIVE_INTERVAL_S to override the
-                  EC's natural idle-dim while the user is active. After
-                  `timeout` seconds with no keypress on any
-                  /dev/input/by-path/*-event-kbd, mode=off + apply (LEDs
-                  go dark). When a key is pressed, re-apply the saved
-                  default profile (restores the design frame) and resume.
+    timeout == 0: never turn off — re-poke `apply` every KEEPALIVE_INTERVAL_S
+                  so the EC's built-in idle dim never switches the LEDs off.
+    timeout >  0: re-poke `apply` while active; after `timeout` seconds with
+                  no keypress on /dev/input/by-path/*-event-kbd, mode=off +
+                  apply. Restore the saved default profile on next keypress.
                   Runs until killed.
     """
-    if timeout <= 0:
-        return
     dev = find_device()
-    kbd_fds = _open_keyboard_event_devices()
+    kbd_fds = _open_keyboard_event_devices() if timeout > 0 else []
 
     last_activity = time.monotonic()
     last_apply    = time.monotonic()
@@ -1243,16 +1238,17 @@ def _loop_keepalive(timeout: int = 0) -> None:
         while True:
             now = time.monotonic()
 
-            if kbd_fds and _drain_kbd_events(kbd_fds):
-                last_activity = now
-                if not leds_on:
-                    _restore_static_default(dev)
-                    leds_on = True
-                    last_apply = now
+            if timeout > 0:
+                if kbd_fds and _drain_kbd_events(kbd_fds):
+                    last_activity = now
+                    if not leds_on:
+                        _restore_static_default(dev)
+                        leds_on = True
+                        last_apply = now
 
-            if leds_on and (now - last_activity) > timeout:
-                _turn_off(dev)
-                leds_on = False
+                if leds_on and (now - last_activity) > timeout:
+                    _turn_off(dev)
+                    leds_on = False
 
             if leds_on and (now - last_apply) >= KEEPALIVE_INTERVAL_S:
                 try:
@@ -1261,7 +1257,7 @@ def _loop_keepalive(timeout: int = 0) -> None:
                     pass
                 last_apply = now
 
-            time.sleep(0.3)
+            time.sleep(1.0 if timeout <= 0 else 0.3)
     finally:
         _close_fds(kbd_fds)
 

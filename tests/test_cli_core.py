@@ -260,6 +260,23 @@ class CliCommandTests(unittest.TestCase):
         gspec.loader.exec_module(gr)
         self.assertNotEqual(gr.render(0.0, 128, km), gr.render(0.5, 128, km))
 
+    def test_start_keepalive_spawns_worker_for_timeout_zero(self):
+        with mock.patch.object(cli, "stop_background") as m_stop, \
+             mock.patch.object(cli, "_spawn_background") as m_spawn:
+            cli.start_keepalive(0)
+        m_stop.assert_called_once()
+        m_spawn.assert_called_once()
+        args = m_spawn.call_args.args[0]
+        self.assertIn("--keepalive", args)
+        self.assertIn("0", args)
+
+    def test_start_keepalive_ignores_negative_timeout(self):
+        with mock.patch.object(cli, "stop_background") as m_stop, \
+             mock.patch.object(cli, "_spawn_background") as m_spawn:
+            cli.start_keepalive(-1)
+        m_stop.assert_called_once()
+        m_spawn.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

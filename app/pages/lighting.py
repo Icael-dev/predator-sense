@@ -25,6 +25,9 @@ from app.widgets import (
     set_pill,
 )
 
+_HIDDEN_EFFECTS = frozenset({"off", "perkey"})
+_MULTICOLOR_EFFECTS = frozenset({"rainbow"})
+
 _EFFECT_ICONS: dict[str, str] = {
     "off": "⏻",
     "static": "◆",
@@ -165,13 +168,14 @@ class LightingPage(Gtk.ScrolledWindow):
         self._mode_pills: dict[str, Gtk.Label] = {}
         self._tab_btns: dict[str, Gtk.Button] = {}
 
-        self.kb_modes = (
+        raw_modes = (
             self.client.available_modes()
             if self.client
-            else ["off", "static", "breathing", "rainbow"]
+            else ["static", "breathing", "rainbow"]
         )
+        self.kb_modes = [m for m in raw_modes if m.lower() not in _HIDDEN_EFFECTS]
         if not self.kb_modes:
-            self.kb_modes = ["off", "static", "breathing", "rainbow"]
+            self.kb_modes = ["static", "breathing", "rainbow"]
         cur_mode = (self.client.get_mode() if self.client else "") or self.kb_modes[0]
         self._selected_kb_mode = cur_mode if cur_mode in self.kb_modes else self.kb_modes[0]
 
@@ -294,8 +298,8 @@ class LightingPage(Gtk.ScrolledWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         self._play_buttons: list[Gtk.Button] = []
 
-        # Full-width animated preview card
-        prev_card = make_card("ps-card-flat", spacing=10)
+        # Full-width animated preview card + compact control strip (predator-sense2 style)
+        prev_card = make_card("ps-card-flat", spacing=12)
         phdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         plbl = make_label("KEYBOARD LIGHTING PREVIEW", "ps-section-title")
         plbl.set_hexpand(True)
@@ -309,15 +313,72 @@ class LightingPage(Gtk.ScrolledWindow):
 
         self.kb_preview = KeyboardPreview(height=256, show_lightbar=False)
         prev_card.append(self.kb_preview)
+
+        # Compact Brightness + Never-off Timeout + Actions bar directly below preview
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        bar.set_hexpand(True)
+
+        blbl = make_label("Brightness", "ps-kv-label")
+        self.kb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
+        self.kb_brightness.set_draw_value(True)
+        self.kb_brightness.set_value_pos(Gtk.PositionType.RIGHT)
+        self.kb_brightness.set_digits(0)
+        self.kb_brightness.set_hexpand(True)
+        self.kb_brightness.set_value(self.client.get_brightness() if self.client else 180)
+        self.kb_brightness.connect("value-changed", lambda _s: self._sync_preview())
+        bar.append(blbl)
+        bar.append(self.kb_brightness)
+
+        tbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        tbox.append(make_label("Never off", "ps-kv-label"))
+        self.kb_never_off_switch = Gtk.Switch()
+        self.kb_never_off_switch.set_active(True)
+        self.kb_never_off_switch.set_valign(Gtk.Align.CENTER)
+        self.kb_never_off_switch.set_tooltip_text(
+            "When enabled (timeout=0), keeps keyboard backlight permanently on."
+        )
+        self.kb_never_off_switch.connect("notify::active", self._on_never_off_toggled)
+        tbox.append(self.kb_never_off_switch)
+
+        self.kb_timeout = Gtk.SpinButton.new_with_range(5, 60, 5)
+        self.kb_timeout.set_value(30)
+        self.kb_timeout.set_sensitive(False)
+        self.kb_timeout.set_tooltip_text("Inactivity timeout in seconds (when Never off is disabled)")
+        tbox.append(self.kb_timeout)
+        tbox.append(make_label("s", "ps-muted"))
+        bar.append(tbox)
+        prev_card.append(bar)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.kb_apply_btn = Gtk.Button(label="Apply Keyboard")
+        self.kb_apply_btn.add_css_class("ps-btn-primary")
+        self.kb_apply_btn.connect("clicked", self._on_apply_keyboard)
+        self.kb_off_btn = Gtk.Button(label="LEDs Off")
+        self.kb_off_btn.add_css_class("ps-btn-danger")
+        self.kb_off_btn.connect(
+            "clicked",
+            lambda _b: self._run_action("keyboard off", self.client.rgb_off) if self.client else None,
+        )
+        self.kb_stop_btn = Gtk.Button(label="Stop Anim")
+        self.kb_stop_btn.add_css_class("ps-btn-chip")
+        self.kb_stop_btn.connect(
+            "clicked",
+            lambda _b: self._run_action("stop animation", lambda: self.client._run("bg", "stop"))
+            if self.client else None,
+        )
+        for btn in (self.kb_apply_btn, self.kb_off_btn, self.kb_stop_btn):
+            btn.set_sensitive(self.client is not None)
+            actions.append(btn)
+        prev_card.append(actions)
         box.append(prev_card)
 
         # Clean 2-column Effects & Color controls
         ctrl_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
         ctrl_grid.set_column_homogeneous(True)
 
-        # Left: Effects grid + brightness/timeout + actions
+        # Left: Hardware effect tiles (off & perkey removed — no duplicates)
         eff_card = make_card("ps-card-flat", spacing=12)
-        eff_card.append(make_label("EFFECT MODE", "ps-section-title"))
+        eff_card.append(make_label("EFFECT MODE (HARDWARE EC)", "ps-section-title"))
         eflow = Gtk.FlowBox()
         eflow.set_selection_mode(Gtk.SelectionMode.NONE)
         eflow.set_row_spacing(8)
@@ -341,55 +402,30 @@ class LightingPage(Gtk.ScrolledWindow):
         eff_card.append(eflow)
         ctrl_grid.attach(eff_card, 0, 0, 1, 1)
 
-        # Right: Color, Brightness, Timeout & Apply
-        opt_card = make_card("ps-card-flat", spacing=12)
-        opt_card.append(make_label("COLOR & INTENSITY", "ps-section-title"))
-        opt_card.append(self._make_swatch_bar(self._on_kb_swatch))
+        # Right: Color picker (auto-disabled for multi-color effects like rainbow)
+        self.kb_color_card = make_card("ps-card-flat", spacing=12)
+        self.kb_color_card.append(make_label("COLOR", "ps-section-title"))
+        self.kb_swatch_box = self._make_swatch_bar(self._on_kb_swatch)
+        self.kb_color_card.append(self.kb_swatch_box)
 
         cur_color = (self.client.get_color() if self.client else "") or "#00b0c8"
-        color_row, self.kb_color_entry, _ = _make_color_picker(
+        self.kb_color_picker_row, self.kb_color_entry, _ = _make_color_picker(
             cur_color, on_change=lambda _c: self._sync_preview()
         )
-        self._control_row(opt_card, "Color", color_row)
+        self.kb_color_card.append(self.kb_color_picker_row)
 
-        self.kb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
-        self.kb_brightness.set_draw_value(True)
-        self.kb_brightness.set_value(self.client.get_brightness() if self.client else 180)
-        self.kb_brightness.connect("value-changed", lambda _s: self._sync_preview())
-        self._control_row(opt_card, "Brightness", self.kb_brightness)
+        self.kb_color_hint = make_label("", "ps-muted", wrap=True)
+        self.kb_color_card.append(self.kb_color_hint)
 
-        self.kb_timeout = Gtk.SpinButton.new_with_range(0, 60, 5)
-        self.kb_timeout.set_tooltip_text("Inactivity timeout in seconds (0 = disabled)")
-        self._control_row(opt_card, "Idle Timeout", self.kb_timeout)
-
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.kb_apply_btn = Gtk.Button(label="Apply Keyboard")
-        self.kb_apply_btn.add_css_class("ps-btn-primary")
-        self.kb_apply_btn.connect("clicked", self._on_apply_keyboard)
-        self.kb_off_btn = Gtk.Button(label="LEDs Off")
-        self.kb_off_btn.add_css_class("ps-btn-danger")
-        self.kb_off_btn.connect(
-            "clicked",
-            lambda _b: self._run_action("keyboard off", self.client.rgb_off) if self.client else None,
-        )
-        self.kb_stop_btn = Gtk.Button(label="Stop Anim")
-        self.kb_stop_btn.add_css_class("ps-btn-chip")
-        self.kb_stop_btn.connect(
-            "clicked",
-            lambda _b: self._run_action("stop animation", lambda: self.client._run("bg", "stop"))
-            if self.client else None,
-        )
-        sync_btn = Gtk.Button(label="Copy → Lightbar")
+        sync_btn = Gtk.Button(label="Copy Color → Lightbar")
         sync_btn.add_css_class("ps-btn-chip")
-        sync_btn.set_tooltip_text("Copy selected keyboard color to the Rear Lightbar picker")
+        sync_btn.set_halign(Gtk.Align.START)
         sync_btn.connect("clicked", self._on_copy_to_lightbar)
-        for btn in (self.kb_apply_btn, self.kb_off_btn, self.kb_stop_btn):
-            btn.set_sensitive(self.client is not None)
-            actions.append(btn)
-        actions.append(sync_btn)
-        opt_card.append(actions)
-        ctrl_grid.attach(opt_card, 1, 0, 1, 1)
+        self.kb_color_card.append(sync_btn)
+
+        ctrl_grid.attach(self.kb_color_card, 1, 0, 1, 1)
         box.append(ctrl_grid)
+        self._update_color_sensitivity()
 
         # Presets row: Keyboard Designs & Keyboard Animations
         if self.client is not None:
@@ -417,7 +453,7 @@ class LightingPage(Gtk.ScrolledWindow):
                     lambda: self.client.rgb_design(
                         n,
                         brightness=int(self.kb_brightness.get_value()),
-                        timeout=int(self.kb_timeout.get_value()),
+                        timeout=self._effective_timeout(),
                     ),
                 ),
             )
@@ -449,7 +485,7 @@ class LightingPage(Gtk.ScrolledWindow):
                     lambda: self.client.rgb_animate(
                         n,
                         brightness=int(self.kb_brightness.get_value()),
-                        timeout=int(self.kb_timeout.get_value()),
+                        timeout=self._effective_timeout(),
                     ),
                 ),
             )
@@ -596,10 +632,26 @@ class LightingPage(Gtk.ScrolledWindow):
         return box
 
     # -------------------------------------------------------------- Handlers
+    def _effective_timeout(self) -> int:
+        return 0 if self.kb_never_off_switch.get_active() else int(self.kb_timeout.get_value())
+
+    def _on_never_off_toggled(self, sw: Gtk.Switch, _p) -> None:
+        self.kb_timeout.set_sensitive(not sw.get_active())
+
+    def _update_color_sensitivity(self) -> None:
+        uses_color = self._selected_kb_mode.lower() not in _MULTICOLOR_EFFECTS
+        self.kb_swatch_box.set_sensitive(uses_color)
+        self.kb_color_picker_row.set_sensitive(uses_color)
+        if uses_color:
+            self.kb_color_hint.set_text("Applied to the selected single-color effect.")
+        else:
+            self.kb_color_hint.set_text("This effect uses built-in multi-color lighting.")
+
     def _on_effect_clicked(self, _btn, mode: str) -> None:
         self._selected_kb_mode = mode
         for m, b in self._effect_btns.items():
             (b.add_css_class if m == mode else b.remove_css_class)("active")
+        self._update_color_sensitivity()
         self._sync_preview()
 
     def _on_kb_swatch(self, hex_color: str) -> None:
@@ -634,7 +686,7 @@ class LightingPage(Gtk.ScrolledWindow):
             return
         mode = self._selected_kb_mode
         bright = int(self.kb_brightness.get_value())
-        timeout = int(self.kb_timeout.get_value())
+        timeout = self._effective_timeout()
         if mode == "off":
             self._run_action("keyboard off", self.client.rgb_off)
             return
