@@ -1,6 +1,6 @@
 # Arch Linux / AUR Packaging
 
-This directory contains the AUR-ready recipe for **`predatorsense-dkms`**:
+This directory contains the AUR-ready recipe for **`predatorsense`**:
 
 | File | Purpose |
 | --- | --- |
@@ -15,7 +15,7 @@ To test the package directly from your local checkout:
 ```bash
 VER=$(tr -d '[:space:]' < VERSION)
 git archive --format=tar.gz --prefix="predator-sense-${VER}/" \
-    -o "packaging/arch/predatorsense-dkms-${VER}.tar.gz" HEAD
+    -o "packaging/arch/predatorsense-${VER}.tar.gz" HEAD
 cd packaging/arch
 makepkg -Cfs --skipchecksums
 ```
@@ -23,7 +23,7 @@ makepkg -Cfs --skipchecksums
 Inspect the built `.pkg.tar.zst` archive before installing:
 
 ```bash
-tar -tf predatorsense-dkms-*.pkg.tar.zst | head -n 60
+tar -tf predatorsense-*.pkg.tar.zst | head -n 60
 ```
 
 Remove the temporary tarball/package artifacts when finished so they are not

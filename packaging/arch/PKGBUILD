@@ -1,6 +1,6 @@
 # Maintainer: Icael-dev <https://github.com/Icael-dev>
 
-pkgname=predatorsense-dkms
+pkgname=predatorsense
 pkgver=0.20.15
 pkgrel=1
 pkgdesc="Native GTK 4 control center, CLI, and DKMS kernel module for Acer Predator laptops"
@@ -23,8 +23,6 @@ optdepends=(
     'linux-zen-headers: build the kernel module for the Zen kernel'
     'nvidia-utils: live NVIDIA dGPU telemetry via nvidia-smi'
 )
-provides=('predatorsense')
-conflicts=('predatorsense')
 install='predatorsense.install'
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
 # Replace 'SKIP' with real checksum via `updpkgsums` after publishing the GitHub tag.
