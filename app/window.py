@@ -63,8 +63,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.version = read_app_version()
         self.set_title("PredatorSense")
         self.set_resizable(True)
-        self.set_size_request(1020, 680)
-        self.set_default_size(1160, 740)
+        self.set_size_request(1020, 740)
+        self.set_default_size(1160, 820)
         self.add_css_class("ps-window")
 
         self._destroyed = False
