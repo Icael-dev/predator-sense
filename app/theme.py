@@ -89,43 +89,72 @@ headerbar.ps-headerbar {
 }
 
 .ps-sidebar {
-    background-color: #191919;
-    border-right: none;
+    background-color: #141414;
+    border-right: 1px solid #232323;
+}
+
+.ps-sidebar-header {
+    padding: 16px 16px 12px 16px;
+    border-bottom: 1px solid #222222;
+}
+
+.ps-nav-section {
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    color: #5b6472;
+    padding: 12px 18px 4px 18px;
 }
 
 .ps-nav-list {
     background: transparent;
-    padding: 6px 12px 6px 14px;
+    padding: 4px 10px 8px 10px;
 }
 
 .ps-nav-list row {
-    border-radius: 8px;
+    border-radius: 7px;
     padding: 4px 12px;
-    margin: 3px 0;
-    min-height: 40px;
-    color: #b4bcc6;
-    background-color: #0f0f0f;
-    border: 1px solid #1e1e1e;
+    margin: 1px 0;
+    min-height: 36px;
+    color: #9aa4b2;
+    background-color: transparent;
+    border: 1px solid transparent;
     font-weight: 600;
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .ps-nav-list row:hover {
-    background-color: #181818;
-    border-color: #ACCENT_HEX#;
-    color: #ffffff;
+    background-color: #1c1f24;
+    color: #f1f5f9;
 }
 
 .ps-nav-list row:selected {
     background-color: #ACCENT_DARK#;
     color: #ACCENT_BRIGHT#;
     font-weight: 700;
-    border: 1.5px solid #ACCENT_HEX#;
+    border-color: rgba(#ACCENT_RGB#, 0.35);
+    box-shadow: inset 3px 0 0 #ACCENT_BRIGHT#;
+}
+
+.ps-nav-list row.ps-nav-header-row {
+    min-height: 22px;
+    padding: 10px 10px 2px 10px;
+    margin: 0;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.ps-nav-list row.ps-nav-header-row:hover {
+    background-color: transparent;
 }
 
 .ps-sidebar-footer {
-    padding: 12px 16px 16px 16px;
-    border-top: 1px solid #242424;
+    margin: 10px 12px 14px 12px;
+    padding: 11px 12px;
+    background-color: #101216;
+    border: 1px solid #232730;
+    border-radius: 9px;
 }
 
 .ps-status-dot-ok {

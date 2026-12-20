@@ -14,6 +14,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 
 from app.button import probe_button_status
 from app.data import (
+    POWER_LABELS,
     CpuTelemetryTracker,
     NetworkDetailsTracker,
     PredatorSenseClient,
@@ -38,15 +39,22 @@ from app.pages.power import PowerPage
 from app.theme import accent_hex_for, build_css
 from app.widgets import PredatorSensePanel, PredatorTopBanner, make_label
 
-NAV_ITEMS = (
-    ("dashboard",   "Dashboard",   "view-grid-symbolic"),
-    ("performance", "Performance", "utilities-system-monitor-symbolic"),
-    ("lighting",    "Lighting",    "display-brightness-symbolic"),
-    ("power",       "Power",       "power-profile-performance-symbolic"),
-    ("fans",        "Fans",        "weather-windy-symbolic"),
-    ("battery",     "Battery",     "battery-level-80-symbolic"),
-    ("diagnostics", "Diagnostics", "dialog-information-symbolic"),
+NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
+    ("MONITORING", (
+        ("dashboard",   "Dashboard",   "view-grid-symbolic"),
+        ("performance", "Performance", "utilities-system-monitor-symbolic"),
+    )),
+    ("CONTROL", (
+        ("lighting",    "Lighting",    "display-brightness-symbolic"),
+        ("power",       "Power",       "power-profile-performance-symbolic"),
+        ("fans",        "Fans",        "weather-windy-symbolic"),
+        ("battery",     "Battery",     "battery-level-80-symbolic"),
+    )),
+    ("SYSTEM", (
+        ("diagnostics", "Diagnostics", "dialog-information-symbolic"),
+    )),
 )
+NAV_ITEMS = tuple(item for _grp, items in NAV_GROUPS for item in items)
 
 
 class PredatorSenseWindow(Adw.ApplicationWindow):
@@ -128,47 +136,68 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         sidebar_box.add_css_class("ps-sidebar")
 
-        brand_pad = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        brand_pad.set_margin_top(18)
-        brand_pad.set_margin_bottom(14)
-        brand_pad.set_margin_start(16)
-        brand_pad.set_margin_end(16)
-        brand_pad.append(make_label("PREDATOR", "ps-brand-bar"))
-        brand_pad.append(make_label("CONTROL CENTER", "ps-eyebrow"))
-        sidebar_box.append(brand_pad)
+        brand_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        brand_row.add_css_class("ps-sidebar-header")
+        brand_icon = Gtk.Image.new_from_icon_name("predatorsense")
+        brand_icon.set_pixel_size(28)
+        brand_row.append(brand_icon)
+        brand_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        brand_text.set_valign(Gtk.Align.CENTER)
+        brand_text.append(make_label("PREDATOR", "ps-brand-bar"))
+        brand_text.append(make_label("CONTROL CENTER", "ps-eyebrow"))
+        brand_row.append(brand_text)
+        sidebar_box.append(brand_row)
 
         self.nav_list = Gtk.ListBox()
         self.nav_list.add_css_class("ps-nav-list")
         self.nav_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.nav_list.connect("row-selected", self._on_nav_selected)
 
-        for key, title, icon_name in NAV_ITEMS:
-            row = Gtk.ListBoxRow()
-            row._ps_key = key  # type: ignore[attr-defined]
-            line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            icon = Gtk.Image.new_from_icon_name(icon_name)
-            icon.set_pixel_size(16)
-            line.append(icon)
-            line.append(make_label(title))
-            row.set_child(line)
-            self.nav_list.append(row)
+        first_selectable = None
+        for group_label, items in NAV_GROUPS:
+            hdr_row = Gtk.ListBoxRow()
+            hdr_row.add_css_class("ps-nav-header-row")
+            hdr_row.set_selectable(False)
+            hdr_row.set_activatable(False)
+            hdr_row.set_can_target(False)
+            hdr_lbl = make_label(group_label, "ps-nav-section")
+            hdr_row.set_child(hdr_lbl)
+            self.nav_list.append(hdr_row)
+            for key, title, icon_name in items:
+                row = Gtk.ListBoxRow()
+                row._ps_key = key  # type: ignore[attr-defined]
+                line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
+                icon = Gtk.Image.new_from_icon_name(icon_name)
+                icon.set_pixel_size(15)
+                line.append(icon)
+                line.append(make_label(title))
+                row.set_child(line)
+                self.nav_list.append(row)
+                if first_selectable is None:
+                    first_selectable = row
         sidebar_box.append(self.nav_list)
 
         spacer = Gtk.Box()
         spacer.set_vexpand(True)
         sidebar_box.append(spacer)
 
-        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         footer.add_css_class("ps-sidebar-footer")
         if self.client is not None:
             status_lbl = make_label("● Module active", "ps-status-dot-ok")
         else:
             status_lbl = make_label("● Monitoring only", "ps-status-dot-warn")
         footer.append(status_lbl)
+        self.sidebar_live_lbl = make_label("—", "ps-kv-value")
+        footer.append(self.sidebar_live_lbl)
+        div = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        div.add_css_class("ps-divider")
+        footer.append(div)
         footer.append(make_label(self.device_name, "ps-muted", wrap=True))
         footer.append(make_label(f"v{self.version} · Arch Linux", "ps-muted"))
         sidebar_box.append(footer)
 
+        self._first_nav_row = first_selectable
         split.set_sidebar(Adw.NavigationPage.new(sidebar_box, "PredatorSense"))
 
         # ---- Single sleek predator-sense1 Top Banner + Notched Cyan Content Panel
@@ -230,15 +259,14 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         content_toolbar.set_content(self.main_panel)
         split.set_content(Adw.NavigationPage.new(content_toolbar, "Control Center"))
 
-        first = self.nav_list.get_row_at_index(0)
-        if first is not None:
-            self.nav_list.select_row(first)
+        if self._first_nav_row is not None:
+            self.nav_list.select_row(self._first_nav_row)
 
     def _on_destroy(self, _w) -> None:
         self._destroyed = True
 
     def _on_nav_selected(self, _lb, row) -> None:
-        if row is None:
+        if row is None or not hasattr(row, "_ps_key"):
             return
         key = row._ps_key
         self.stack.set_visible_child_name(key)
@@ -333,6 +361,10 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         active = [float(v) for k, v in temps.items() if k in ("cpu", "cpu_pkg", "gpu") and v > 0]
         hottest = max(active, default=None)
         alert_active = self.thermal_alert.update(hottest)
+
+        prof_txt = POWER_LABELS.get(snap.get("profile") or "", snap.get("profile") or "Monitor")
+        temp_txt = f"{hottest:.0f} °C" if hottest is not None else "—"
+        self.sidebar_live_lbl.set_text(f"{prof_txt} · {temp_txt}")
 
         self.page_dashboard.update_snapshot(snap, alert_active, hottest, self.device_name, self.client is not None)
         self.page_performance.update_snapshot(
