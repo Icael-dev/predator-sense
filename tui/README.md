@@ -7,12 +7,12 @@ don't duplicate its logic.
 
 Currently shipping:
 
-- **`predatorsense gui`** — optional GTK 4 desktop application with a
-  PredatorSense-style sidebar, dashboard cards, read-only monitoring,
-  keyboard/lightbar controls, power profiles, battery status and diagnostics.
-  Hardware changes are sent through the existing CLI and require an explicit
-  button press. Install GTK support with `sudo pacman -S gtk4 python-gobject`
-  on Arch/CachyOS.
+- **`predatorsense app`** (also `predatorsense-app` / application menu launcher) —
+  native GTK 4 + libadwaita desktop application with circular Cairo gauges,
+  Mission-Center-style live charts, lighting studio (keyboard RGB, lightbar,
+  designs, animations, unified scenes), power/cooling controls, battery care,
+  and diagnostics. Install dependencies with
+  `sudo pacman -S gtk4 libadwaita python-gobject python-cairo` on Arch/CachyOS.
 - **`predatorsense tui`** — Textual terminal UI with a live keyboard
   preview, controls, effects, designs, animations, profiles, per-key
   painting, plus system/power/battery/thermal/lightbar/unified tabs. The
@@ -34,9 +34,9 @@ sudo make module-install
 predatorsense tui
 ```
 
-For the GTK desktop interface, install the GTK 4 Python bindings and launch
-`predatorsense gui`. The desktop interface is optional; the CLI and Textual TUI
-do not require GTK.
+For the desktop application, see `app/` and launch `predatorsense app` (or
+`predatorsense-app` from your application launcher). The Textual TUI and CLI do
+not require GTK or libadwaita.
 
 ## Module layout
 
@@ -46,8 +46,7 @@ so the install glob picks them up):
 ```
 tui.py             entry + assembly: PredatorSenseApp(mixins…, App),
                    central event dispatch, shared helpers, main()
-desktop.py         optional GTK 4 desktop application; shares client.py and
-                   routes hardware changes through the PredatorSense CLI
+../app/            native GTK 4 + libadwaita desktop app (Mission Center × PredatorSense)
 tui_common.py      colour parsing, theme list, Home taglines
 tui.tcss           the App-level CSS (loaded via PredatorSenseApp.CSS_PATH)
 tui_widgets.py     ColorPopup, KeyboardView, StatusBar, ButtonGrid, FanSpinner

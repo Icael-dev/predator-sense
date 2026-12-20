@@ -130,6 +130,21 @@ install:
 	fi
 	@# Clean up any old standalone launcher from previous installs.
 	@rm -f $(DESTDIR)$(BINDIR)/predatorsense-tui
+	@rm -f $(DESTDIR)$(SHAREDIR)/tui/desktop.py
+	@# Native GTK 4 + libadwaita desktop application.
+	@if [ -d app ]; then \
+	    printf '$(G)==>$(N) Installing desktop app to %s/app/\n' "$(DESTDIR)$(SHAREDIR)"; \
+	    find app -type f -name '*.py' -printf '%P\n' \
+	        | while IFS= read -r rel; do \
+	            install -Dm644 "app/$$rel" "$(DESTDIR)$(SHAREDIR)/app/$$rel"; \
+	        done; \
+	    printf '#!/bin/sh\nexec python3 "$(SHAREDIR)/app/main.py" "$$@"\n' \
+	        | install -Dm755 /dev/stdin "$(DESTDIR)$(BINDIR)/predatorsense-app"; \
+	    install -Dm644 assets/predatorsense.desktop \
+	        "$(DESTDIR)$(PREFIX)/share/applications/predatorsense.desktop"; \
+	    install -Dm644 assets/predatorsense.svg \
+	        "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/predatorsense.svg"; \
+	fi
 	@# Brief; the comprehensive "Done -- here's what to do next" summary
 	@# is printed by ./install.sh at the very end so the
 	@# *-install targets give the user a single block of instructions at
@@ -215,6 +230,11 @@ uninstall:
 	@printf '$(G)==>$(N) Removing TUI launcher + files\n'
 	@rm -f  $(DESTDIR)$(BINDIR)/predatorsense-tui
 	@rm -rf $(DESTDIR)$(SHAREDIR)/tui
+	@printf '$(G)==>$(N) Removing desktop app launcher + assets\n'
+	@rm -f  $(DESTDIR)$(BINDIR)/predatorsense-app
+	@rm -rf $(DESTDIR)$(SHAREDIR)/app
+	@rm -f  $(DESTDIR)$(PREFIX)/share/applications/predatorsense.desktop
+	@rm -f  $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/predatorsense.svg
 	@if [ -z "$(DESTDIR)" ]; then \
 	    udevadm control --reload 2>/dev/null || true; \
 	fi

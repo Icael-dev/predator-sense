@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PredatorSense
+GenericName=Hardware Control Center
+Comment=Monitor thermals, power profiles, battery care, and RGB lighting
+Exec=predatorsense-app
+Icon=predatorsense
+Terminal=false
+Categories=System;Settings;HardwareSettings;Monitor;
+Keywords=predator;acer;rgb;keyboard;fan;thermal;battery;power;
+StartupNotify=true
+StartupWMClass=io.github.predatorsense.app

@@ -36,7 +36,8 @@ substitute for thermal safety mechanisms.
 - Linux, systemd/udev, Python 3, a C toolchain, `make`, and kernel headers that
   match the kernel being built for.
 - `python-textual` for `predatorsense tui` (optional if only using the CLI).
-- `gtk4` and `python-gobject` for the optional `predatorsense gui`.
+- `gtk4`, `libadwaita`, `python-gobject`, and `python-cairo` for the native
+  `predatorsense app` / `predatorsense-app` desktop application.
 - On Arch Linux, install the headers package matching each target kernel; for
   example `linux-headers` for the stock `linux` kernel. Custom kernels use
   their own matching headers package.
@@ -65,6 +66,7 @@ intentionally; package installation should not silently enable them.
 
 ```bash
 predatorsense --help
+predatorsense app
 predatorsense tui
 predatorsense diagnostics
 predatorsense doctor

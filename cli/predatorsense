@@ -3277,18 +3277,18 @@ def cmd_lightbar_anim(args: argparse.Namespace) -> None:
     print("animation stopped, lightbar off")
 
 
-def _launch_frontend(script_name: str, extra_args: list[str], label: str) -> None:
-    """Locate and exec a frontend script (`tui.py` or `desktop.py`)."""
+def _launch_frontend(rel_path: str, extra_args: list[str], label: str) -> None:
+    """Locate and exec a frontend script (relative to repo root or SHAREDIR)."""
     candidates = [
-        Path(f"/usr/local/share/predatorsense/tui/{script_name}"),
-        Path(f"/usr/share/predatorsense/tui/{script_name}"),
-        Path(__file__).resolve().parent.parent / "tui" / script_name,
-        Path(sys.argv[0]).resolve().parent.parent / "share" / "predatorsense" / "tui" / script_name,
+        Path("/usr/local/share/predatorsense") / rel_path,
+        Path("/usr/share/predatorsense") / rel_path,
+        Path(__file__).resolve().parent.parent / rel_path,
+        Path(sys.argv[0]).resolve().parent.parent / "share" / "predatorsense" / rel_path,
     ]
     target = next((p for p in candidates if p.is_file()), None)
     if target is None:
-        die(f"can't find {script_name} — install via `sudo make install` "
-            "or run from a source checkout (cli/ + tui/ as siblings)")
+        die(f"can't find {rel_path} — install via `sudo make install` "
+            "or run from a source checkout")
     try:
         os.execvp(sys.executable, [sys.executable, str(target), *extra_args])
     except OSError as e:
@@ -3297,12 +3297,12 @@ def _launch_frontend(script_name: str, extra_args: list[str], label: str) -> Non
 
 def cmd_tui(args: argparse.Namespace) -> None:
     """Launch the Textual TUI. Forwards any extra argv straight through."""
-    _launch_frontend("tui.py", getattr(args, "tui_args", []) or [], "TUI")
+    _launch_frontend("tui/tui.py", getattr(args, "tui_args", []) or [], "TUI")
 
 
-def cmd_gui(args: argparse.Namespace) -> None:
-    """Launch the optional GTK desktop interface."""
-    _launch_frontend("desktop.py", getattr(args, "gui_args", []) or [], "desktop interface")
+def cmd_app(args: argparse.Namespace) -> None:
+    """Launch the PredatorSense GTK 4 + libadwaita desktop application."""
+    _launch_frontend("app/main.py", getattr(args, "app_args", []) or [], "desktop app")
 
 
 def cmd_battery_behaviour(args: argparse.Namespace) -> None:
@@ -3972,13 +3972,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="extra args passed through to tui.py")
     tp.set_defaults(func=cmd_tui)
 
-    gp = sub.add_parser(
-        "gui",
-        help="launch the GTK desktop interface (dashboard, monitoring and controls)",
+    ap = sub.add_parser(
+        "app",
+        help="launch the GTK 4 + libadwaita PredatorSense desktop application",
     )
-    gp.add_argument("gui_args", nargs=argparse.REMAINDER,
-                    help="extra args passed through to desktop.py")
-    gp.set_defaults(func=cmd_gui)
+    ap.add_argument("app_args", nargs=argparse.REMAINDER,
+                    help="extra args passed through to app/main.py")
+    ap.set_defaults(func=cmd_app)
 
     sub.add_parser(
         "thermal",
