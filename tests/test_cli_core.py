@@ -277,6 +277,24 @@ class CliCommandTests(unittest.TestCase):
         m_stop.assert_called_once()
         m_spawn.assert_not_called()
 
+    def test_kb_illum_event_paths_parses_bitmask(self):
+        # Word 3 covers bits 192..255; bit 229 = (1 << 37), bit 230 = (1 << 38)
+        mask_down = f"{1 << (229 - 192):x} 0 0 0"
+        sample = (
+            "I: Bus=0003\n"
+            "N: Name=\"Plain Kbd\"\n"
+            "H: Handlers=sysrq kbd event4\n"
+            "B: KEY=10000 0\n\n"
+            "I: Bus=0003\n"
+            "N: Name=\"Consumer Control\"\n"
+            "H: Handlers=kbd event13\n"
+            f"B: KEY={mask_down}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "devices"
+            p.write_text(sample)
+            self.assertEqual(cli._kb_illum_event_paths(p), ["/dev/input/event13"])
+
 
 if __name__ == "__main__":
     unittest.main()

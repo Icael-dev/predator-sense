@@ -974,11 +974,54 @@ _KEY_KBDILLUMDOWN = 229
 _KEY_KBDILLUMUP   = 230
 
 
-def _open_keyboard_event_devices() -> list[int]:
-    fds: list[int] = []
-    for path in glob.glob("/dev/input/by-path/*-event-kbd"):
+def _kb_illum_event_paths(proc_devices: Path = Path("/proc/bus/input/devices")) -> list[str]:
+    """Return /dev/input/eventN paths advertising KEY_KBDILLUMDOWN (229) or KEY_KBDILLUMUP (230)."""
+    out: list[str] = []
+    try:
+        text = proc_devices.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return out
+    for block in text.split("\n\n"):
+        handlers = ""
+        key_hex = ""
+        for line in block.splitlines():
+            if line.startswith("H: Handlers="):
+                handlers = line[12:]
+            elif line.startswith("B: KEY="):
+                key_hex = line[7:].strip()
+        if not key_hex or not handlers:
+            continue
         try:
-            fds.append(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
+            words = [int(w, 16) for w in key_hex.split()]
+        except ValueError:
+            continue
+        words.reverse()
+        has_illum = False
+        for code in (_KEY_KBDILLUMDOWN, _KEY_KBDILLUMUP):
+            wi, bi = divmod(code, 64)
+            if wi < len(words) and (words[wi] & (1 << bi)):
+                has_illum = True
+                break
+        if not has_illum:
+            continue
+        for tok in handlers.split():
+            if re.fullmatch(r"event\d+", tok):
+                out.append(f"/dev/input/{tok}")
+    return out
+
+
+def _open_keyboard_event_devices() -> list[int]:
+    candidates: list[str] = list(glob.glob("/dev/input/by-path/*-event-kbd"))
+    candidates.extend(_kb_illum_event_paths())
+    seen: set[str] = set()
+    fds: list[int] = []
+    for path in candidates:
+        real = os.path.realpath(path)
+        if real in seen:
+            continue
+        seen.add(real)
+        try:
+            fds.append(os.open(real, os.O_RDONLY | os.O_NONBLOCK))
         except OSError:
             continue
     return fds
@@ -1128,6 +1171,7 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
     elapsed       = 0.0                # animation-time accumulator (excludes paused durations)
     last_tick     = time.monotonic()   # wall-clock at last frame
     last_activity = time.monotonic()
+    last_bright_sync = time.monotonic()
     last_err_msg  = ""
     last_err_time = 0.0
     paused        = False
@@ -1140,7 +1184,10 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
             last_err_msg = msg
             last_err_time = now_e
 
-    _log_bg(f"started animation {name!r} pid={os.getpid()} fps={fps:g} cells={num_cells} bright={cur_bright}")
+    _log_bg(
+        f"started animation {name!r} pid={os.getpid()} fps={fps:g} "
+        f"cells={num_cells} bright={cur_bright} input_fds={len(kbd_fds)}"
+    )
 
     try:
         while True:
@@ -1157,6 +1204,16 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
                     write_text_attr(dev, "brightness", str(cur_bright))
                 except SystemExit as e:
                     _log_err_once(f"brightness update failed: {e}")
+                last_bright_sync = now
+            elif (now - last_bright_sync) >= 0.5:
+                # Stay in sync if the UI slider or CLI changed brightness externally.
+                last_bright_sync = now
+                raw_b = read_text_attr(dev, "brightness")
+                if raw_b:
+                    try:
+                        cur_bright = max(0, min(255, int(raw_b)))
+                    except ValueError:
+                        pass
 
             if kbd_fds and saw_press:
                 last_activity = now

@@ -167,6 +167,8 @@ class LightingPage(Gtk.ScrolledWindow):
         self._anim_btns: dict[str, Gtk.Button] = {}
         self._mode_pills: dict[str, Gtk.Label] = {}
         self._tab_btns: dict[str, Gtk.Button] = {}
+        self._anim_running = False
+        self._syncing_kb_bright = False
 
         raw_modes = (
             self.client.available_modes()
@@ -325,7 +327,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self.kb_brightness.set_digits(0)
         self.kb_brightness.set_hexpand(True)
         self.kb_brightness.set_value(self.client.get_brightness() if self.client else 180)
-        self.kb_brightness.connect("value-changed", lambda _s: self._sync_preview())
+        self.kb_brightness.connect("value-changed", self._on_kb_brightness_changed)
         bar.append(blbl)
         bar.append(self.kb_brightness)
 
@@ -647,6 +649,17 @@ class LightingPage(Gtk.ScrolledWindow):
         else:
             self.kb_color_hint.set_text("This effect uses built-in multi-color lighting.")
 
+    def _on_kb_brightness_changed(self, scale: Gtk.Scale) -> None:
+        self._sync_preview()
+        if self._syncing_kb_bright or not self._anim_running or self.client is None:
+            return
+        # Live-update sysfs brightness while an animation runs (applied on next frame).
+        val = max(0, min(255, int(round(scale.get_value()))))
+        try:
+            (self.client.dev / "brightness").write_text(str(val))
+        except OSError:
+            pass
+
     def _on_effect_clicked(self, _btn, mode: str) -> None:
         self._selected_kb_mode = mode
         for m, b in self._effect_btns.items():
@@ -734,6 +747,7 @@ class LightingPage(Gtk.ScrolledWindow):
         bg = snap.get("bg_status") or {}
         running = bool(bg.get("running"))
         active_anim = bg.get("anim_name") if running else None
+        self._anim_running = bool(running and active_anim)
         last_err = bg.get("last_error")
 
         if running and active_anim:
