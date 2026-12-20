@@ -29,3 +29,8 @@ ACTION=="add|change", SUBSYSTEM=="predatorsense", \
             lcd_overdrive boot_sound \
             2>/dev/null; \
     fi' sh /sys$env{DEVPATH}"
+
+# Grant the 'predatorsense' group read-only access (0440) to the dedicated
+# Predator physical button HID interface (04f2:0117, USB interface 02).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04f2", ATTRS{idProduct}=="0117", \
+    ATTRS{bInterfaceNumber}=="02", GROUP="predatorsense", MODE="0440"

@@ -12,6 +12,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, GLib, Gtk
 
+from app.button import probe_button_status
 from app.data import (
     CpuTelemetryTracker,
     PredatorSenseClient,
@@ -333,9 +334,10 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
                 report_text = format_doctor(doctor)
                 bg_log = read_bg_log()
                 power_mgrs = detect_power_managers()
-                payload = (doctor, report_text, caps, bg_log, power_mgrs, None)
+                btn_status = probe_button_status()
+                payload = (doctor, report_text, caps, bg_log, power_mgrs, btn_status, None)
             except Exception as exc:
-                payload = ({}, "", {}, "", [], exc)
+                payload = ({}, "", {}, "", [], {}, exc)
             GLib.idle_add(self._apply_diagnostics, *payload)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -348,10 +350,11 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         caps: dict[str, Any],
         bg_log: str,
         power_mgrs: list[dict[str, Any]],
+        btn_status: dict[str, Any],
         err: Exception | None,
     ) -> bool:
         if self._destroyed:
             return False
         self.page_power.update_power_managers(power_mgrs)
-        self.page_diagnostics.update_report(doctor, report_text, caps, bg_log, power_mgrs, err)
+        self.page_diagnostics.update_report(doctor, report_text, caps, bg_log, power_mgrs, btn_status, err)
         return False

@@ -33,6 +33,7 @@ ASSET_DIRS       := animations designs keymaps
 UDEV_RULE        := udev/70-predatorsense.rules
 SYSTEMD_UNIT     := systemd/predatorsense-restore.service
 SYSTEMD_WATCH_UNIT := systemd/predatorsense-powerwatch.service
+SYSTEMD_BUTTON_UNIT := systemd/predatorsense-button.service
 SYSTEMD_PERMS_UNIT := systemd/predatorsense-perms.service
 MODULES_LOAD_CONF := modules-load.d/predatorsense.conf
 
@@ -109,6 +110,9 @@ install:
 	@printf '$(G)==>$(N) Installing systemd unit to $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_WATCH_UNIT))\n'
 	@sed 's|@PREDATORSENSE_BIN@|$(BINDIR)|g' $(SYSTEMD_WATCH_UNIT) \
 	    | install -Dm644 /dev/stdin $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_WATCH_UNIT))
+	@printf '$(G)==>$(N) Installing systemd unit to $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_BUTTON_UNIT))\n'
+	@sed 's|@PREDATORSENSE_BIN@|$(BINDIR)|g' $(SYSTEMD_BUTTON_UNIT) \
+	    | install -Dm644 /dev/stdin $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_BUTTON_UNIT))
 	@printf '$(G)==>$(N) Installing systemd perms unit to $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/$(notdir $(SYSTEMD_PERMS_UNIT))\n'
 	@install -Dm644 $(SYSTEMD_PERMS_UNIT) $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/$(notdir $(SYSTEMD_PERMS_UNIT))
 	@# Enable the system-wide perms unit so platform_profile + battery
@@ -140,6 +144,8 @@ install:
 	        done; \
 	    printf '#!/bin/sh\nexec python3 "$(SHAREDIR)/app/main.py" "$$@"\n' \
 	        | install -Dm755 /dev/stdin "$(DESTDIR)$(BINDIR)/predatorsense-app"; \
+	    printf '#!/bin/sh\nexec python3 "$(SHAREDIR)/app/button.py" "$$@"\n' \
+	        | install -Dm755 /dev/stdin "$(DESTDIR)$(BINDIR)/predatorsense-buttond"; \
 	    install -Dm644 assets/predatorsense.desktop \
 	        "$(DESTDIR)$(PREFIX)/share/applications/predatorsense.desktop"; \
 	    install -Dm644 assets/predatorsense.svg \
@@ -170,10 +176,14 @@ uninstall:
 	        sudo -u "$$SUDO_USER" XDG_RUNTIME_DIR="/run/user/$$UID_" \
 	            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$$UID_/bus" \
 	            systemctl --user disable --now predatorsense-powerwatch 2>/dev/null || true; \
+	        sudo -u "$$SUDO_USER" XDG_RUNTIME_DIR="/run/user/$$UID_" \
+	            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$$UID_/bus" \
+	            systemctl --user disable --now predatorsense-button 2>/dev/null || true; \
 	    fi; \
 	    if [ -n "$$HOME_" ]; then \
 	        rm -f "$$HOME_/.config/systemd/user/default.target.wants/predatorsense-restore.service"; \
 	        rm -f "$$HOME_/.config/systemd/user/default.target.wants/predatorsense-powerwatch.service"; \
+	        rm -f "$$HOME_/.config/systemd/user/default.target.wants/predatorsense-button.service"; \
 	        PIDFILE="$$HOME_/.cache/predatorsense/background.pid"; \
 	        if [ -f "$$PIDFILE" ] && [ ! -L "$$PIDFILE" ]; then \
 	            PID=$$(head -n 1 "$$PIDFILE" 2>/dev/null | tr -d '[:space:]'); \
@@ -220,6 +230,7 @@ uninstall:
 	@rm -f  $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_UNIT))
 	@printf '$(G)==>$(N) Removing $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_WATCH_UNIT))\n'
 	@rm -f  $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_WATCH_UNIT))
+	@rm -f  $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_BUTTON_UNIT))
 	@if [ -z "$(DESTDIR)" ] && command -v systemctl >/dev/null 2>&1; then \
 	    systemctl disable --now predatorsense-perms.service 2>/dev/null || true; \
 	fi
@@ -232,6 +243,7 @@ uninstall:
 	@rm -rf $(DESTDIR)$(SHAREDIR)/tui
 	@printf '$(G)==>$(N) Removing desktop app launcher + assets\n'
 	@rm -f  $(DESTDIR)$(BINDIR)/predatorsense-app
+	@rm -f  $(DESTDIR)$(BINDIR)/predatorsense-buttond
 	@rm -rf $(DESTDIR)$(SHAREDIR)/app
 	@rm -f  $(DESTDIR)$(PREFIX)/share/applications/predatorsense.desktop
 	@rm -f  $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/predatorsense.svg

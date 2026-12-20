@@ -15,8 +15,9 @@ try:
 
     gi.require_version("Adw", "1")
     gi.require_version("Gdk", "4.0")
+    gi.require_version("Gio", "2.0")
     gi.require_version("Gtk", "4.0")
-    from gi.repository import Adw, Gdk, Gtk
+    from gi.repository import Adw, Gdk, Gio, Gtk
 except (ImportError, ValueError) as error:
     sys.stderr.write(
         f"Missing GTK 4 / libadwaita bindings for PredatorSense app: {error}\n"
@@ -29,7 +30,10 @@ from app.window import PredatorSenseWindow
 
 class PredatorSenseApp(Adw.Application):
     def __init__(self):
-        super().__init__(application_id="io.github.predatorsense.app")
+        super().__init__(
+            application_id="io.github.predatorsense.app",
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
@@ -41,11 +45,35 @@ class PredatorSenseApp(Adw.Application):
             theme = Gtk.IconTheme.get_for_display(display)
             theme.add_search_path(str(assets_dir))
 
-    def do_activate(self) -> None:
+    def _ensure_window(self) -> PredatorSenseWindow:
         window = self.props.active_window
         if window is None:
-            window = PredatorSenseWindow(self)
+            windows = self.get_windows()
+            window = windows[0] if windows else PredatorSenseWindow(self)
+        return window
+
+    def do_activate(self) -> None:
+        window = self._ensure_window()
+        window.set_visible(True)
         window.present()
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        args = command_line.get_arguments()[1:]
+        if "--toggle" in args:
+            windows = self.get_windows()
+            if not windows:
+                window = PredatorSenseWindow(self)
+                window.present()
+            else:
+                window = windows[0]
+                if window.get_visible() and window.is_active():
+                    window.set_visible(False)
+                else:
+                    window.set_visible(True)
+                    window.present()
+            return 0
+        self.activate()
+        return 0
 
 
 def main() -> int:

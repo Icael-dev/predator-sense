@@ -39,9 +39,11 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
         hrow.append(refresh_btn)
         root.append(hrow)
 
-        # ---- Power Managers summary card
+        # ---- Power Managers & Hardware Button summary card
         pm_card = make_card("ps-card-flat", spacing=8)
-        pm_card.append(make_label("POWER MANAGERS DETECTED", "ps-section-title"))
+        pm_card.append(make_label("POWER MANAGERS & HARDWARE BUTTON", "ps-section-title"))
+        self.btn_status_label = make_label("Predator button: checking…", "ps-muted", wrap=True)
+        pm_card.append(self.btn_status_label)
         self.pm_flow = Gtk.FlowBox()
         self.pm_flow.set_selection_mode(Gtk.SelectionMode.NONE)
         self.pm_flow.set_row_spacing(6)
@@ -91,8 +93,23 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
         caps: dict[str, Any],
         bg_log: str,
         power_mgrs: list[dict[str, Any]] | None,
+        btn_status: dict[str, Any] | None,
         error: Exception | None,
     ) -> None:
+        bs = btn_status or {}
+        if bs.get("state") == "ready":
+            self.btn_status_label.set_text(
+                f"Predator button: ready (read-only on {bs.get('device')}) · "
+                "enable with: systemctl --user enable --now predatorsense-button"
+            )
+        elif bs.get("state") == "permission_denied":
+            self.btn_status_label.set_text(
+                f"Predator button: found {bs.get('device')}, permission denied "
+                "(reinstall udev rule: sudo make install && sudo udevadm trigger)"
+            )
+        else:
+            self.btn_status_label.set_text("Predator button: 04f2:0117 interface 02 not detected")
+
         while (child := self.pm_flow.get_first_child()) is not None:
             self.pm_flow.remove(child)
         for pm in power_mgrs or []:

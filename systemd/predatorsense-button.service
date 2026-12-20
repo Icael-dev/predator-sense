@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Lightweight read-only HID listener for the dedicated Acer Predator hardware
+# button (04f2:0117, USB interface 02). Pressing the button launches or toggles
+# the PredatorSense desktop app via single-instance D-Bus (`predatorsense-app --toggle`).
+#
+# Installed by `make install` to /etc/systemd/user/, enabled per-user:
+#
+#     systemctl --user enable --now predatorsense-button
+#
+
+[Unit]
+Description=PredatorSense physical button listener
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=@PREDATORSENSE_BIN@/predatorsense-buttond
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
