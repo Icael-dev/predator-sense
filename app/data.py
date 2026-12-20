@@ -34,6 +34,7 @@ BACKLIGHT_SYSFS = Path("/sys/class/backlight")
 KEYMAP_PATH = Path(os.path.expanduser("~")) / ".config" / "predatorsense" / "keymap.json"
 BG_LOG_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.log"
 BG_PID_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.pid"
+ANIM_SPEED_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "anim_speed"
 
 _SAFE_BACKLIGHT_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _BACKLIGHT_TYPE_PRIORITY = {"firmware": 0, "platform": 1, "raw": 2}
@@ -969,6 +970,31 @@ def read_bg_status() -> dict[str, Any]:
     return info
 
 
+def read_anim_speed(path: Path = ANIM_SPEED_PATH) -> float:
+    """Read persisted per-key animation speed multiplier (0.25..3.0, default 1.0)."""
+    if path.is_symlink() or not path.is_file():
+        return 1.0
+    try:
+        v = float(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 1.0
+    if not (0.25 <= v <= 3.0):
+        return max(0.25, min(3.0, v)) if v == v else 1.0
+    return round(v, 2)
+
+
+def write_anim_speed(value: float, path: Path = ANIM_SPEED_PATH) -> float:
+    """Atomically persist per-key animation speed multiplier (symlink-safe)."""
+    clamped = max(0.25, min(3.0, round(float(value), 2)))
+    if path.is_symlink():
+        return clamped
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(f"{clamped:.2f}\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return clamped
+
+
 def read_bg_log(lines: int = 60) -> str:
     if BG_LOG_PATH.is_symlink() or not BG_LOG_PATH.is_file():
         return "(no background worker logs yet)"
@@ -1262,6 +1288,7 @@ __all__ = [
     "parse_cpu_list",
     "read_all_gpus",
     "read_all_hwmon_temps",
+    "read_anim_speed",
     "read_app_version",
     "read_backlight_info",
     "read_battery_extras",
@@ -1274,4 +1301,5 @@ __all__ = [
     "read_memory_details",
     "set_backlight_percent",
     "set_fan_control_mode",
+    "write_anim_speed",
 ]

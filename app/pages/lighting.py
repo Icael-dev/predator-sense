@@ -13,7 +13,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk
 
-from app.data import PredatorSenseClient, parse_color, read_keymap
+from app.data import PredatorSenseClient, parse_color, read_anim_speed, read_keymap, write_anim_speed
 from app.widgets import (
     FacetedCard,
     KeyboardPreview,
@@ -502,6 +502,25 @@ class LightingPage(Gtk.ScrolledWindow):
         anim_hdr.append(self.kb_stop_btn)
         anim_view.append(anim_hdr)
 
+        # Live software animation speed multiplier (persisted & polled by worker)
+        spd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        spd_lbl = make_label("Speed", "ps-kv-label")
+        spd_lbl.set_size_request(54, -1)
+        self.kb_anim_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 3.0, 0.05)
+        self.kb_anim_speed.set_hexpand(True)
+        self.kb_anim_speed.set_draw_value(True)
+        self.kb_anim_speed.set_value_pos(Gtk.PositionType.RIGHT)
+        self.kb_anim_speed.set_digits(2)
+        self.kb_anim_speed.set_format_value_func(lambda _s, v: f"{v:.2f}×")
+        self.kb_anim_speed.set_value(read_anim_speed())
+        self.kb_anim_speed.connect("value-changed", self._on_anim_speed_changed)
+        self.kb_anim_speed.set_tooltip_text(
+            "Adjusts per-key animation speed live (0.25× slow – 3.00× fast)."
+        )
+        spd_row.append(spd_lbl)
+        spd_row.append(self.kb_anim_speed)
+        anim_view.append(spd_row)
+
         aflow = Gtk.FlowBox()
         aflow.set_selection_mode(Gtk.SelectionMode.NONE)
         aflow.set_row_spacing(8)
@@ -524,6 +543,7 @@ class LightingPage(Gtk.ScrolledWindow):
                             n,
                             brightness=int(self.kb_brightness.get_value()),
                             timeout=self._effective_timeout(),
+                            speed=float(self.kb_anim_speed.get_value()),
                         ),
                     ),
                 ),
@@ -705,6 +725,12 @@ class LightingPage(Gtk.ScrolledWindow):
             self.kb_color_hint.set_text("Applied to the selected single-color effect.")
         else:
             self.kb_color_hint.set_text("This effect uses built-in multi-color lighting.")
+
+    def _on_anim_speed_changed(self, scale: Gtk.Scale) -> None:
+        try:
+            write_anim_speed(float(scale.get_value()))
+        except OSError:
+            pass
 
     def _on_kb_brightness_changed(self, scale: Gtk.Scale) -> None:
         self._sync_preview()

@@ -25,6 +25,7 @@ import fcntl
 import glob
 import datetime
 import json
+import math
 import os
 import pwd
 import re
@@ -229,6 +230,44 @@ RUNTIME_DIR = _real_home() / ".cache" / "predatorsense"
 BG_PID_FILE = RUNTIME_DIR / "background.pid"
 BG_LOCK_FILE = RUNTIME_DIR / "background.lock"
 BG_LOG_FILE = RUNTIME_DIR / "background.log"
+ANIM_SPEED_FILE = RUNTIME_DIR / "anim_speed"
+ANIM_SPEED_MIN = 0.25
+ANIM_SPEED_MAX = 3.0
+
+
+def clamp_anim_speed(value: float) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(v):
+        return 1.0
+    return max(ANIM_SPEED_MIN, min(ANIM_SPEED_MAX, round(v, 2)))
+
+
+def parse_anim_speed(raw: str) -> float:
+    try:
+        v = float(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid speed {raw!r}; expected {ANIM_SPEED_MIN}..{ANIM_SPEED_MAX}")
+    if not math.isfinite(v) or not (ANIM_SPEED_MIN <= v <= ANIM_SPEED_MAX):
+        raise argparse.ArgumentTypeError(f"speed must be between {ANIM_SPEED_MIN} and {ANIM_SPEED_MAX}")
+    return round(v, 2)
+
+
+def read_anim_speed(path: Path = ANIM_SPEED_FILE) -> float:
+    if path.is_symlink() or not path.is_file():
+        return 1.0
+    try:
+        return clamp_anim_speed(path.read_text(encoding="utf-8").strip())
+    except OSError:
+        return 1.0
+
+
+def write_anim_speed(value: float, path: Path = ANIM_SPEED_FILE) -> float:
+    clamped = clamp_anim_speed(value)
+    _atomic_write_text(path, f"{clamped:.2f}\n")
+    return clamped
 DEFAULT_PROFILE_NAME = "default"
 KEEPALIVE_INTERVAL_S = 20.0
 SCRIPT_PATH = str(Path(__file__).resolve())
@@ -565,12 +604,15 @@ def _spawn_background(args: list[str]) -> int:
         return proc.pid
 
 
-def start_animator(name: str, brightness: int | None, timeout: int = 0) -> None:
+def start_animator(name: str, brightness: int | None, timeout: int = 0,
+                   speed: float | None = None) -> None:
     _warn_if_input_unavailable()
     args = [sys.executable, SCRIPT_PATH, "_run-loop", "--anim", name,
             "--timeout", str(timeout)]
     if brightness is not None:
         args += ["--brightness", str(brightness)]
+    if speed is not None:
+        args += ["--speed", f"{clamp_anim_speed(speed):.2f}"]
     _spawn_background(args)
 
 
@@ -923,8 +965,11 @@ def cmd_rgb_animate(args: argparse.Namespace) -> None:
     commit(dev)
     save_default(dev, animation_name=args.name, timeout=args.timeout)
 
-    start_animator(args.name, args.brightness, args.timeout)
-    msg = f"animation '{args.name}' running in the background"
+    anim_speed = args.speed if getattr(args, "speed", None) is not None else read_anim_speed()
+    anim_speed = clamp_anim_speed(anim_speed)
+    write_anim_speed(anim_speed)
+    start_animator(args.name, args.brightness, args.timeout, speed=anim_speed)
+    msg = f"animation '{args.name}' running in the background (speed {anim_speed:.2f}x)"
     if args.timeout > 0:
         msg += f" (auto-off in {args.timeout}s)"
     print(msg + ". `rgb static` / `rgb off` / `rgb design ...` will stop it.")
@@ -1117,7 +1162,8 @@ def _restore_static_default(dev: Path) -> None:
         pass
 
 
-def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None:
+def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
+                    speed: float | None = None) -> None:
     """Render the animation in a background loop.
 
     timeout == 0  (default):   render forever, no idle handling.
@@ -1168,13 +1214,15 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
         except OSError:
             pass
 
-    elapsed       = 0.0                # animation-time accumulator (excludes paused durations)
-    last_tick     = time.monotonic()   # wall-clock at last frame
-    last_activity = time.monotonic()
+    elapsed          = 0.0                # animation-time accumulator (excludes paused durations)
+    last_tick        = time.monotonic()   # wall-clock at last frame
+    last_activity    = time.monotonic()
     last_bright_sync = time.monotonic()
-    last_err_msg  = ""
-    last_err_time = 0.0
-    paused        = False
+    last_speed_sync  = time.monotonic()
+    cur_speed        = clamp_anim_speed(speed) if speed is not None else read_anim_speed()
+    last_err_msg     = ""
+    last_err_time    = 0.0
+    paused           = False
 
     def _log_err_once(msg: str) -> None:
         nonlocal last_err_msg, last_err_time
@@ -1186,7 +1234,7 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
 
     _log_bg(
         f"started animation {name!r} pid={os.getpid()} fps={fps:g} "
-        f"cells={num_cells} bright={cur_bright} input_fds={len(kbd_fds)}"
+        f"speed={cur_speed:.2f}x cells={num_cells} bright={cur_bright} input_fds={len(kbd_fds)}"
     )
 
     try:
@@ -1262,7 +1310,11 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
                 last_tick = time.monotonic()
                 continue
 
-            elapsed += now - last_tick
+            if (now - last_speed_sync) >= 0.25:
+                last_speed_sync = now
+                cur_speed = read_anim_speed()
+
+            elapsed += (now - last_tick) * cur_speed
             last_tick = now
 
             # Pace at ~FPS without busy-spinning or saturating slow USB HID commits.
@@ -1325,7 +1377,7 @@ def cmd__run_loop(args: argparse.Namespace) -> None:
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     timeout = args.timeout if args.timeout is not None else 0
     if args.anim:
-        _loop_animation(args.anim, args.brightness, timeout)
+        _loop_animation(args.anim, args.brightness, timeout, speed=getattr(args, "speed", None))
     elif args.keepalive:
         _loop_keepalive(timeout)
     else:
@@ -3747,6 +3799,7 @@ def build_parser() -> argparse.ArgumentParser:
     ra.add_argument("name", nargs="?", help="animation name (or path/to/file.py)")
     ra.add_argument("--list", action="store_true", help="list installed animations and exit")
     ra.add_argument("--brightness", type=parse_brightness)
+    ra.add_argument("--speed", type=parse_anim_speed, help="speed multiplier (0.25..3.0)")
     _add_timeout_arg(ra)
     ra.set_defaults(func=cmd_rgb_animate)
 
@@ -4111,6 +4164,7 @@ def build_parser() -> argparse.ArgumentParser:
     rlg.add_argument("--anim",      help=argparse.SUPPRESS)
     rlg.add_argument("--keepalive", action="store_true", help=argparse.SUPPRESS)
     rl.add_argument("--brightness", type=int, help=argparse.SUPPRESS)
+    rl.add_argument("--speed",      type=float, default=None, help=argparse.SUPPRESS)
     rl.add_argument("--timeout",    type=int, default=0, help=argparse.SUPPRESS)
     rl.set_defaults(func=cmd__run_loop)
 

@@ -417,6 +417,22 @@ class AppDataTests(unittest.TestCase):
             self.assertEqual(res3.returncode, 0)
             self.assertEqual(lin.read_text().strip(), "100,100")
 
+    def test_read_and_write_anim_speed_clamped_and_symlink_safe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p = root / "anim_speed"
+            self.assertEqual(app_data.read_anim_speed(p), 1.0)
+            self.assertEqual(app_data.write_anim_speed(2.25, p), 2.25)
+            self.assertEqual(app_data.read_anim_speed(p), 2.25)
+            self.assertEqual(app_data.write_anim_speed(9.9, p), 3.0)
+            self.assertEqual(app_data.read_anim_speed(p), 3.0)
+            self.assertEqual(app_data.write_anim_speed(0.01, p), 0.25)
+            self.assertEqual(app_data.read_anim_speed(p), 0.25)
+
+            link = root / "link_speed"
+            link.symlink_to(p)
+            self.assertEqual(app_data.read_anim_speed(link), 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
