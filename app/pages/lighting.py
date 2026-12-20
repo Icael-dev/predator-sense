@@ -307,7 +307,7 @@ class LightingPage(Gtk.ScrolledWindow):
         phdr.append(play_btn)
         prev_card.append(phdr)
 
-        self.kb_preview = KeyboardPreview(height=188, show_lightbar=False)
+        self.kb_preview = KeyboardPreview(height=256, show_lightbar=False)
         prev_card.append(self.kb_preview)
         box.append(prev_card)
 
@@ -553,7 +553,7 @@ class LightingPage(Gtk.ScrolledWindow):
 
         sync_card = make_card("ps-card-flat", spacing=10)
         sync_card.append(make_label("SYNCHRONIZED PREVIEW (KEYBOARD + LIGHTBAR)", "ps-section-title"))
-        self.uni_kb_preview = KeyboardPreview(height=150, show_lightbar=False)
+        self.uni_kb_preview = KeyboardPreview(height=210, show_lightbar=False)
         self.uni_lb_preview = LightbarPreview(height=74)
         sync_card.append(self.uni_kb_preview)
         sync_card.append(self.uni_lb_preview)

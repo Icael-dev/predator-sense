@@ -532,10 +532,86 @@ class AeroBladeFan(Gtk.DrawingArea):
         cr.stroke()
 
 
-class KeyboardPreview(Gtk.DrawingArea):
-    """Live animated backlit keyboard preview (predator-sense1 obsidian styling)."""
+def _build_predator_layout() -> list[tuple[str, float, float, float, float]]:
+    """Physical Predator PH16-71 ANSI + Numpad layout as (label, x, y, w, h) in key units.
 
-    def __init__(self, *, height: int = 186, show_lightbar: bool = True):
+    Exact sums: main block = 15.0u wide, gap = 0.35u, numpad = 4.0u wide (total 19.35u).
+    Row heights: row 0 (function/media) = 0.72u, rows 1-5 = 1.0u (total 5.72u).
+    """
+    keys: list[tuple[str, float, float, float, float]] = []
+    np_x = 15.35
+
+    def add_row(y: float, h: float, items: list[tuple[str, float]], x0: float = 0.0) -> None:
+        x = x0
+        for label, w in items:
+            keys.append((label, x, y, w, h))
+            x += w
+
+    # Row 0: Function row (16 keys spanning 15.0u) + media/power above numpad
+    fn_w = 15.0 / 16.0
+    add_row(0.0, 0.72, [(lbl, fn_w) for lbl in (
+        "Esc", "F1", "F2", "F3", "F4", "F5", "F6", "F7",
+        "F8", "F9", "F10", "F11", "F12", "PrtSc", "Ins", "Del",
+    )])
+    add_row(0.0, 0.72, [("⏮", 1.0), ("⏯", 1.0), ("⏭", 1.0), ("⏻", 1.0)], x0=np_x)
+
+    # Row 1: Number row + Predator key / Num / / / *
+    y1 = 0.78
+    add_row(y1, 1.0, [
+        ("`", 1.0), ("1", 1.0), ("2", 1.0), ("3", 1.0), ("4", 1.0),
+        ("5", 1.0), ("6", 1.0), ("7", 1.0), ("8", 1.0), ("9", 1.0),
+        ("0", 1.0), ("-", 1.0), ("=", 1.0), ("Bksp", 2.0),
+    ])
+    add_row(y1, 1.0, [("⟠", 1.0), ("Num", 1.0), ("/", 1.0), ("*", 1.0)], x0=np_x)
+
+    # Row 2: Tab/QWERTY + Numpad 7 8 9 -
+    y2 = y1 + 1.0
+    add_row(y2, 1.0, [
+        ("Tab", 1.5), ("Q", 1.0), ("W", 1.0), ("E", 1.0), ("R", 1.0),
+        ("T", 1.0), ("Y", 1.0), ("U", 1.0), ("I", 1.0), ("O", 1.0),
+        ("P", 1.0), ("[", 1.0), ("]", 1.0), ("\\", 1.5),
+    ])
+    add_row(y2, 1.0, [("7", 1.0), ("8", 1.0), ("9", 1.0), ("-", 1.0)], x0=np_x)
+
+    # Row 3: Caps/ASDF + Numpad 4 5 6 +
+    y3 = y2 + 1.0
+    add_row(y3, 1.0, [
+        ("Caps", 1.75), ("A", 1.0), ("S", 1.0), ("D", 1.0), ("F", 1.0),
+        ("G", 1.0), ("H", 1.0), ("J", 1.0), ("K", 1.0), ("L", 1.0),
+        (";", 1.0), ("'", 1.0), ("Enter", 2.25),
+    ])
+    add_row(y3, 1.0, [("4", 1.0), ("5", 1.0), ("6", 1.0), ("+", 1.0)], x0=np_x)
+
+    # Row 4: Shift/ZXCV/Up + Numpad 1 2 3 + tall Enter (rows 4-5)
+    y4 = y3 + 1.0
+    add_row(y4, 1.0, [
+        ("Shift", 2.25), ("Z", 1.0), ("X", 1.0), ("C", 1.0), ("V", 1.0),
+        ("B", 1.0), ("N", 1.0), ("M", 1.0), (",", 1.0), (".", 1.0),
+        ("/", 1.0), ("Shift", 1.75), ("↑", 1.0),
+    ])
+    add_row(y4, 1.0, [("1", 1.0), ("2", 1.0), ("3", 1.0)], x0=np_x)
+    keys.append(("Ent", np_x + 3.0, y4, 1.0, 2.0))
+
+    # Row 5: Bottom modifiers / Space / Arrows + Numpad 0 (2u) / .
+    y5 = y4 + 1.0
+    add_row(y5, 1.0, [
+        ("Ctrl", 1.25), ("Fn", 1.0), ("Win", 1.0), ("Alt", 1.0),
+        ("", 4.75), ("Alt", 1.0), ("Menu", 1.0), ("Ctrl", 1.0),
+        ("←", 1.0), ("↓", 1.0), ("→", 1.0),
+    ])
+    add_row(y5, 1.0, [("0", 2.0), (".", 1.0)], x0=np_x)
+    return keys
+
+
+_PREDATOR_KEYS = _build_predator_layout()
+_PREDATOR_LAYOUT_W = 19.35
+_PREDATOR_LAYOUT_H = 5.78
+
+
+class KeyboardPreview(Gtk.DrawingArea):
+    """Live animated backlit keyboard preview using the real Predator PH16-71 layout."""
+
+    def __init__(self, *, height: int = 224, show_lightbar: bool = True):
         super().__init__()
         self._kb_mode = "static"
         self._kb_color = "#00b0c8"
@@ -564,7 +640,7 @@ class KeyboardPreview(Gtk.DrawingArea):
 
     def _tick(self) -> bool:
         if self._playing and self._kb_mode not in ("off", "static"):
-            self._phase = (self._phase + 0.08) % (2.0 * math.pi)
+            self._phase = (self._phase + 0.09) % (2.0 * math.pi)
             self.queue_draw()
         return True
 
@@ -596,6 +672,7 @@ class KeyboardPreview(Gtk.DrawingArea):
         self.queue_draw()
 
     def _draw_rounded(self, cr, x: float, y: float, w: float, h: float, rad: float) -> None:
+        rad = min(rad, w * 0.45, h * 0.45)
         cr.new_path()
         cr.arc(x + w - rad, y + rad, rad, -math.pi / 2, 0)
         cr.arc(x + w - rad, y + h - rad, rad, 0, math.pi / 2)
@@ -607,89 +684,119 @@ class KeyboardPreview(Gtk.DrawingArea):
         w = float(width)
         h = float(height)
         pad = 10.0
-        reserve_lb = 34.0 if self._show_lightbar else 12.0
-        kb_h = h - reserve_lb - 8.0
-        kb_w = w - pad * 2.0
-        if kb_w < 120 or kb_h < 60:
+        reserve_lb = 34.0 if self._show_lightbar else 8.0
+        tray_w = w - pad * 2.0
+        tray_h = h - reserve_lb - 8.0
+        if tray_w < 180 or tray_h < 70:
             return
 
         # Chassis tray (#0f1116)
-        self._draw_rounded(cr, pad, 6.0, kb_w, kb_h, 10.0)
+        self._draw_rounded(cr, pad, 6.0, tray_w, tray_h, 10.0)
         cr.set_source_rgba(0.059, 0.067, 0.086, 1.0)
         cr.fill_preserve()
         cr.set_line_width(1.2)
         cr.set_source_rgba(0.145, 0.169, 0.212, 1.0)
         cr.stroke()
 
-        rows = [
-            [1.0] * 15,
-            [1.0] * 13 + [2.0],
-            [1.4] + [1.0] * 12 + [1.6],
-            [1.7] + [1.0] * 11 + [2.2],
-            [2.2] + [1.0] * 10 + [2.8],
-            [1.2, 1.2, 1.2, 6.2, 1.2, 1.2, 1.2, 1.6],
-        ]
+        # Preserve exact aspect ratio of the physical PH16-71 keyboard centered in tray
+        inner_pad_x = 18.0
+        inner_pad_y = 14.0
+        avail_w = max(80.0, tray_w - inner_pad_x * 2.0)
+        avail_h = max(40.0, tray_h - inner_pad_y * 2.0)
+        unit = min(avail_w / _PREDATOR_LAYOUT_W, avail_h / _PREDATOR_LAYOUT_H)
+        kb_w = _PREDATOR_LAYOUT_W * unit
+        kb_h = _PREDATOR_LAYOUT_H * unit
+        ox = pad + (tray_w - kb_w) * 0.5
+        oy = 6.0 + (tray_h - kb_h) * 0.5
+        gap = max(2.2, unit * 0.10)
+
         kr, kg, kb, _ = hex_to_rgba(self._kb_color)
         base_int = 0.0 if self._kb_mode == "off" else max(0.10, self._kb_bright / 255.0)
         mode = self._kb_mode.lower()
         is_rainbow = mode in ("rainbow", "neon", "aura", "snake", "meteor")
         is_breath = mode in ("breathing", "breath", "pulse", "explosion")
 
-        inner_x, inner_y = pad + 14.0, 16.0
-        inner_w, inner_h = kb_w - 28.0, kb_h - 20.0
-        gap = 4.0
-        row_h = (inner_h - gap * (len(rows) - 1)) / len(rows)
+        cr.select_font_face("Sans", 0, 0)
+        cx_u = _PREDATOR_LAYOUT_W * 0.5
+        cy_u = _PREDATOR_LAYOUT_H * 0.5
 
-        for r_idx, row in enumerate(rows):
-            total_units = sum(row)
-            avail_w = inner_w - gap * (len(row) - 1)
-            x = inner_x
-            y = inner_y + r_idx * (row_h + gap)
-            for c_idx, unit in enumerate(row):
-                kw = avail_w * (unit / total_units)
-                t = (x - inner_x) / max(1.0, inner_w)
-                if is_rainbow:
-                    ph = t * 2.0 * math.pi - self._phase
-                    cr_c = 0.5 + 0.5 * math.sin(ph)
-                    cg_c = 0.5 + 0.5 * math.sin(ph + 2.094)
-                    cb_c = 0.5 + 0.5 * math.sin(ph + 4.188)
-                    intensity = base_int
-                elif is_breath:
-                    wave = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(self._phase * 1.4))
-                    cr_c, cg_c, cb_c = kr, kg, kb
-                    intensity = base_int * wave
-                elif mode in ("ripple", "rain", "stars"):
-                    shimmer = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(self._phase * 2.0 + r_idx * 1.1 + c_idx * 0.9))
-                    cr_c, cg_c, cb_c = kr, kg, kb
-                    intensity = base_int * shimmer
-                else:
-                    cr_c, cg_c, cb_c = kr, kg, kb
-                    intensity = base_int
+        for label, ku_x, ku_y, ku_w, ku_h in _PREDATOR_KEYS:
+            x = ox + ku_x * unit + gap * 0.5
+            y = oy + ku_y * unit + gap * 0.5
+            kw = ku_w * unit - gap
+            kh = ku_h * unit - gap
+            nx = (ku_x + ku_w * 0.5) / _PREDATOR_LAYOUT_W
+            ny = (ku_y + ku_h * 0.5) / _PREDATOR_LAYOUT_H
 
-                # Soft key under-glow
-                self._draw_rounded(cr, x - 1.0, y - 1.0, kw + 2.0, row_h + 2.0, 3.0)
+            if is_rainbow:
+                ph = nx * 2.0 * math.pi - self._phase
+                cr_c = 0.5 + 0.5 * math.sin(ph)
+                cg_c = 0.5 + 0.5 * math.sin(ph + 2.094)
+                cb_c = 0.5 + 0.5 * math.sin(ph + 4.188)
+                intensity = base_int
+            elif mode == "ripple":
+                dist = math.hypot((ku_x + ku_w * 0.5) - cx_u, (ku_y + ku_h * 0.5) - cy_u)
+                ring = 0.5 + 0.5 * math.sin(dist * 0.9 - self._phase * 2.2)
+                cr_c, cg_c, cb_c = kr, kg, kb
+                intensity = base_int * (0.14 + 0.86 * (ring ** 2))
+            elif mode == "rain":
+                drop = 0.5 + 0.5 * math.sin(ny * 5.0 - self._phase * 2.4 + math.sin(nx * 19.0) * 6.0)
+                cr_c, cg_c, cb_c = kr, kg, kb
+                intensity = base_int * (0.10 + 0.90 * (drop ** 3))
+            elif mode == "stars":
+                twinkle = 0.5 + 0.5 * math.sin(self._phase * 2.5 + nx * 37.0 + ny * 53.0)
+                cr_c, cg_c, cb_c = kr, kg, kb
+                intensity = base_int * (0.10 + 0.90 * (twinkle ** 4))
+            elif is_breath:
+                wave = 0.22 + 0.78 * (0.5 + 0.5 * math.sin(self._phase * 1.3))
+                cr_c, cg_c, cb_c = kr, kg, kb
+                intensity = base_int * wave
+            else:
+                cr_c, cg_c, cb_c = kr, kg, kb
+                intensity = base_int
+
+            # Under-key glow halo
+            if intensity > 0.01:
+                self._draw_rounded(cr, x - 1.2, y - 1.2, kw + 2.4, kh + 2.4, 3.8)
                 cr.set_source_rgba(cr_c, cg_c, cb_c, 0.22 * intensity)
                 cr.fill()
 
-                # Keycap body + illuminated border
-                self._draw_rounded(cr, x, y, kw, row_h, 3.0)
-                cr.set_source_rgba(0.08, 0.095, 0.125, 0.96)
-                cr.fill_preserve()
-                cr.set_line_width(1.1)
-                cr.set_source_rgba(cr_c, cg_c, cb_c, 0.18 + 0.74 * intensity)
-                cr.stroke()
+            # Keycap body + backlit edge
+            self._draw_rounded(cr, x, y, kw, kh, 3.4)
+            cr.set_source_rgba(0.078, 0.088, 0.114, 0.98)
+            cr.fill_preserve()
+            cr.set_line_width(1.05)
+            cr.set_source_rgba(cr_c, cg_c, cb_c, 0.16 + 0.78 * intensity)
+            cr.stroke()
 
-                x += kw + gap
+            # Crisp key legend (matching predator-sense2 style)
+            if label and kw >= 14.0 and kh >= 12.0:
+                font_sz = max(6.8, min(9.8, unit * (0.21 if len(label) > 2 else 0.26)))
+                cr.set_font_size(font_sz)
+                ext = cr.text_extents(label)
+                if intensity > 0.05:
+                    cr.set_source_rgba(
+                        0.52 + 0.48 * cr_c,
+                        0.52 + 0.48 * cg_c,
+                        0.52 + 0.48 * cb_c,
+                        0.38 + 0.62 * intensity,
+                    )
+                else:
+                    cr.set_source_rgba(0.55, 0.60, 0.68, 0.55)
+                tx = x + (kw - ext.width) * 0.5 - ext.x_bearing
+                ty = y + (kh + ext.height) * 0.5 - 0.5
+                cr.move_to(tx, ty)
+                cr.show_text(label)
 
         if self._show_lightbar:
-            lb_y = 6.0 + kb_h + 12.0
+            lb_y = 6.0 + tray_h + 12.0
             lb_h = 8.0
             lr, lg, lb, _ = hex_to_rgba(self._lb_color)
             lb_int = 0.0 if self._lb_mode == "off" else max(0.08, self._lb_bright / 255.0)
-            self._draw_rounded(cr, pad + 36.0, lb_y - 3.0, kb_w - 72.0, lb_h + 6.0, 6.0)
+            self._draw_rounded(cr, pad + 36.0, lb_y - 3.0, tray_w - 72.0, lb_h + 6.0, 6.0)
             cr.set_source_rgba(lr, lg, lb, 0.24 * lb_int)
             cr.fill()
-            self._draw_rounded(cr, pad + 40.0, lb_y, kb_w - 80.0, lb_h, 4.0)
+            self._draw_rounded(cr, pad + 40.0, lb_y, tray_w - 80.0, lb_h, 4.0)
             cr.set_source_rgba(lr, lg, lb, 0.16 + 0.84 * lb_int)
             cr.fill()
 
