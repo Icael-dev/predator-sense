@@ -13,7 +13,7 @@ from gi.repository import Gdk, Gtk
 
 from app.data import POWER_LABELS, PredatorSenseClient, parse_color
 from app.theme import PROFILE_ACCENTS
-from app.widgets import FacetedCard, KeyboardPreview, make_card, make_label
+from app.widgets import FacetedCard, KeyboardPreview, make_card, make_label, make_pill, set_pill
 
 _EFFECT_ICONS: dict[str, str] = {
     "off": "⏻",
@@ -137,6 +137,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self._accent = "#00cce6"
         self._faceted_cards: list[FacetedCard] = []
         self._effect_btns: dict[str, Gtk.Button] = {}
+        self._anim_btns: dict[str, Gtk.Button] = {}
         self._mode_pills: dict[str, Gtk.Label] = {}
 
         self.kb_modes = (
@@ -427,7 +428,14 @@ class LightingPage(Gtk.ScrolledWindow):
         grid.attach(designs_card, 0, 0, 1, 1)
 
         anims_card = make_card("ps-card-flat", spacing=10)
-        anims_card.append(make_label("KEYBOARD ANIMATIONS", "ps-section-title"))
+        anim_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        anim_title = make_label("KEYBOARD ANIMATIONS", "ps-section-title")
+        anim_title.set_hexpand(True)
+        self.anim_status_pill = make_pill("○ IDLE", "muted")
+        anim_hdr.append(anim_title)
+        anim_hdr.append(self.anim_status_pill)
+        anims_card.append(anim_hdr)
+
         aflow = Gtk.FlowBox()
         aflow.set_selection_mode(Gtk.SelectionMode.NONE)
         aflow.set_row_spacing(8)
@@ -448,7 +456,11 @@ class LightingPage(Gtk.ScrolledWindow):
                 ),
             )
             aflow.append(btn)
+            self._anim_btns[name] = btn
         anims_card.append(aflow)
+        self.anim_err_label = make_label("", "ps-muted", wrap=True)
+        self.anim_err_label.set_visible(False)
+        anims_card.append(self.anim_err_label)
         grid.attach(anims_card, 1, 0, 1, 1)
         return grid
 
@@ -524,6 +536,27 @@ class LightingPage(Gtk.ScrolledWindow):
         profile = snap.get("profile")
         for pkey, lbl in self._mode_pills.items():
             lbl.set_opacity(1.0 if pkey == profile else 0.36)
+
+        bg = snap.get("bg_status") or {}
+        running = bool(bg.get("running"))
+        active_anim = bg.get("anim_name") if running else None
+        last_err = bg.get("last_error")
+        if hasattr(self, "anim_status_pill"):
+            if running and active_anim:
+                set_pill(self.anim_status_pill, f"● {active_anim.replace('_', ' ').upper()}", "green")
+            elif running:
+                set_pill(self.anim_status_pill, "● KEEPALIVE", "cyan")
+            elif last_err:
+                set_pill(self.anim_status_pill, "⚠ WORKER ERROR", "red")
+            else:
+                set_pill(self.anim_status_pill, "○ IDLE", "muted")
+            for name, btn in self._anim_btns.items():
+                (btn.add_css_class if name == active_anim else btn.remove_css_class)("active")
+            if last_err:
+                self.anim_err_label.set_text(f"Last log error: {last_err}")
+                self.anim_err_label.set_visible(True)
+            else:
+                self.anim_err_label.set_visible(False)
 
         available = self.client is not None and snap["lightbar_present"]
         self.lb_apply_btn.set_sensitive(available)

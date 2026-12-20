@@ -29,13 +29,28 @@ _last_t: list[float | None] = [None]
 
 def _column_layout(num_cells: int, keymap: dict
                    ) -> tuple[list[list[int | None]], int]:
-    """Group cells into columns using optional layout metadata."""
+    """Group cells into columns using keymap metadata or detected vertical layout."""
     if num_cells <= 0:
         return [], 1
-    rows = max(1, min(int(keymap.get("rows", min(8, num_cells))), num_cells))
+
+    keys = keymap.get("keys", {}) if isinstance(keymap, dict) else {}
+    comment = str(keymap.get("_comment", "")) if isinstance(keymap, dict) else ""
+    inferred_col_major_bottom_up = (
+        keymap.get("cell_order") == "column-major-bottom-up"
+        or "cell = col * 6 + row" in comment
+        or (
+            keys.get("Ctrl") == 0
+            and keys.get("LShift") == 1
+            and keys.get("CapsLock") == 2
+            and keys.get("Tab") == 3
+            and keys.get("Esc") == 5
+        )
+    )
+    default_rows = 6 if inferred_col_major_bottom_up else min(8, num_cells)
+    rows = max(1, min(int(keymap.get("rows", default_rows)), num_cells))
     n_cols = (num_cells + rows - 1) // rows
     out: list[list[int | None]] = [[None] * rows for _ in range(n_cols)]
-    if keymap.get("cell_order") == "column-major-bottom-up":
+    if inferred_col_major_bottom_up:
         for cell in range(num_cells):
             col = cell // rows
             row = rows - 1 - (cell % rows)
@@ -51,6 +66,13 @@ def render(t, num_cells, keymap):
     buf = bytearray(num_cells * 3)
     cols, rows = _column_layout(num_cells, keymap)
     n_cols = len(cols)
+
+    # Seed initial drops on first frame so frame 0 is immediately visible.
+    if _last_t[0] is None and n_cols > 0:
+        _drops.clear()
+        for col_idx in range(n_cols):
+            if random.random() < 0.35:
+                _drops[col_idx] = random.uniform(0.0, float(rows))
 
     # Frame delta. Reset cleanly if the animator was paused
     # (wake-on-keypress resume drops `last_tick` so `t` jumps forward).

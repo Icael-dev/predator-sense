@@ -182,6 +182,26 @@ class AppDataTests(unittest.TestCase):
             self.assertEqual(extras["charge_start_threshold"], 40)
             self.assertIn("auto", extras["charge_behaviour"])
 
+    def test_read_bg_status_detects_error_and_ignores_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pid_file = root / "background.pid"
+            log_file = root / "background.log"
+            pid_file.write_text("999999\n")
+            log_file.write_text("[2026-12-20 17:40:00] started animation 'comet'\n[2026-12-20 17:40:01] hardware commit failed for 'comet': EIO\n")
+            with mock.patch.object(app_data, "BG_PID_PATH", pid_file), \
+                 mock.patch.object(app_data, "BG_LOG_PATH", log_file):
+                st = app_data.read_bg_status()
+            self.assertFalse(st["running"])
+            self.assertIn("hardware commit failed", st["last_error"])
+
+            link = root / "link.log"
+            link.symlink_to(log_file)
+            with mock.patch.object(app_data, "BG_PID_PATH", pid_file), \
+                 mock.patch.object(app_data, "BG_LOG_PATH", link):
+                st2 = app_data.read_bg_status()
+            self.assertIsNone(st2["last_error"])
+
 
 if __name__ == "__main__":
     unittest.main()

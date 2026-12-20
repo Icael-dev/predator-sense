@@ -190,6 +190,76 @@ class CliCommandTests(unittest.TestCase):
             cli._warn_if_input_unavailable()
         self.assertIn("input", err.getvalue())
 
+    def test_cmd_rgb_animate_applies_first_frame_synchronously(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dev = Path(tmp) / "keyboard0"
+            dev.mkdir()
+            (dev / "frame").write_bytes(b"\x00" * 12)
+            (dev / "mode").write_text("static")
+            (dev / "brightness").write_text("100")
+            (dev / "apply").write_text("0")
+            fake_anim = Path(tmp) / "demo.py"
+            fake_anim.write_text(
+                "def render(t, num_cells, keymap):\n"
+                "    return bytes([1, 2, 3]) * num_cells\n"
+            )
+            args = argparse.Namespace(list=False, name=str(fake_anim), brightness=180, timeout=0)
+            with mock.patch.object(cli, "find_device", return_value=dev), \
+                 mock.patch.object(cli, "keyboard_num_cells", return_value=4), \
+                 mock.patch.object(cli, "load_keymap", return_value={"keys": {}}), \
+                 mock.patch.object(cli, "stop_background") as m_stop, \
+                 mock.patch.object(cli, "save_default") as m_save, \
+                 mock.patch.object(cli, "start_animator") as m_start:
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    cli.cmd_rgb_animate(args)
+            m_stop.assert_called_once()
+            m_save.assert_called_once()
+            m_start.assert_called_once()
+            self.assertEqual((dev / "frame").read_bytes(), bytes([1, 2, 3]) * 4)
+            self.assertEqual((dev / "mode").read_text(), "perkey")
+            self.assertEqual((dev / "brightness").read_text(), "180")
+            self.assertEqual((dev / "apply").read_text(), "1")
+
+    def test_cmd_rgb_animate_rejects_bad_render_before_stopping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dev = Path(tmp) / "keyboard0"
+            dev.mkdir()
+            fake_anim = Path(tmp) / "bad.py"
+            fake_anim.write_text("def render(t, num_cells, keymap):\n    return b'short'\n")
+            args = argparse.Namespace(list=False, name=str(fake_anim), brightness=None, timeout=0)
+            with mock.patch.object(cli, "find_device", return_value=dev), \
+                 mock.patch.object(cli, "keyboard_num_cells", return_value=4), \
+                 mock.patch.object(cli, "load_keymap", return_value={"keys": {}}), \
+                 mock.patch.object(cli, "stop_background") as m_stop, \
+                 mock.patch.object(cli, "start_animator") as m_start:
+                with self.assertRaises(SystemExit):
+                    cli.cmd_rgb_animate(args)
+            m_stop.assert_not_called()
+            m_start.assert_not_called()
+
+    def test_matrix_rain_and_gradient_animations(self):
+        import importlib.util
+
+        mr_path = Path(__file__).resolve().parents[1] / "cli/animations/matrix_rain.py"
+        spec = importlib.util.spec_from_file_location("mr_test", mr_path)
+        mr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mr)
+        km = {"keys": {"Ctrl": 0, "LShift": 1, "CapsLock": 2, "Tab": 3, "Esc": 5}}
+        cols, rows = mr._column_layout(128, km)
+        self.assertEqual(rows, 6)
+        self.assertEqual(cols[0][5], 0)
+        self.assertEqual(cols[0][0], 5)
+        f0 = mr.render(0.0, 128, km)
+        self.assertEqual(len(f0), 384)
+        self.assertTrue(any(f0))
+
+        gr_path = Path(__file__).resolve().parents[1] / "cli/animations/gradient.py"
+        gspec = importlib.util.spec_from_file_location("gr_test", gr_path)
+        gr = importlib.util.module_from_spec(gspec)
+        gspec.loader.exec_module(gr)
+        self.assertNotEqual(gr.render(0.0, 128, km), gr.render(0.5, 128, km))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -29,6 +29,7 @@ from tui_common import POWER_LABELS, parse_color
 GAMING_SYSFS = Path("/sys/class/predatorsense/gaming0")
 BACKLIGHT_SYSFS = Path("/sys/class/backlight")
 BG_LOG_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.log"
+BG_PID_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.pid"
 
 _SAFE_BACKLIGHT_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _BACKLIGHT_TYPE_PRIORITY = {"firmware": 0, "platform": 1, "raw": 2}
@@ -394,6 +395,39 @@ def read_gaming_misc() -> dict[str, int | None]:
     return out
 
 
+def read_bg_status() -> dict[str, Any]:
+    """Read live background animation worker status from pidfile + /proc + log (symlink-safe)."""
+    info: dict[str, Any] = {"running": False, "pid": None, "anim_name": None, "last_error": None}
+    if not BG_PID_PATH.is_symlink() and BG_PID_PATH.is_file():
+        try:
+            pid = int(BG_PID_PATH.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            pid = 0
+        if pid > 1:
+            try:
+                raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+                parts = [p.decode("utf-8", errors="ignore") for p in raw.split(b"\x00") if p]
+                if "_run-loop" in parts and any("predatorsense" in p for p in parts):
+                    info["running"] = True
+                    info["pid"] = pid
+                    if "--anim" in parts:
+                        ai = parts.index("--anim")
+                        if ai + 1 < len(parts):
+                            info["anim_name"] = parts[ai + 1]
+            except OSError:
+                pass
+    if not BG_LOG_PATH.is_symlink() and BG_LOG_PATH.is_file():
+        try:
+            for line in reversed(BG_LOG_PATH.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]):
+                low = line.lower()
+                if any(tok in low for tok in ("error", "failed", "invalid frame", "permission denied", "traceback")):
+                    info["last_error"] = line.strip()[:160]
+                    break
+        except OSError:
+            pass
+    return info
+
+
 def read_bg_log(lines: int = 60) -> str:
     if BG_LOG_PATH.is_symlink() or not BG_LOG_PATH.is_file():
         return "(no background worker logs yet)"
@@ -427,6 +461,7 @@ def collect_snapshot(
     gaming = read_gaming_misc()
     backlight = read_backlight_info()
     cpu_detail = cpu_tracker.read() if cpu_tracker is not None else {}
+    bg_status = read_bg_status()
     return {
         "metrics": metrics,
         "temps": temps,
@@ -441,6 +476,7 @@ def collect_snapshot(
         "gaming": gaming,
         "backlight": backlight,
         "cpu_detail": cpu_detail,
+        "bg_status": bg_status,
     }
 
 
@@ -463,6 +499,7 @@ __all__ = [
     "read_backlight_info",
     "read_battery_extras",
     "read_bg_log",
+    "read_bg_status",
     "read_gaming_misc",
     "set_backlight_percent",
 ]

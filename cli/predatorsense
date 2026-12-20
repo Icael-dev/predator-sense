@@ -902,16 +902,26 @@ def cmd_rgb_animate(args: argparse.Namespace) -> None:
     if not args.name:
         die("usage: predatorsense rgb animate <name> | rgb animate --list")
 
-    # Resolve and validate the animation before mutating sysfs or saving default.
+    # Resolve, load, and render frame 0 BEFORE stopping the current worker or
+    # mutating sysfs — matching cmd_rgb_design()'s immediate validation & feedback.
     anim_path = find_animation(args.name)
-    _check_plugin_safe_for_root(anim_path)
+    mod = load_animation(anim_path)
+    dev = find_device()
+    num_cells = keyboard_num_cells(dev)
+    keymap = load_keymap(dev=dev)
+    try:
+        first_frame = mod.render(0.0, num_cells, keymap)
+    except Exception as e:
+        die(f"{anim_path}: render() crashed: {e!r}")
+    if not isinstance(first_frame, (bytes, bytearray)) or len(first_frame) != num_cells * 3:
+        die(f"{anim_path}: render() must return {num_cells * 3} bytes")
 
     stop_background()
-    # Save default first so a crash in the spawn doesn't lose state.
-    dev = find_device()
+    write_bin_attr(dev, "frame", bytes(first_frame))
     write_text_attr(dev, "mode", "perkey")
     if args.brightness is not None:
         write_text_attr(dev, "brightness", str(args.brightness))
+    commit(dev)
     save_default(dev, animation_name=args.name, timeout=args.timeout)
 
     start_animator(args.name, args.brightness, args.timeout)
@@ -1108,10 +1118,30 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
     # to "no brightness keys" if we can't open them (no input group).
     kbd_fds = _open_keyboard_event_devices()
 
+    def _log_bg(msg: str) -> None:
+        try:
+            ts = time.strftime("%Y-%m-%d %H:%M:%S")
+            sys.stderr.write(f"[{ts}] {msg}\n")
+            sys.stderr.flush()
+        except OSError:
+            pass
+
     elapsed       = 0.0                # animation-time accumulator (excludes paused durations)
     last_tick     = time.monotonic()   # wall-clock at last frame
     last_activity = time.monotonic()
+    last_err_msg  = ""
+    last_err_time = 0.0
     paused        = False
+
+    def _log_err_once(msg: str) -> None:
+        nonlocal last_err_msg, last_err_time
+        now_e = time.monotonic()
+        if msg != last_err_msg or (now_e - last_err_time) >= 5.0:
+            _log_bg(msg)
+            last_err_msg = msg
+            last_err_time = now_e
+
+    _log_bg(f"started animation {name!r} pid={os.getpid()} fps={fps:g} cells={num_cells} bright={cur_bright}")
 
     try:
         while True:
@@ -1126,8 +1156,8 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
                 cur_bright = max(0, min(255, cur_bright + bright_delta * BRIGHT_STEP))
                 try:
                     write_text_attr(dev, "brightness", str(cur_bright))
-                except SystemExit:
-                    pass
+                except SystemExit as e:
+                    _log_err_once(f"brightness update failed: {e}")
 
             if kbd_fds and saw_press:
                 last_activity = now
@@ -1137,8 +1167,8 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
                     try:
                         write_text_attr(dev, "mode", "perkey")
                         write_text_attr(dev, "brightness", str(cur_bright))
-                    except SystemExit:
-                        pass
+                    except SystemExit as e:
+                        _log_err_once(f"wake restore failed: {e}")
                     last_tick = now    # don't count the paused interval as animation time
 
             if not paused and timeout > 0 and (now - last_activity) > timeout:
@@ -1152,30 +1182,39 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0) -> None
 
             try:
                 frame = mod.render(elapsed, num_cells, keymap)
-            except Exception:
-                time.sleep(1.0)
+            except Exception as e:
+                _log_err_once(f"render() error in {name!r}: {e!r}")
+                time.sleep(0.5)
+                last_tick = time.monotonic()
                 continue
             if not isinstance(frame, (bytes, bytearray)) or len(frame) != num_cells * 3:
-                time.sleep(1.0)
+                _log_err_once(
+                    f"invalid frame from {name!r}: expected {num_cells * 3} bytes, "
+                    f"got {type(frame).__name__} len={len(frame) if hasattr(frame, '__len__' ) else '?'}"
+                )
+                time.sleep(0.5)
+                last_tick = time.monotonic()
                 continue
             try:
                 write_bin_attr(dev, "frame", bytes(frame))
                 commit(dev)
-            except SystemExit:
-                # write_bin_attr / commit die() on EACCES etc. Don't bail
-                # the loop -- transient permission failures (e.g. mid-rebind)
-                # shouldn't kill the detached daemon.
-                time.sleep(1.0)
+            except SystemExit as e:
+                # write_bin_attr / commit die() on EACCES / transient USB HID error.
+                # Log clearly so Diagnostics & Lighting Studio show what happened.
+                _log_err_once(f"hardware commit failed for {name!r}: {e}")
+                time.sleep(0.5)
+                last_tick = time.monotonic()
                 continue
 
             elapsed += now - last_tick
             last_tick = now
 
-            # Pace at ~FPS without busy-spinning.
+            # Pace at ~FPS without busy-spinning or saturating slow USB HID commits.
             sleep_for = interval - (time.monotonic() - now)
             if sleep_for > 0:
                 time.sleep(sleep_for)
     finally:
+        _log_bg(f"stopped animation {name!r} pid={os.getpid()}")
         _close_fds(kbd_fds)
 
 
