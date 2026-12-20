@@ -507,6 +507,29 @@ def _query_nvidia_smi() -> list[dict[str, Any]]:
 
 
 _VENDOR_NAMES = {"0x10de": "NVIDIA", "0x8086": "Intel", "0x1002": "AMD"}
+_RC6_PREV: dict[str, tuple[float, int]] = {}
+
+
+def _intel_rc6_utilization(card: Path, sys_root: Path) -> float | None:
+    """Estimate Intel i915 GT0 activity from gt/gt0/rc6_residency_ms deltas."""
+    rc6_enable = _read_int(card / "gt/gt0/rc6_enable")
+    if rc6_enable == 0:
+        return None
+    rc6_ms = _read_int(card / "gt/gt0/rc6_residency_ms")
+    if rc6_ms is None or rc6_ms < 0:
+        return None
+    key = f"{sys_root}:{card.name}"
+    now = time.monotonic()
+    prev = _RC6_PREV.get(key)
+    _RC6_PREV[key] = (now, rc6_ms)
+    if prev is None:
+        return None
+    elapsed_ms = (now - prev[0]) * 1000.0
+    idle_delta = rc6_ms - prev[1]
+    if elapsed_ms <= 0 or idle_delta < 0:
+        return None
+    active = 100.0 * (1.0 - (idle_delta / elapsed_ms))
+    return round(max(0.0, min(100.0, active)), 1)
 
 
 def read_all_gpus(sys_root: Path = Path("/sys"), *, allow_nvidia_smi: bool = True) -> list[dict[str, Any]]:
@@ -580,6 +603,12 @@ def read_all_gpus(sys_root: Path = Path("/sys"), *, allow_nvidia_smi: bool = Tru
                 for k, v in nv.items():
                     if v is not None:
                         entry[k] = v
+
+        # Intel i915: estimate GT0 activity from rc6_residency_ms deltas
+        if entry["utilization_percent"] is None:
+            rc6_util = _intel_rc6_utilization(card, sys_root)
+            if rc6_util is not None:
+                entry["utilization_percent"] = rc6_util
 
         gpus.append(entry)
     return gpus
