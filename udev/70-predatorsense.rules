@@ -32,5 +32,8 @@ ACTION=="add|change", SUBSYSTEM=="predatorsense", \
 
 # Grant the 'predatorsense' group read-only access (0440) to the dedicated
 # Predator physical button HID interface (04f2:0117, USB interface 02).
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04f2", ATTRS{idProduct}=="0117", \
-    ATTRS{bInterfaceNumber}=="02", GROUP="predatorsense", MODE="0440"
+# Match ENV properties populated by 60-*.rules (cannot mix ATTRS across two
+# different parent devices in a single udev rule).
+ACTION=="add|change", SUBSYSTEM=="hidraw", ENV{ID_VENDOR_ID}=="04f2", \
+    ENV{ID_MODEL_ID}=="0117", ENV{ID_USB_INTERFACE_NUM}=="02", \
+    GROUP="predatorsense", MODE="0440"
