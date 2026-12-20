@@ -40,6 +40,7 @@ class SystemMonitor:
         self.root_path = Path(root_path)
         self._cpu_previous: tuple[int, int] | None = None
         self._network_previous: tuple[float, int, int] | None = None
+        self._rc6_previous: dict[str, tuple[float, int]] = {}
 
     @staticmethod
     def _read_int(path: Path) -> int | None:
@@ -238,6 +239,9 @@ class SystemMonitor:
                     if power_watts is None:
                         power_watts = nv["power_watts"]
 
+            if utilization is None:
+                utilization = self._intel_rc6_utilization(card_path)
+
             cards.append({
                 "card": card_path.name,
                 "vendor": vendor,
@@ -251,6 +255,27 @@ class SystemMonitor:
                 "power_watts": power_watts,
             })
         return cards
+
+    def _intel_rc6_utilization(self, card_path: Path) -> float | None:
+        """Estimate Intel i915 GT0 activity from rc6_residency_ms deltas."""
+        rc6_path = card_path / "gt/gt0/rc6_residency_ms"
+        rc6_enable = self._read_int(card_path / "gt/gt0/rc6_enable")
+        if rc6_enable == 0:
+            return None
+        rc6_ms = self._read_int(rc6_path)
+        if rc6_ms is None or rc6_ms < 0:
+            return None
+        now = time.monotonic()
+        previous = self._rc6_previous.get(card_path.name)
+        self._rc6_previous[card_path.name] = (now, rc6_ms)
+        if previous is None:
+            return None
+        elapsed_ms = (now - previous[0]) * 1000.0
+        idle_delta = rc6_ms - previous[1]
+        if elapsed_ms <= 0 or idle_delta < 0:
+            return None
+        active = 100.0 * (1.0 - (idle_delta / elapsed_ms))
+        return round(max(0.0, min(100.0, active)), 1)
 
     def _gpu_frequency_mhz(self, device_path: Path, card_path: Path | None = None) -> float | None:
         candidates = [device_path / "gt_cur_freq_mhz"]
