@@ -30,6 +30,12 @@ def device_num_cells(device: Path) -> int | None:
     return num_cells if num_cells > 0 else None
 
 
+def device_display_name(device: Path) -> str:
+    """Return a model-neutral label for a detected keyboard controller."""
+    usb_id = device_usb_id(device)
+    return f"USB keyboard {usb_id}" if usb_id else "Keyboard controller"
+
+
 def device_profile_path(device: Path, keymaps_dir: Path) -> Path | None:
     """Find a bundled keymap for the detected USB controller, if present."""
     usb_id = device_usb_id(device)

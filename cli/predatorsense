@@ -52,7 +52,7 @@ from predatorsense_monitor import (
     collect_diagnostics, collect_doctor, format_diagnostics, format_doctor,
 )
 from predatorsense_devices import (
-    device_num_cells, device_profile_path, device_usb_id,
+    device_display_name, device_num_cells, device_profile_path, device_usb_id,
 )
 
 
@@ -1020,8 +1020,12 @@ def cmd_status(_: argparse.Namespace) -> None:
     info = dev / "info"
     print(f"device:           {dev}")
     if info.exists():
-        for k in ("dev_vendor", "dev_product", "dev_name",
-                  "num_cells", "available_modes"):
+        for k in ("dev_vendor", "dev_product"):
+            v = read_text_attr(info, k)
+            if v:
+                print(f"  {k:18s} {v}")
+        print(f"  {'device_name':18s} {device_display_name(dev)}")
+        for k in ("num_cells", "available_modes"):
             v = read_text_attr(info, k)
             if v:
                 print(f"  {k:18s} {v}")

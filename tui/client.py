@@ -47,7 +47,12 @@ if _monitor_dir is not None:
     sys.path.insert(0, str(_monitor_dir))
 
 from predatorsense_monitor import SystemMonitor, ThermalAlert, collect_diagnostics
-from predatorsense_devices import device_num_cells, device_profile_path, device_usb_id
+from predatorsense_devices import (
+    device_display_name,
+    device_num_cells,
+    device_profile_path,
+    device_usb_id,
+)
 
 
 def _real_home() -> Path:
@@ -162,7 +167,7 @@ class PredatorSenseClient:
         return device_num_cells(self.dev) or 0
 
     def device_name(self) -> str:
-        return self.info().get("dev_name", "Keyboard device")
+        return device_display_name(self.dev)
 
     # ---- CLI shell-outs (state mutations)
 
