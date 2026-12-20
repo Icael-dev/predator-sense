@@ -13,7 +13,16 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk
 
-from app.data import PredatorSenseClient, parse_color, read_anim_speed, read_keymap, write_anim_speed
+from app.data import (
+    PredatorSenseClient,
+    animation_supports_color,
+    parse_color,
+    read_anim_color,
+    read_anim_speed,
+    read_keymap,
+    write_anim_color,
+    write_anim_speed,
+)
 from app.widgets import (
     FacetedCard,
     KeyboardPreview,
@@ -156,6 +165,8 @@ class LightingPage(Gtk.ScrolledWindow):
         self._playing = True
         self._effect_btns: dict[str, Gtk.Button] = {}
         self._anim_btns: dict[str, Gtk.Button] = {}
+        self._colorable_anims: set[str] = set()
+        self._selected_anim: str | None = None
         self._kb_cat_btns: dict[str, Gtk.Button] = {}
         self._tab_btns: dict[str, Gtk.Button] = {}
         self._anim_running = False
@@ -521,32 +532,43 @@ class LightingPage(Gtk.ScrolledWindow):
         spd_row.append(self.kb_anim_speed)
         anim_view.append(spd_row)
 
+        # Live color picker for single-color per-key animations (SUPPORTS_COLOR = True)
+        anim_col_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        acol_lbl = make_label("Color", "ps-kv-label")
+        acol_lbl.set_size_request(54, -1)
+        init_acol = read_anim_color() or self._accent
+        self.anim_swatch_box = self._make_swatch_bar(self._on_anim_swatch)
+        self.anim_color_row, self.anim_color_entry, _ = _make_color_picker(
+            init_acol, on_change=self._on_anim_color_changed
+        )
+        anim_col_hdr.append(acol_lbl)
+        anim_col_hdr.append(self.anim_swatch_box)
+        anim_col_hdr.append(self.anim_color_row)
+        anim_view.append(anim_col_hdr)
+        self.anim_color_hint = make_label("", "ps-muted", wrap=True)
+        anim_view.append(self.anim_color_hint)
+
         aflow = Gtk.FlowBox()
         aflow.set_selection_mode(Gtk.SelectionMode.NONE)
         aflow.set_row_spacing(8)
         aflow.set_column_spacing(8)
         aflow.set_max_children_per_line(5)
         aflow.set_homogeneous(True)
-        anims = sorted(self.client.list_animations() if self.client else {})
+        anim_map = self.client.list_animations() if self.client else {}
+        anims = sorted(anim_map)
+        self._colorable_anims = {
+            name for name, path in anim_map.items() if animation_supports_color(path)
+        }
         if not anims:
             anim_view.append(make_label("No live animations available (module offline).", "ps-muted"))
         for name in anims:
             btn = Gtk.Button(label=name.replace("_", " ").title())
             btn.add_css_class("ps-btn-chip")
+            if name in self._colorable_anims:
+                btn.set_tooltip_text("Supports live custom color")
             btn.connect(
                 "clicked",
-                lambda _b, n=name: (
-                    setattr(self, "_preview_follow_live", True),
-                    self._run_action(
-                        f"animation {n}",
-                        lambda: self.client.rgb_animate(
-                            n,
-                            brightness=int(self.kb_brightness.get_value()),
-                            timeout=self._effective_timeout(),
-                            speed=float(self.kb_anim_speed.get_value()),
-                        ),
-                    ),
-                ),
+                lambda _b, n=name: self._launch_animation(n),
             )
             aflow.append(btn)
             self._anim_btns[name] = btn
@@ -555,6 +577,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self.anim_err_label = make_label("", "ps-muted", wrap=True)
         self.anim_err_label.set_visible(False)
         anim_view.append(self.anim_err_label)
+        self._update_anim_color_sensitivity()
         self.kb_cat_stack.add_named(anim_view, "anims")
 
         box.append(mode_card)
@@ -726,6 +749,58 @@ class LightingPage(Gtk.ScrolledWindow):
         else:
             self.kb_color_hint.set_text("This effect uses built-in multi-color lighting.")
 
+    def _launch_animation(self, name: str) -> None:
+        if self.client is None:
+            return
+        self._selected_anim = name
+        self._preview_follow_live = True
+        self._update_anim_color_sensitivity()
+        color = None
+        if name in self._colorable_anims:
+            color = parse_color(self.anim_color_entry.get_text())
+        self._run_action(
+            f"animation {name}",
+            lambda: self.client.rgb_animate(
+                name,
+                brightness=int(self.kb_brightness.get_value()),
+                timeout=self._effective_timeout(),
+                speed=float(self.kb_anim_speed.get_value()),
+                color=color,
+            ),
+        )
+
+    def _on_anim_swatch(self, hex_color: str) -> None:
+        self.anim_color_entry.set_text(hex_color)
+        self._on_anim_color_changed(hex_color)
+
+    def _on_anim_color_changed(self, hex_color: str) -> None:
+        norm = parse_color(hex_color)
+        if norm:
+            try:
+                write_anim_color(norm)
+            except OSError:
+                pass
+
+    def _update_anim_color_sensitivity(self) -> None:
+        if not hasattr(self, "anim_color_row"):
+            return
+        target = self._selected_anim
+        if target is None:
+            enabled = bool(self._colorable_anims)
+            if enabled:
+                names = ", ".join(sorted(self._colorable_anims))
+                self.anim_color_hint.set_text(f"Custom color supported by: {names}.")
+            else:
+                self.anim_color_hint.set_text("No single-color animations installed.")
+        elif target in self._colorable_anims:
+            enabled = True
+            self.anim_color_hint.set_text(f"Live custom color active for '{target}'.")
+        else:
+            enabled = False
+            self.anim_color_hint.set_text(f"'{target}' uses a built-in multicolor palette.")
+        self.anim_swatch_box.set_sensitive(enabled)
+        self.anim_color_row.set_sensitive(enabled)
+
     def _on_anim_speed_changed(self, scale: Gtk.Scale) -> None:
         try:
             write_anim_speed(float(scale.get_value()))
@@ -862,6 +937,9 @@ class LightingPage(Gtk.ScrolledWindow):
         running = bool(bg.get("running"))
         active_anim = bg.get("anim_name") if running else None
         self._anim_running = bool(running and active_anim)
+        if active_anim and active_anim != self._selected_anim:
+            self._selected_anim = active_anim
+            self._update_anim_color_sensitivity()
         last_err = bg.get("last_error")
 
         if running and active_anim:

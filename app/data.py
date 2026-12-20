@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import ast
 import json
 import re
 import shutil
@@ -35,6 +36,7 @@ KEYMAP_PATH = Path(os.path.expanduser("~")) / ".config" / "predatorsense" / "key
 BG_LOG_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.log"
 BG_PID_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "background.pid"
 ANIM_SPEED_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "anim_speed"
+ANIM_COLOR_PATH = Path(os.path.expanduser("~")) / ".cache" / "predatorsense" / "anim_color"
 
 _SAFE_BACKLIGHT_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _BACKLIGHT_TYPE_PRIORITY = {"firmware": 0, "platform": 1, "raw": 2}
@@ -995,6 +997,49 @@ def write_anim_speed(value: float, path: Path = ANIM_SPEED_PATH) -> float:
     return clamped
 
 
+def read_anim_color(path: Path = ANIM_COLOR_PATH) -> str | None:
+    """Read persisted custom color (#rrggbb) for single-color animations."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        return parse_color(path.read_text(encoding="utf-8").strip())
+    except OSError:
+        return None
+
+
+def write_anim_color(value: str, path: Path = ANIM_COLOR_PATH) -> str | None:
+    """Atomically persist custom color (#rrggbb) for single-color animations."""
+    norm = parse_color(value)
+    if norm is None or path.is_symlink():
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(f"{norm}\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return norm
+
+
+def animation_supports_color(path: Path) -> bool:
+    """Inspect a plugin .py file with ast (no exec) for SUPPORTS_COLOR = True."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except (OSError, SyntaxError, ValueError):
+        return False
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if (
+                    isinstance(target, ast.Name)
+                    and target.id == "SUPPORTS_COLOR"
+                    and isinstance(node.value, ast.Constant)
+                    and node.value.value is True
+                ):
+                    return True
+    return False
+
+
 def read_bg_log(lines: int = 60) -> str:
     if BG_LOG_PATH.is_symlink() or not BG_LOG_PATH.is_file():
         return "(no background worker logs yet)"
@@ -1276,6 +1321,7 @@ __all__ = [
     "StorageTracker",
     "SystemMonitor",
     "ThermalAlert",
+    "animation_supports_color",
     "collect_capabilities",
     "collect_doctor",
     "collect_snapshot",
@@ -1288,6 +1334,7 @@ __all__ = [
     "parse_cpu_list",
     "read_all_gpus",
     "read_all_hwmon_temps",
+    "read_anim_color",
     "read_anim_speed",
     "read_app_version",
     "read_backlight_info",
@@ -1301,5 +1348,6 @@ __all__ = [
     "read_memory_details",
     "set_backlight_percent",
     "set_fan_control_mode",
+    "write_anim_color",
     "write_anim_speed",
 ]

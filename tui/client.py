@@ -219,12 +219,15 @@ class PredatorSenseClient:
         return self._run(*args)
 
     def rgb_animate(self, name: str, *, brightness: int | None = None,
-                    timeout: int = 0, speed: float | None = None) -> subprocess.CompletedProcess:
+                    timeout: int = 0, speed: float | None = None,
+                    color: str | None = None) -> subprocess.CompletedProcess:
         args = ["rgb", "animate", name, "--timeout", str(timeout)]
         if brightness is not None:
             args += ["--brightness", str(brightness)]
         if speed is not None:
             args += ["--speed", f"{float(speed):.2f}"]
+        if color:
+            args += ["--color", color]
         return self._run(*args)
 
     def rgb_key(self, key_name: str, hex_color: str, *,

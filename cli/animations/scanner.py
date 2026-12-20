@@ -11,6 +11,14 @@ COLOR = (255, 24, 32)
 BASE = (12, 0, 2)
 SPEED = 0.55      # full round-trips per second
 WIDTH = 0.14      # beam half-width (fraction of keyboard)
+SUPPORTS_COLOR = True
+
+
+def set_color(rgb):
+    global COLOR, BASE
+    r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+    COLOR = (r, g, b)
+    BASE = (max(0, r // 20), max(0, g // 20), max(0, b // 20))
 
 
 def render(t, num_cells, keymap):

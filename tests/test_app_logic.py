@@ -433,6 +433,27 @@ class AppDataTests(unittest.TestCase):
             link.symlink_to(p)
             self.assertEqual(app_data.read_anim_speed(link), 1.0)
 
+    def test_anim_color_and_supports_color_ast(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p = root / "anim_color"
+            self.assertIsNone(app_data.read_anim_color(p))
+            self.assertEqual(app_data.write_anim_color("#00B0C8", p), "#00b0c8")
+            self.assertEqual(app_data.read_anim_color(p), "#00b0c8")
+            self.assertIsNone(app_data.write_anim_color("not-a-color", p))
+
+            link = root / "link_color"
+            link.symlink_to(p)
+            self.assertIsNone(app_data.read_anim_color(link))
+            self.assertIsNone(app_data.write_anim_color("#ff0000", link))
+
+            yes_py = root / "yes.py"
+            yes_py.write_text("SUPPORTS_COLOR = True\ndef render(t, n, k): return b''\n")
+            no_py = root / "no.py"
+            no_py.write_text("SUPPORTS_COLOR = False\ndef render(t, n, k): return b''\n")
+            self.assertTrue(app_data.animation_supports_color(yes_py))
+            self.assertFalse(app_data.animation_supports_color(no_py))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,14 @@ FPS = 30
 COLOR = (255, 18, 48)
 BASE = (18, 2, 6)
 PERIOD = 1.15     # seconds per beat cycle
+SUPPORTS_COLOR = True
+
+
+def set_color(rgb):
+    global COLOR, BASE
+    r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+    COLOR = (r, g, b)
+    BASE = (max(0, r // 14), max(0, g // 14), max(0, b // 14))
 
 
 def render(t, num_cells, keymap):

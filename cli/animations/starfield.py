@@ -9,6 +9,18 @@ FPS = 24
 
 BASE = (4, 8, 22)
 STAR = (205, 232, 255)
+SUPPORTS_COLOR = True
+
+
+def set_color(rgb):
+    global STAR, BASE
+    r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+    STAR = (
+        min(255, int(r + (255 - r) * 0.45)),
+        min(255, int(g + (255 - g) * 0.45)),
+        min(255, int(b + (255 - b) * 0.45)),
+    )
+    BASE = (max(0, r // 16), max(0, g // 16), max(0, b // 16))
 
 
 def render(t, num_cells, keymap):

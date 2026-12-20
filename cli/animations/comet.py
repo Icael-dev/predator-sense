@@ -9,6 +9,12 @@ FPS = 30
 SPEED = 30.0           # cells per second
 TRAIL = 14             # trail length in cells
 COLOR = (90, 200, 255) # cyan-ish
+SUPPORTS_COLOR = True
+
+
+def set_color(rgb):
+    global COLOR
+    COLOR = (int(rgb[0]), int(rgb[1]), int(rgb[2]))
 
 
 def render(t, num_cells, keymap):

@@ -22,6 +22,18 @@ TRAIL_LENGTH = 4      # cells of trail behind the head
 SPAWN_PROB   = 0.05   # per empty column per frame
 HEAD_COLOR   = (180, 255, 180)
 TRAIL_COLOR  = (  0, 220,   0)
+SUPPORTS_COLOR = True
+
+
+def set_color(rgb):
+    global HEAD_COLOR, TRAIL_COLOR
+    r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+    TRAIL_COLOR = (r, g, b)
+    HEAD_COLOR = (
+        min(255, int(r + (255 - r) * 0.65)),
+        min(255, int(g + (255 - g) * 0.65)),
+        min(255, int(b + (255 - b) * 0.65)),
+    )
 
 _drops: dict[int, float] = {}   # col_idx -> head position (0 = top row, increasing downward)
 _last_t: list[float | None] = [None]

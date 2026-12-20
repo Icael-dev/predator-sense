@@ -231,8 +231,39 @@ BG_PID_FILE = RUNTIME_DIR / "background.pid"
 BG_LOCK_FILE = RUNTIME_DIR / "background.lock"
 BG_LOG_FILE = RUNTIME_DIR / "background.log"
 ANIM_SPEED_FILE = RUNTIME_DIR / "anim_speed"
+ANIM_COLOR_FILE = RUNTIME_DIR / "anim_color"
 ANIM_SPEED_MIN = 0.25
 ANIM_SPEED_MAX = 3.0
+
+
+def _hex_to_rgb_tuple(raw: str | None) -> tuple[int, int, int] | None:
+    if not raw:
+        return None
+    s = str(raw).strip().lstrip("#")
+    if len(s) != 6:
+        return None
+    try:
+        return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+    except ValueError:
+        return None
+
+
+def read_anim_color(path: Path = ANIM_COLOR_FILE) -> tuple[int, int, int] | None:
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        return _hex_to_rgb_tuple(path.read_text(encoding="utf-8").strip())
+    except OSError:
+        return None
+
+
+def write_anim_color(raw: str, path: Path = ANIM_COLOR_FILE) -> str | None:
+    rgb = _hex_to_rgb_tuple(raw)
+    if rgb is None:
+        return None
+    hx = f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+    _atomic_write_text(path, f"{hx}\n")
+    return hx
 
 
 def clamp_anim_speed(value: float) -> float:
@@ -605,7 +636,7 @@ def _spawn_background(args: list[str]) -> int:
 
 
 def start_animator(name: str, brightness: int | None, timeout: int = 0,
-                   speed: float | None = None) -> None:
+                   speed: float | None = None, color: str | None = None) -> None:
     _warn_if_input_unavailable()
     args = [sys.executable, SCRIPT_PATH, "_run-loop", "--anim", name,
             "--timeout", str(timeout)]
@@ -613,6 +644,8 @@ def start_animator(name: str, brightness: int | None, timeout: int = 0,
         args += ["--brightness", str(brightness)]
     if speed is not None:
         args += ["--speed", f"{clamp_anim_speed(speed):.2f}"]
+    if color:
+        args += ["--color", color]
     _spawn_background(args)
 
 
@@ -950,6 +983,15 @@ def cmd_rgb_animate(args: argparse.Namespace) -> None:
     dev = find_device()
     num_cells = keyboard_num_cells(dev)
     keymap = load_keymap(dev=dev)
+    anim_color = getattr(args, "color", None)
+    if anim_color:
+        hx = write_anim_color(anim_color)
+        if hx is None:
+            die(f"invalid colour {anim_color!r} -- expected #RRGGBB")
+        anim_color = hx
+        rgb = _hex_to_rgb_tuple(hx)
+        if getattr(mod, "SUPPORTS_COLOR", False) and callable(getattr(mod, "set_color", None)) and rgb:
+            mod.set_color(rgb)
     try:
         first_frame = mod.render(0.0, num_cells, keymap)
     except Exception as e:
@@ -968,7 +1010,7 @@ def cmd_rgb_animate(args: argparse.Namespace) -> None:
     anim_speed = args.speed if getattr(args, "speed", None) is not None else read_anim_speed()
     anim_speed = clamp_anim_speed(anim_speed)
     write_anim_speed(anim_speed)
-    start_animator(args.name, args.brightness, args.timeout, speed=anim_speed)
+    start_animator(args.name, args.brightness, args.timeout, speed=anim_speed, color=anim_color)
     msg = f"animation '{args.name}' running in the background (speed {anim_speed:.2f}x)"
     if args.timeout > 0:
         msg += f" (auto-off in {args.timeout}s)"
@@ -1163,7 +1205,7 @@ def _restore_static_default(dev: Path) -> None:
 
 
 def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
-                    speed: float | None = None) -> None:
+                    speed: float | None = None, color: str | None = None) -> None:
     """Render the animation in a background loop.
 
     timeout == 0  (default):   render forever, no idle handling.
@@ -1219,7 +1261,15 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
     last_activity    = time.monotonic()
     last_bright_sync = time.monotonic()
     last_speed_sync  = time.monotonic()
+    last_color_sync  = time.monotonic()
     cur_speed        = clamp_anim_speed(speed) if speed is not None else read_anim_speed()
+    supports_color   = bool(getattr(mod, "SUPPORTS_COLOR", False) and callable(getattr(mod, "set_color", None)))
+    cur_color_rgb    = _hex_to_rgb_tuple(color) if color else (read_anim_color() if supports_color else None)
+    if supports_color and cur_color_rgb is not None:
+        try:
+            mod.set_color(cur_color_rgb)
+        except Exception as e:
+            _log_bg(f"set_color() failed for {name!r}: {e!r}")
     last_err_msg     = ""
     last_err_time    = 0.0
     paused           = False
@@ -1313,6 +1363,15 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
             if (now - last_speed_sync) >= 0.25:
                 last_speed_sync = now
                 cur_speed = read_anim_speed()
+            if supports_color and (now - last_color_sync) >= 0.25:
+                last_color_sync = now
+                new_rgb = read_anim_color()
+                if new_rgb is not None and new_rgb != cur_color_rgb:
+                    cur_color_rgb = new_rgb
+                    try:
+                        mod.set_color(cur_color_rgb)
+                    except Exception as e:
+                        _log_err_once(f"set_color() error in {name!r}: {e!r}")
 
             elapsed += (now - last_tick) * cur_speed
             last_tick = now
@@ -1377,7 +1436,11 @@ def cmd__run_loop(args: argparse.Namespace) -> None:
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     timeout = args.timeout if args.timeout is not None else 0
     if args.anim:
-        _loop_animation(args.anim, args.brightness, timeout, speed=getattr(args, "speed", None))
+        _loop_animation(
+            args.anim, args.brightness, timeout,
+            speed=getattr(args, "speed", None),
+            color=getattr(args, "color", None),
+        )
     elif args.keepalive:
         _loop_keepalive(timeout)
     else:
@@ -3800,6 +3863,7 @@ def build_parser() -> argparse.ArgumentParser:
     ra.add_argument("--list", action="store_true", help="list installed animations and exit")
     ra.add_argument("--brightness", type=parse_brightness)
     ra.add_argument("--speed", type=parse_anim_speed, help="speed multiplier (0.25..3.0)")
+    ra.add_argument("--color", help="custom #RRGGBB color (for single-color animations)")
     _add_timeout_arg(ra)
     ra.set_defaults(func=cmd_rgb_animate)
 
@@ -4165,6 +4229,7 @@ def build_parser() -> argparse.ArgumentParser:
     rlg.add_argument("--keepalive", action="store_true", help=argparse.SUPPRESS)
     rl.add_argument("--brightness", type=int, help=argparse.SUPPRESS)
     rl.add_argument("--speed",      type=float, default=None, help=argparse.SUPPRESS)
+    rl.add_argument("--color",      default=None, help=argparse.SUPPRESS)
     rl.add_argument("--timeout",    type=int, default=0, help=argparse.SUPPRESS)
     rl.set_defaults(func=cmd__run_loop)
 
