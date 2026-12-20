@@ -1080,12 +1080,9 @@ class LightbarPreview(Gtk.DrawingArea):
                 cb_c = 0.5 + 0.5 * math.sin(ph + 4.188)
                 lum = base_int
             elif mode == "wave":
-                # Smooth flowing directional wave: hue drift + bright travelling crest
-                ph = t * 2.4 * math.pi - self._phase * 1.25
-                cr_c = 0.5 + 0.5 * math.sin(ph)
-                cg_c = 0.5 + 0.5 * math.sin(ph + 2.094)
-                cb_c = 0.5 + 0.5 * math.sin(ph + 4.188)
-                crest = 0.24 + 0.76 * ((0.5 + 0.5 * math.sin(t * 2.0 * math.pi - self._phase * 1.4)) ** 1.7)
+                # Smooth flowing directional wave using selected color + bright travelling crest
+                crest = 0.14 + 0.86 * ((0.5 + 0.5 * math.sin(t * 2.0 * math.pi - self._phase * 1.4)) ** 1.7)
+                cr_c, cg_c, cb_c = rr, gg, bb
                 lum = base_int * crest
             elif mode == "neon":
                 cr_c, cg_c, cb_c = neon_r, neon_g, neon_b

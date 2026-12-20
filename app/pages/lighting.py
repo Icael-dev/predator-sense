@@ -36,7 +36,7 @@ from app.widgets import (
 
 _HIDDEN_EFFECTS = frozenset({"off", "perkey"})
 _MULTICOLOR_EFFECTS = frozenset({"rainbow", "neon"})
-_LB_NO_COLOR_MODES = frozenset({"off", "rainbow", "neon", "wave"})
+_LB_NO_COLOR_MODES = frozenset({"off", "rainbow", "neon"})
 
 _EFFECT_ICONS: dict[str, str] = {
     "off": "⏻",
