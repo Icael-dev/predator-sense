@@ -2183,23 +2183,6 @@ def _apply_power_profile(target: str) -> str | None:
     return new
 
 
-def _remember_power_profile(raw: str) -> None:
-    """Persist `raw` into the policy slot for the *current* power source
-    so a plain `power <profile>` is restored at next login. On battery
-    we only remember battery-safe profiles — we don't want a one-off
-    Turbo burst to become the thing we auto-restore every boot.
-    """
-    on_ac = _on_ac_power()
-    slot = "battery" if on_ac is False else "ac"
-    if slot == "battery" and not _profile_is_battery_safe(raw):
-        return
-    pol = _read_power_policy()
-    if pol.get(slot) == raw:
-        return
-    pol[slot] = raw
-    _write_power_policy(pol)
-
-
 def _apply_power_policy(*, verbose: bool = True) -> None:
     """Apply the stored profile for the current power source. No-op if
     nothing is stored for that source. Called by the restore path.
@@ -2407,9 +2390,9 @@ def cmd_power(args: argparse.Namespace) -> None:
         print("      plug/unplug. Mask it with: predatorsense power --detach-ppd")
     # Auto-apply linked RGB scheme if configured for this profile.
     _maybe_apply_power_rgb(new)
-    # Remember this choice for the current power source so it's restored
-    # at next login (battery-safe profiles only; see _remember_power_profile).
-    _remember_power_profile(new)
+    # Intentionally do NOT overwrite power-policy.json here: selecting a
+    # mode only changes the current profile; AC/battery defaults are owned
+    # strictly by `power-policy ac/battery` and restored on login/reboot.
 
 
 # ---------------------------- auto-link RGB to power profile

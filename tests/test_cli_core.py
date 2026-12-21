@@ -79,6 +79,23 @@ class CliCommandTests(unittest.TestCase):
                 saved = json.loads(pol_path.read_text())
                 self.assertEqual(saved["ac"], "performance")
 
+    def test_cmd_power_does_not_overwrite_power_policy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_path = Path(tmp) / "power-policy.json"
+            prof_path = Path(tmp) / "platform_profile"
+            pol_path.write_text(json.dumps({"ac": "balanced", "battery": "quiet"}))
+            prof_path.write_text("balanced\n")
+            with mock.patch.object(cli, "POWER_POLICY_PATH", pol_path), \
+                 mock.patch.object(cli, "PLATFORM_PROFILE", prof_path), \
+                 mock.patch.object(cli, "_profile_choices", return_value=["quiet", "balanced", "performance"]), \
+                 mock.patch.object(cli, "_active_power_managers", return_value=[]), \
+                 mock.patch.object(cli, "_maybe_apply_power_rgb"), \
+                 mock.patch.object(cli, "_on_ac_power", return_value=True):
+                cli.cmd_power(argparse.Namespace(name="performance", detach_ppd=False, attach_ppd=False))
+            self.assertEqual(prof_path.read_text().strip(), "performance")
+            saved = json.loads(pol_path.read_text())
+            self.assertEqual(saved, {"ac": "balanced", "battery": "quiet"})
+
     def test_power_rgb_set_resolves_alias(self):
         with tempfile.TemporaryDirectory() as tmp:
             rgb_path = Path(tmp) / "power-rgb.json"
