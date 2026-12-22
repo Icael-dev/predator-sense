@@ -768,7 +768,6 @@ class LightingPage(Gtk.ScrolledWindow):
         box.append(sync_card)
 
         cat_card = make_card("ps-card-flat", spacing=12)
-        cat_card.content.set_margin_bottom(22)
         cat_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         cat_title = make_label("UNIFIED LIGHTING CATALOG", "ps-section-title")
         cat_title.set_hexpand(True)

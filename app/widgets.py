@@ -63,17 +63,11 @@ def set_global_card_accent(hex_color: str) -> None:
         card.set_accent(hex_color)
 
 
-def make_card(css_class: str = "ps-card", *, spacing: int = 8) -> ChamferedCard:
-    classes = css_class.split()
-    compact = any(c in ("ps-card-ok", "ps-card-alert", "ps-sidebar-footer") for c in classes)
-    card = ChamferedCard(
-        accent=_GLOBAL_CARD_ACCENT,
-        spacing=spacing,
-        compact=compact,
-        css_classes=classes,
-    )
-    _AUTO_ACCENT_CARDS.add(card)
-    return card
+def make_card(css_class: str = "ps-card", *, spacing: int = 8) -> Gtk.Box:
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+    for cls in css_class.split():
+        box.add_css_class(cls)
+    return box
 
 
 def make_pill(text: str, variant: str = "muted") -> Gtk.Label:

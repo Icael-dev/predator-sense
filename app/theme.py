@@ -152,10 +152,10 @@ headerbar.ps-headerbar {
 
 .ps-sidebar-footer {
     margin: 10px 12px 14px 12px;
-    padding: 0;
-    background-color: transparent;
-    border: none;
-    border-radius: 0;
+    padding: 10px 12px;
+    background-color: #101216;
+    border: 1px solid #232730;
+    border-radius: 9px;
 }
 
 .ps-status-dot-ok {
@@ -175,33 +175,33 @@ headerbar.ps-headerbar {
 }
 
 .ps-card-flat {
-    background-color: transparent;
-    border: none;
-    border-radius: 0;
-    padding: 0;
-    box-shadow: none;
+    background-color: #171717;
+    border: 1px solid #262626;
+    border-radius: 10px;
+    padding: 18px 20px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
 }
 
 .ps-card {
-    background-color: transparent;
-    border: none;
-    border-radius: 0;
-    padding: 0;
+    background-color: #141a1d;
+    border: 1px solid #ACCENT_HEX#;
+    border-radius: 8px;
+    padding: 16px 18px;
 }
 
 .ps-card-alert {
-    background-color: transparent;
-    border: none;
-    border-radius: 0;
-    padding: 0;
+    background-color: #2a1114;
+    border: 1px solid #991b1b;
+    border-radius: 8px;
+    padding: 10px 16px;
     color: #f87171;
 }
 
 .ps-card-ok {
-    background-color: transparent;
-    border: none;
-    border-radius: 0;
-    padding: 0;
+    background-color: #0c2416;
+    border: 1px solid #166534;
+    border-radius: 8px;
+    padding: 10px 16px;
     color: #86efac;
 }
 
