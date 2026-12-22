@@ -316,11 +316,24 @@ class LightingPage(Gtk.ScrolledWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self._play_buttons: list[Gtk.Button] = []
 
-        # 1. Compact Live Preview + Global Keyboard Settings (always visible at top!)
+        # 1. Compact Live Preview (left) + Preview/Off/Timeout controls (right)
         prev_card = make_card("ps-card-flat", spacing=10)
-        phdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         plbl = make_label("KEYBOARD PREVIEW", "ps-section-title")
-        plbl.set_hexpand(True)
+        prev_card.append(plbl)
+
+        top_split = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        self.kb_preview = KeyboardPreview(
+            height=210, show_lightbar=False, frame_reader=self._read_live_frame
+        )
+        self.kb_preview.set_hexpand(True)
+        top_split.append(self.kb_preview)
+
+        side_ctrl = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        side_ctrl.set_size_request(192, -1)
+        side_ctrl.set_valign(Gtk.Align.CENTER)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_row.set_homogeneous(True)
         play_btn = Gtk.Button(label="Pause Preview")
         play_btn.add_css_class("ps-btn-chip")
         play_btn.connect("clicked", self._toggle_play)
@@ -335,17 +348,40 @@ class LightingPage(Gtk.ScrolledWindow):
                 self._run_action("keyboard off", self.client.rgb_off),
             ) if self.client else None,
         )
-        phdr.append(plbl)
-        phdr.append(play_btn)
-        phdr.append(self.kb_off_btn)
-        prev_card.append(phdr)
+        btn_row.append(play_btn)
+        btn_row.append(self.kb_off_btn)
+        side_ctrl.append(btn_row)
 
-        self.kb_preview = KeyboardPreview(
-            height=222, show_lightbar=False, frame_reader=self._read_live_frame
+        never_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        never_lbl = make_label("Never off", "ps-kv-label")
+        never_lbl.set_hexpand(True)
+        self.kb_never_off_switch = Gtk.Switch()
+        self.kb_never_off_switch.set_active(True)
+        self.kb_never_off_switch.set_valign(Gtk.Align.CENTER)
+        self.kb_never_off_switch.set_tooltip_text(
+            "When enabled (timeout=0), keeps keyboard backlight permanently on."
         )
-        prev_card.append(self.kb_preview)
+        self.kb_never_off_switch.connect("notify::active", self._on_never_off_toggled)
+        never_row.append(never_lbl)
+        never_row.append(self.kb_never_off_switch)
+        side_ctrl.append(never_row)
 
-        # Single-line global settings strip affecting Effects, Designs & Animations
+        timeout_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        timeout_lbl = make_label("Timeout", "ps-kv-label")
+        timeout_lbl.set_hexpand(True)
+        self.kb_timeout = Gtk.SpinButton.new_with_range(5, 60, 5)
+        self.kb_timeout.set_value(30)
+        self.kb_timeout.set_sensitive(False)
+        self.kb_timeout.set_tooltip_text("Inactivity timeout in seconds (when Never off is disabled)")
+        timeout_row.append(timeout_lbl)
+        timeout_row.append(self.kb_timeout)
+        timeout_row.append(make_label("s", "ps-muted"))
+        side_ctrl.append(timeout_row)
+
+        top_split.append(side_ctrl)
+        prev_card.append(top_split)
+
+        # Single-line brightness strip affecting Effects, Designs & Animations
         bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         bar.set_hexpand(True)
 
@@ -361,25 +397,6 @@ class LightingPage(Gtk.ScrolledWindow):
         self.kb_brightness.connect("value-changed", self._on_kb_brightness_changed)
         bar.append(blbl)
         bar.append(self.kb_brightness)
-
-        tbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        tbox.append(make_label("Never off", "ps-kv-label"))
-        self.kb_never_off_switch = Gtk.Switch()
-        self.kb_never_off_switch.set_active(True)
-        self.kb_never_off_switch.set_valign(Gtk.Align.CENTER)
-        self.kb_never_off_switch.set_tooltip_text(
-            "When enabled (timeout=0), keeps keyboard backlight permanently on."
-        )
-        self.kb_never_off_switch.connect("notify::active", self._on_never_off_toggled)
-        tbox.append(self.kb_never_off_switch)
-
-        self.kb_timeout = Gtk.SpinButton.new_with_range(5, 60, 5)
-        self.kb_timeout.set_value(30)
-        self.kb_timeout.set_sensitive(False)
-        self.kb_timeout.set_tooltip_text("Inactivity timeout in seconds (when Never off is disabled)")
-        tbox.append(self.kb_timeout)
-        tbox.append(make_label("s", "ps-muted"))
-        bar.append(tbox)
         prev_card.append(bar)
         box.append(prev_card)
 
@@ -751,6 +768,7 @@ class LightingPage(Gtk.ScrolledWindow):
         box.append(sync_card)
 
         cat_card = make_card("ps-card-flat", spacing=12)
+        cat_card.content.set_margin_bottom(22)
         cat_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         cat_title = make_label("UNIFIED LIGHTING CATALOG", "ps-section-title")
         cat_title.set_hexpand(True)

@@ -447,6 +447,14 @@ class ChamferedCard(FacetedCard):
         cr.line_to(w - 0.8, h - 0.8)
         cr.line_to(cut + 0.8, h - 0.8)
         cr.line_to(0.8, h - cut - 0.8)
+        if not self._compact and h >= 92.0 and w >= 180.0:
+            notch_x = 4.5
+            ny1, ny2 = h * 0.20, h * 0.25
+            ny3, ny4 = h * 0.75, h * 0.80
+            cr.line_to(0.8, ny4)
+            cr.line_to(notch_x, ny3)
+            cr.line_to(notch_x, ny2)
+            cr.line_to(0.8, ny1)
         cr.close_path()
 
         cr.set_source_rgba(*fill)
