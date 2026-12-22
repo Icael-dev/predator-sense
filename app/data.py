@@ -1414,6 +1414,97 @@ def save_fan_curve(curve: dict[str, Any], path: Path = FAN_CURVE_PATH) -> None:
     tmp.replace(path)
 
 
+GAME_SYNC_PATH = Path.home() / ".config" / "predatorsense" / "game-sync.json"
+
+
+def _normalize_game_rule(raw: Any) -> dict[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    process = str(raw.get("process") or "").strip()
+    if not process:
+        return None
+    profile = str(raw.get("profile") or "").strip()
+    scene = str(raw.get("scene") or "").strip()
+    if not profile and not scene:
+        return None
+    return {
+        "process": process,
+        "profile": profile,
+        "scene": scene,
+    }
+
+
+def load_game_sync(path: Path = GAME_SYNC_PATH) -> dict[str, Any]:
+    """Load Game Sync rules from JSON with safe defaults."""
+    default: dict[str, Any] = {"enabled": False, "rules": []}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return default
+    if not isinstance(raw, dict):
+        return default
+    rules_raw = raw.get("rules")
+    rules: list[dict[str, str]] = []
+    if isinstance(rules_raw, list):
+        for item in rules_raw:
+            norm = _normalize_game_rule(item)
+            if norm is not None:
+                rules.append(norm)
+    return {"enabled": bool(raw.get("enabled", False)), "rules": rules}
+
+
+def save_game_sync(cfg: dict[str, Any], path: Path = GAME_SYNC_PATH) -> None:
+    """Atomically persist Game Sync configuration."""
+    rules: list[dict[str, str]] = []
+    for item in cfg.get("rules") or []:
+        norm = _normalize_game_rule(item)
+        if norm is not None:
+            rules.append(norm)
+    clean = {"enabled": bool(cfg.get("enabled", False)), "rules": rules}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def find_matching_game_rule(
+    rules: list[dict[str, str]],
+    proc_root: Path = Path("/proc"),
+) -> dict[str, str] | None:
+    """Return the first Game Sync rule matching a running process under /proc."""
+    if not rules:
+        return None
+    needles = [(r, r.get("process", "").strip().lower()) for r in rules if r.get("process", "").strip()]
+    if not needles:
+        return None
+    try:
+        entries = [p for p in proc_root.iterdir() if p.name.isdecimal()]
+    except OSError:
+        return None
+    for entry in entries:
+        haystack_parts: list[str] = []
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip().lower()
+            if comm:
+                haystack_parts.append(comm)
+        except OSError:
+            pass
+        try:
+            raw_cmd = (entry / "cmdline").read_bytes()
+            if raw_cmd:
+                argv0 = raw_cmd.split(b"\x00", 1)[0].decode("utf-8", errors="ignore").lower()
+                if argv0:
+                    haystack_parts.append(Path(argv0).name)
+        except OSError:
+            pass
+        if not haystack_parts:
+            continue
+        for rule, needle in needles:
+            if any(needle == part or needle in part for part in haystack_parts):
+                return rule
+    return None
+
+
 def collect_snapshot(
     client: PredatorSenseClient | None,
     monitor: SystemMonitor,
@@ -1469,6 +1560,7 @@ __all__ = [
     "DEFAULT_FAN_CURVE_TEMPS",
     "FAN_CURVE_CRITICAL_TEMP_C",
     "FAN_CURVE_PATH",
+    "GAME_SYNC_PATH",
     "POWER_LABELS",
     "CpuTelemetryTracker",
     "NetworkDetailsTracker",
@@ -1482,11 +1574,13 @@ __all__ = [
     "collect_snapshot",
     "detect_fan_control",
     "detect_power_managers",
+    "find_matching_game_rule",
     "format_battery_capacity",
     "format_bytes",
     "format_doctor",
     "interpolate_fan_curve",
     "load_fan_curve",
+    "load_game_sync",
     "parse_color",
     "parse_cpu_list",
     "read_active_design",
@@ -1506,6 +1600,7 @@ __all__ = [
     "read_memory_details",
     "read_power_rgb_config",
     "save_fan_curve",
+    "save_game_sync",
     "set_backlight_percent",
     "set_fan_control_mode",
     "write_anim_color",

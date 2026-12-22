@@ -10,7 +10,13 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from app.data import POWER_LABELS, PredatorSenseClient
+from app.data import (
+    POWER_LABELS,
+    PredatorSenseClient,
+    find_matching_game_rule,
+    load_game_sync,
+    save_game_sync,
+)
 from app.theme import PROFILE_ACCENTS, accent_hex_for
 from app.widgets import (
     AeroBladeFan,
@@ -71,6 +77,12 @@ class PowerPage(Gtk.ScrolledWindow):
         self._bat_btns: dict[str, Gtk.Button] = {}
         self._choices_loaded: list[str] = []
         self._syncing_misc = False
+        self._game_sync: dict[str, Any] = load_game_sync()
+        self._active_game_rule: dict[str, str] | None = None
+        self._pre_game_profile: str | None = None
+        self._scene_names: list[str] = sorted(
+            self.client.list_unified_themes().keys()
+        ) if self.client is not None else []
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         root.set_margin_top(20)
@@ -233,6 +245,52 @@ class PowerPage(Gtk.ScrolledWindow):
         bottom_grid.attach(misc_card, 1, 0, 1, 1)
         root.append(bottom_grid)
 
+        # ---- Game Sync (automatic profile + unified scene on process launch)
+        gs_card = make_card("ps-card-flat", spacing=10)
+        gs_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        gs_title = make_label("GAME SYNC (AUTO PROFILE & SCENE)", "ps-section-title")
+        gs_title.set_hexpand(True)
+        self.gs_pill = make_pill("OFF", "muted")
+        self.gs_switch = Gtk.Switch()
+        self.gs_switch.set_valign(Gtk.Align.CENTER)
+        self.gs_switch.set_active(bool(self._game_sync.get("enabled", False)))
+        self.gs_switch.connect("notify::active", self._on_gs_toggled)
+        gs_hdr.append(gs_title)
+        gs_hdr.append(self.gs_pill)
+        gs_hdr.append(self.gs_switch)
+        gs_card.append(gs_hdr)
+        gs_card.append(make_label(
+            "Automatically switches power profile and unified RGB scene when a matching app/game runs, "
+            "and restores your previous profile when it exits.",
+            "ps-muted", wrap=True,
+        ))
+
+        self.gs_rules_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        gs_card.append(self.gs_rules_box)
+
+        add_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.gs_proc_entry = Gtk.Entry()
+        self.gs_proc_entry.set_placeholder_text("Process name (e.g. cs2, blender)")
+        self.gs_proc_entry.set_hexpand(True)
+        self.gs_prof_combo = Gtk.ComboBoxText()
+        self.gs_prof_combo.append("", "(keep profile)")
+        self.gs_prof_combo.set_active(0)
+        self.gs_scene_combo = Gtk.ComboBoxText()
+        self.gs_scene_combo.append("", "(no scene)")
+        for sname in self._scene_names:
+            self.gs_scene_combo.append(sname, sname)
+        self.gs_scene_combo.set_active(0)
+        gs_add_btn = Gtk.Button(label="Add Rule")
+        gs_add_btn.add_css_class("ps-btn-primary")
+        gs_add_btn.connect("clicked", lambda _b: self._on_gs_add_rule())
+        add_row.append(self.gs_proc_entry)
+        add_row.append(self.gs_prof_combo)
+        add_row.append(self.gs_scene_combo)
+        add_row.append(gs_add_btn)
+        gs_card.append(add_row)
+        root.append(gs_card)
+        self._rebuild_gs_rules()
+
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color
         for card, fan, _rpm, _tmp in self._fan_cards.values():
@@ -260,6 +318,90 @@ class PowerPage(Gtk.ScrolledWindow):
         for choice, btn in self._bat_btns.items():
             if choice not in _BATTERY_SAFE:
                 btn.set_sensitive(self.client is not None and adv)
+
+    def _on_gs_toggled(self, sw: Gtk.Switch, _p) -> None:
+        self._game_sync["enabled"] = bool(sw.get_active())
+        save_game_sync(self._game_sync)
+        if not self._game_sync["enabled"]:
+            self._active_game_rule = None
+            self._pre_game_profile = None
+
+    def _on_gs_add_rule(self) -> None:
+        proc = self.gs_proc_entry.get_text().strip()
+        prof = self.gs_prof_combo.get_active_id() or ""
+        scene = self.gs_scene_combo.get_active_id() or ""
+        if not proc or (not prof and not scene):
+            return
+        self._game_sync["rules"].append({"process": proc, "profile": prof, "scene": scene})
+        save_game_sync(self._game_sync)
+        self.gs_proc_entry.set_text("")
+        self._rebuild_gs_rules()
+
+    def _on_gs_remove_rule(self, idx: int) -> None:
+        rules = self._game_sync.get("rules") or []
+        if 0 <= idx < len(rules):
+            rules.pop(idx)
+            save_game_sync(self._game_sync)
+            self._rebuild_gs_rules()
+
+    def _rebuild_gs_rules(self) -> None:
+        while (child := self.gs_rules_box.get_first_child()) is not None:
+            self.gs_rules_box.remove(child)
+        rules = self._game_sync.get("rules") or []
+        if not rules:
+            self.gs_rules_box.append(make_label("No Game Sync rules configured yet.", "ps-muted"))
+            return
+        for idx, rule in enumerate(rules):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            parts = []
+            if rule.get("profile"):
+                parts.append(POWER_LABELS.get(rule["profile"], rule["profile"]))
+            if rule.get("scene"):
+                parts.append(f"scene: {rule['scene']}")
+            lbl = make_label(f"{rule['process']}  →  {' · '.join(parts)}", "ps-kv-value")
+            lbl.set_hexpand(True)
+            rm = Gtk.Button(label="Remove")
+            rm.add_css_class("ps-btn-chip")
+            rm.connect("clicked", lambda _b, i=idx: self._on_gs_remove_rule(i))
+            row.append(lbl)
+            row.append(rm)
+            self.gs_rules_box.append(row)
+
+    def _tick_game_sync(self, current_profile: str | None) -> None:
+        if not self._game_sync.get("enabled"):
+            set_pill(self.gs_pill, "OFF", "muted")
+            return
+        matched = find_matching_game_rule(self._game_sync.get("rules") or [])
+        if matched is not None:
+            set_pill(self.gs_pill, f"ACTIVE: {matched['process'].upper()}", "green")
+            if self._active_game_rule != matched:
+                if self._active_game_rule is None:
+                    self._pre_game_profile = current_profile
+                self._active_game_rule = matched
+                if self.client is not None:
+                    prof = matched.get("profile") or ""
+                    scene = matched.get("scene") or ""
+                    if prof:
+                        self._run_action(
+                            f"game-sync {matched['process']} → {prof}",
+                            lambda p=prof: self.client.set_power_profile(p),
+                        )
+                    if scene:
+                        self._run_action(
+                            f"game-sync scene → {scene}",
+                            lambda s=scene: self.client.unified_apply(s),
+                        )
+        else:
+            set_pill(self.gs_pill, "WATCHING", "cyan")
+            if self._active_game_rule is not None:
+                restore_prof = self._pre_game_profile
+                self._active_game_rule = None
+                self._pre_game_profile = None
+                if self.client is not None and restore_prof:
+                    self._run_action(
+                        f"game-sync restore → {restore_prof}",
+                        lambda p=restore_prof: self.client.set_power_profile(p),
+                    )
 
     def _on_misc_toggled(self, sw: Gtk.Switch, _p, attr: str) -> None:
         if self._syncing_misc or self.client is None:
@@ -384,6 +526,12 @@ class PowerPage(Gtk.ScrolledWindow):
 
         if choices != self._choices_loaded:
             self._rebuild_choices(choices)
+            prev_id = self.gs_prof_combo.get_active_id() or ""
+            self.gs_prof_combo.remove_all()
+            self.gs_prof_combo.append("", "(keep profile)")
+            for c in choices:
+                self.gs_prof_combo.append(c, POWER_LABELS.get(c, c))
+            self.gs_prof_combo.set_active_id(prev_id)
 
         for choice, (_card, btn, st_lbl) in self._mode_cards.items():
             is_active = choice == profile
@@ -442,3 +590,5 @@ class PowerPage(Gtk.ScrolledWindow):
                     self.misc_switches[attr].set_sensitive(False)
         finally:
             self._syncing_misc = False
+
+        self._tick_game_sync(profile)
