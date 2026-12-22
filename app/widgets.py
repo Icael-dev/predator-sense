@@ -63,11 +63,17 @@ def set_global_card_accent(hex_color: str) -> None:
         card.set_accent(hex_color)
 
 
-def make_card(css_class: str = "ps-card", *, spacing: int = 8) -> Gtk.Box:
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
-    for cls in css_class.split():
-        box.add_css_class(cls)
-    return box
+def make_card(css_class: str = "ps-card", *, spacing: int = 8) -> ChamferedCard:
+    classes = css_class.split()
+    compact = any(c in ("ps-card-ok", "ps-card-alert", "ps-sidebar-footer") for c in classes)
+    card = ChamferedCard(
+        accent=_GLOBAL_CARD_ACCENT,
+        spacing=spacing,
+        compact=compact,
+        css_classes=classes,
+    )
+    _AUTO_ACCENT_CARDS.add(card)
+    return card
 
 
 def make_pill(text: str, variant: str = "muted") -> Gtk.Label:
@@ -441,14 +447,6 @@ class ChamferedCard(FacetedCard):
         cr.line_to(w - 0.8, h - 0.8)
         cr.line_to(cut + 0.8, h - 0.8)
         cr.line_to(0.8, h - cut - 0.8)
-        if not self._compact and h >= 92.0 and w >= 180.0:
-            notch_x = 4.5
-            ny1, ny2 = h * 0.20, h * 0.25
-            ny3, ny4 = h * 0.75, h * 0.80
-            cr.line_to(0.8, ny4)
-            cr.line_to(notch_x, ny3)
-            cr.line_to(notch_x, ny2)
-            cr.line_to(0.8, ny1)
         cr.close_path()
 
         cr.set_source_rgba(*fill)
@@ -478,8 +476,8 @@ class ChamferedNavItem(Gtk.Overlay):
         self.set_child(self._bg)
 
         child.set_hexpand(True)
-        child.set_margin_top(11)
-        child.set_margin_bottom(11)
+        child.set_margin_top(18)
+        child.set_margin_bottom(18)
         child.set_margin_start(13)
         child.set_margin_end(12)
         self.add_overlay(child)
