@@ -15,7 +15,7 @@ from app.data import (
     POWER_LABELS,
     PredatorSenseClient,
     find_matching_game_rule,
-    list_running_processes,
+    list_running_apps,
     load_game_sync,
     save_game_sync,
     set_fan_control_mode,
@@ -175,7 +175,7 @@ class GameSyncPage(Gtk.ScrolledWindow):
 
         proc_card = make_card("ps-card-flat", spacing=10)
         phdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        ptitle = make_label("RUNNING PROCESSES (QUICK PICK)", "ps-section-title")
+        ptitle = make_label("RUNNING APPLICATIONS (QUICK PICK)", "ps-section-title")
         ptitle.set_hexpand(True)
         ref_btn = Gtk.Button(label="Refresh")
         ref_btn.add_css_class("ps-btn-chip")
@@ -227,21 +227,22 @@ class GameSyncPage(Gtk.ScrolledWindow):
     def _refresh_processes(self) -> None:
         while (child := self.proc_flow.get_first_child()) is not None:
             self.proc_flow.remove(child)
-        procs = list_running_processes(limit=20)
-        if not procs:
-            self.proc_flow.append(make_label("No user apps detected.", "ps-muted"))
+        apps = list_running_apps(limit=20)
+        if not apps:
+            self.proc_flow.append(make_label("No open applications detected.", "ps-muted"))
             return
-        for pname in procs:
-            btn = Gtk.Button(label=pname)
+        for app_info in apps:
+            label = app_info["label"]
+            proc = app_info["process"]
+            btn = Gtk.Button(label=label)
             btn.add_css_class("ps-btn-chip")
-            btn.set_tooltip_text(f"Click to use '{pname}' as process matcher")
-            btn.connect("clicked", lambda _b, p=pname: self._prefill_process(p))
+            btn.set_tooltip_text(f"Use '{label}' (process: {proc})")
+            btn.connect("clicked", lambda _b, l=label, p=proc: self._prefill_process(l, p))
             self.proc_flow.append(btn)
 
-    def _prefill_process(self, pname: str) -> None:
-        self.entry_proc.set_text(pname)
-        if not self.entry_name.get_text().strip():
-            self.entry_name.set_text(pname)
+    def _prefill_process(self, label: str, proc: str) -> None:
+        self.entry_proc.set_text(proc)
+        self.entry_name.set_text(label)
 
     def _on_master_toggled(self, sw: Gtk.Switch, _p) -> None:
         enabled = bool(sw.get_active())

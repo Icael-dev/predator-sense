@@ -1490,6 +1490,9 @@ def list_running_processes(
         "predatorsense", "predatorsense-b", "predatorsense-a", "ps",
         "(sd-pam)", "dconf-service", "fusermount3", "cat", "sleep",
         "gitstatusd", "ssh-agent", "gpg-agent", "fcitx", "ibus-",
+        "mpris-proxy", "nmcli", "notify-send", "wl-paste", "wl-copy",
+        "polkit-gnome", "start-hyprland", "hyprland", "xwayland",
+        "trash-empty", "kitten", "yay", "paru", "qs", "caelestia",
     }
     my_uid = os.getuid() if only_current_uid else None
     found: set[str] = set()
@@ -1514,6 +1517,79 @@ def list_running_processes(
             continue
         found.add(comm)
     return sorted(found, key=str.lower)[:limit]
+
+
+def list_running_apps(
+    proc_root: Path = Path("/proc"),
+    *,
+    limit: int = 24,
+) -> list[dict[str, str]]:
+    """Return real open GUI applications (via Hyprland/wmctrl) with process matchers.
+
+    Each item is ``{"label": display_name, "process": process_matcher}``.
+    Falls back to filtered ``list_running_processes()`` when no compositor IPC
+    is available.
+    """
+    apps: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def _add(label: str, process: str) -> None:
+        proc = process.strip()
+        lbl = label.strip() or proc
+        if not proc:
+            return
+        key = proc.lower()
+        if key in seen or key in ("predatorsense", "predatorsense-app", "io.github.predatorsense.app"):
+            return
+        seen.add(key)
+        apps.append({"label": lbl, "process": proc})
+
+    # 1. Hyprland: exact list of open GUI windows (no background daemons/CLI tools)
+    hyprctl = shutil.which("hyprctl")
+    if hyprctl and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        try:
+            res = subprocess.run(
+                [hyprctl, "clients", "-j"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                clients = json.loads(res.stdout)
+                if isinstance(clients, list):
+                    for c in clients:
+                        if not isinstance(c, dict):
+                            continue
+                        if not c.get("mapped", True):
+                            continue
+                        cls = str(c.get("class") or c.get("initialClass") or "").strip()
+                        if not cls:
+                            continue
+                        if cls.lower() in ("io.github.predatorsense.app", "predatorsense"):
+                            continue
+                        pid = c.get("pid")
+                        proc_name = ""
+                        if isinstance(pid, int) and pid > 0:
+                            try:
+                                proc_name = (proc_root / str(pid) / "comm").read_text(
+                                    encoding="utf-8", errors="ignore"
+                                ).strip()
+                            except OSError:
+                                proc_name = ""
+                        if not proc_name or proc_name.lower() in ("python", "python3"):
+                            proc_name = cls
+                        _add(cls, proc_name)
+                    if apps:
+                        return sorted(apps, key=lambda a: a["label"].lower())[:limit]
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            pass
+
+    # 2. Fallback: filtered running user processes
+    for pname in list_running_processes(proc_root=proc_root, limit=limit):
+        _add(pname, pname)
+    return apps
 
 
 def find_matching_game_rule(
@@ -1632,6 +1708,7 @@ __all__ = [
     "format_bytes",
     "format_doctor",
     "interpolate_fan_curve",
+    "list_running_apps",
     "list_running_processes",
     "load_fan_curve",
     "load_game_sync",

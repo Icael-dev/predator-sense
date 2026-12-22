@@ -2,15 +2,18 @@
 """Unit tests for Game Sync rule persistence, filtering, and /proc matching."""
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.data import (
     find_matching_game_rule,
+    list_running_apps,
     list_running_processes,
     load_game_sync,
     save_game_sync,
@@ -85,6 +88,28 @@ class GameSyncTests(unittest.TestCase):
                 list_running_processes(proc_root=proc, only_current_uid=False),
                 ["blender", "cs2"],
             )
+
+    def test_list_running_apps_uses_hyprctl_windows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            p_code = proc / "200"
+            p_code.mkdir()
+            (p_code / "comm").write_text("codium\n")
+            fake_clients = json.dumps([
+                {"class": "google-chrome", "mapped": True, "pid": 100},
+                {"class": "codium", "mapped": True, "pid": 200},
+                {"class": "codium", "mapped": True, "pid": 200},
+                {"class": "io.github.predatorsense.app", "mapped": True, "pid": 300},
+            ])
+            fake_res = mock.Mock(returncode=0, stdout=fake_clients)
+            with mock.patch("app.data.shutil.which", return_value="/usr/bin/hyprctl"), \
+                 mock.patch.dict("app.data.os.environ", {"HYPRLAND_INSTANCE_SIGNATURE": "test"}), \
+                 mock.patch("app.data.subprocess.run", return_value=fake_res):
+                apps = list_running_apps(proc_root=proc)
+            self.assertEqual(apps, [
+                {"label": "codium", "process": "codium"},
+                {"label": "google-chrome", "process": "google-chrome"},
+            ])
 
 
 if __name__ == "__main__":
