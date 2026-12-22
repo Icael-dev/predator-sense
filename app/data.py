@@ -1479,15 +1479,19 @@ def list_running_processes(
     proc_root: Path = Path("/proc"),
     *,
     limit: int = 24,
+    only_current_uid: bool = True,
 ) -> list[str]:
-    """Return sorted unique user-interesting process names currently running."""
+    """Return sorted unique user-launched process names (excluding kernel threads/daemons)."""
     skip = {
         "systemd", "dbus-daemon", "dbus-broker", "kworker", "ksoftirqd",
         "migration", "rcu_", "irq/", "cpuhp", "idle_inject", "kswapd",
         "jbd2", "ext4", "pipewire", "wireplumber", "xdg-", "gvfs",
         "at-spi", "gnome-keyring", "bash", "zsh", "sh", "python3",
         "predatorsense", "predatorsense-b", "predatorsense-a", "ps",
+        "(sd-pam)", "dconf-service", "fusermount3", "cat", "sleep",
+        "gitstatusd", "ssh-agent", "gpg-agent", "fcitx", "ibus-",
     }
+    my_uid = os.getuid() if only_current_uid else None
     found: set[str] = set()
     try:
         entries = [p for p in proc_root.iterdir() if p.name.isdecimal()]
@@ -1495,13 +1499,18 @@ def list_running_processes(
         return []
     for entry in entries:
         try:
+            if my_uid is not None and entry.stat().st_uid != my_uid:
+                continue
+            cmdline = (entry / "cmdline").read_bytes()
+            if not cmdline:
+                continue
             comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip()
         except OSError:
             continue
         if not comm or len(comm) < 2:
             continue
         low = comm.lower()
-        if any(low == s or low.startswith(s) for s in skip):
+        if any(low == s or low.startswith(s) for s in skip) or "crashpad" in low:
             continue
         found.add(comm)
     return sorted(found, key=str.lower)[:limit]

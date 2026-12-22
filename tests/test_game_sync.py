@@ -71,11 +71,20 @@ class GameSyncTests(unittest.TestCase):
     def test_list_running_processes_filters_system_noise(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = Path(tmp)
-            for pid, name in ((1, "systemd"), (2, "cs2"), (3, "blender")):
+            for pid, name, cmd in (
+                (1, "systemd", b"/sbin/init\x00"),
+                (2, "cs2", b"/usr/bin/cs2\x00"),
+                (3, "blender", b"/usr/bin/blender\x00"),
+                (4, "card1-crtc0", b""),
+            ):
                 d = proc / str(pid)
                 d.mkdir()
                 (d / "comm").write_text(f"{name}\n")
-            self.assertEqual(list_running_processes(proc_root=proc), ["blender", "cs2"])
+                (d / "cmdline").write_bytes(cmd)
+            self.assertEqual(
+                list_running_processes(proc_root=proc, only_current_uid=False),
+                ["blender", "cs2"],
+            )
 
 
 if __name__ == "__main__":
