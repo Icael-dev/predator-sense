@@ -215,7 +215,6 @@ class PowerPage(Gtk.ScrolledWindow):
         self.misc_rows: dict[str, Gtk.Box] = {}
         for attr, title, desc in (
             ("lcd_overdrive", "LCD Overdrive", "Reduce panel pixel response time (165 Hz displays)."),
-            ("boot_sound", "Boot Sound", "Acer startup chime during firmware POST."),
         ):
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -429,7 +428,7 @@ class PowerPage(Gtk.ScrolledWindow):
                 temp_lbl.set_text("EC tachometer speed")
 
         # Gaming misc
-        any_misc = bool(gaming)
+        any_misc = any(attr in gaming for attr in self.misc_rows)
         self.misc_empty.set_visible(not any_misc)
         self._syncing_misc = True
         try:

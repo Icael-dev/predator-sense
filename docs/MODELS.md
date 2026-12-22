@@ -47,6 +47,9 @@ an untested laptop.
 - **Intel iGPU (`i915`)** has no dedicated VRAM, memory clock, or `hwmon`
   temperature sensor; shared RAM is used and die temperature corresponds to
   `CPU PKG`.
+- **`boot_sound` (`WMBH` `0x0102`/`0x0202`)** is accepted by sysfs on `PH18-71`
+  but had no effect on the Acer POST startup chime across cold reboots; the
+  toggle was removed from the UI (configure it directly in the BIOS).
 
 ## What to Expect on Other Predator Helios Models
 
