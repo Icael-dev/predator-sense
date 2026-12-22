@@ -112,19 +112,20 @@ headerbar.ps-headerbar {
 }
 
 .ps-nav-list row {
-    border-radius: 7px;
+    border-radius: 2px;
     padding: 4px 12px;
-    margin: 1px 0;
+    margin: 2px 0;
     min-height: 36px;
     color: #9aa4b2;
-    background-color: transparent;
-    border: 1px solid transparent;
+    background-color: #171717;
+    border: 1px solid #262626;
     font-weight: 600;
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .ps-nav-list row:hover {
     background-color: #1c1f24;
+    border-color: #ACCENT_HEX#;
     color: #f1f5f9;
 }
 
@@ -132,7 +133,7 @@ headerbar.ps-headerbar {
     background-color: #ACCENT_DARK#;
     color: #ACCENT_BRIGHT#;
     font-weight: 700;
-    border-color: rgba(#ACCENT_RGB#, 0.35);
+    border-color: #ACCENT_HEX#;
     box-shadow: inset 3px 0 0 #ACCENT_BRIGHT#;
 }
 
@@ -151,10 +152,10 @@ headerbar.ps-headerbar {
 
 .ps-sidebar-footer {
     margin: 10px 12px 14px 12px;
-    padding: 11px 12px;
-    background-color: #101216;
-    border: 1px solid #232730;
-    border-radius: 9px;
+    padding: 0;
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
 }
 
 .ps-status-dot-ok {
@@ -275,7 +276,7 @@ headerbar.ps-headerbar {
 }
 
 .ps-pill {
-    border-radius: 6px;
+    border-radius: 3px;
     padding: 4px 10px;
     font-size: 10px;
     font-weight: 700;
@@ -322,7 +323,7 @@ button.ps-btn-primary {
     background-image: none;
     color: #050d12;
     font-weight: 700;
-    border-radius: 7px;
+    border-radius: 3px;
     padding: 7px 18px;
     min-height: 34px;
     border: 1px solid #ACCENT_BRIGHT#;
@@ -338,7 +339,7 @@ button.ps-btn-danger {
     color: #f87171;
     border: 1px solid #991b1b;
     font-weight: 700;
-    border-radius: 7px;
+    border-radius: 3px;
     padding: 7px 14px;
     min-height: 34px;
 }
@@ -349,11 +350,11 @@ button.ps-btn-danger:hover {
 }
 
 button.ps-btn-chip {
-    background-color: #191d26;
+    background-color: #171717;
     background-image: none;
     color: #e5ebf2;
     border: 1px solid #2a3140;
-    border-radius: 7px;
+    border-radius: 3px;
     padding: 6px 13px;
     min-height: 32px;
     font-weight: 600;
@@ -371,11 +372,11 @@ button.ps-btn-chip.active {
 }
 
 button.ps-effect-tile {
-    background-color: #161920;
+    background-color: #171717;
     background-image: none;
     color: #cbd5e1;
     border: 1px solid #2a3140;
-    border-radius: 7px;
+    border-radius: 3px;
     padding: 10px 8px;
     min-width: 82px;
     min-height: 62px;
@@ -421,11 +422,11 @@ button.ps-top-icon:hover {
 }
 
 button.ps-subtab {
-    background-color: #1a1a1a;
+    background-color: #171717;
     background-image: none;
     color: #9aa0a6;
     border: 1px solid #2a2a2a;
-    border-radius: 7px;
+    border-radius: 3px;
     padding: 8px 18px;
     font-weight: 600;
     font-size: 12px;
@@ -448,21 +449,27 @@ button.ps-subtab.active {
 }
 
 .ps-perf-list row {
-    border-radius: 8px;
+    border-radius: 2px;
     padding: 9px 12px;
-    margin: 3px 0;
+    margin: 2px 0;
+    color: #9aa4b2;
     background-color: #171717;
     border: 1px solid #262626;
+    font-weight: 600;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .ps-perf-list row:hover {
     border-color: #ACCENT_HEX#;
     background-color: #1c1f24;
+    color: #f1f5f9;
 }
 
 .ps-perf-list row:selected {
     background-color: #ACCENT_DARK#;
     border-color: #ACCENT_HEX#;
+    color: #ACCENT_BRIGHT#;
+    font-weight: 700;
     box-shadow: inset 3px 0 0 #ACCENT_BRIGHT#;
 }
 

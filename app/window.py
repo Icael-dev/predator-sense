@@ -196,8 +196,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         spacer.set_vexpand(True)
         sidebar_box.append(spacer)
 
-        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        footer.add_css_class("ps-sidebar-footer")
+        from app.widgets import make_card
+        footer = make_card("ps-sidebar-footer", spacing=4)
         if self.client is not None:
             status_lbl = make_label("● Module active", "ps-status-dot-ok")
         else:
