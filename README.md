@@ -6,6 +6,44 @@ It is an independent community project developed and maintained by **@Icael-dev*
 
 ---
 
+## Screenshots
+
+![PredatorSense Dashboard](docs/screenshots/dashboard.png)
+
+### Performance Monitoring
+
+| CPU | Memory & Virtual |
+| --- | --- |
+| ![CPU](docs/screenshots/performance-cpu.png) | ![Memory](docs/screenshots/performance-memory.png) |
+
+| GPU (NVIDIA + Intel i915) | Network |
+| --- | --- |
+| ![GPU](docs/screenshots/performance-gpu.png) | ![Network](docs/screenshots/performance-network.png) |
+
+| Storage | Thermals (3×3 hwmon grid) |
+| --- | --- |
+| ![Storage](docs/screenshots/performance-storage.png) | ![Thermals](docs/screenshots/performance-thermals.png) |
+
+### Lighting Studio
+
+| Keyboard RGB | Rear Lightbar |
+| --- | --- |
+| ![Keyboard RGB](docs/screenshots/lighting-keyboard.png) | ![Rear Lightbar](docs/screenshots/lighting-lightbar.png) |
+
+![Unified Scenes](docs/screenshots/lighting-unified.png)
+
+### Power, Fans, Battery & Diagnostics
+
+| Power & Cooling | AeroBlade 3D Fans |
+| --- | --- |
+| ![Power](docs/screenshots/power.png) | ![Fans](docs/screenshots/fans.png) |
+
+| Battery Care | Health & Diagnostics |
+| --- | --- |
+| ![Battery](docs/screenshots/battery.png) | ![Diagnostics](docs/screenshots/diagnostics.png) |
+
+---
+
 ## Features
 
 ### Desktop Application (`predatorsense-app`)
