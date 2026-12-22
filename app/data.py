@@ -1417,20 +1417,28 @@ def save_fan_curve(curve: dict[str, Any], path: Path = FAN_CURVE_PATH) -> None:
 GAME_SYNC_PATH = Path.home() / ".config" / "predatorsense" / "game-sync.json"
 
 
-def _normalize_game_rule(raw: Any) -> dict[str, str] | None:
+def _normalize_game_rule(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     process = str(raw.get("process") or "").strip()
     if not process:
         return None
+    name = str(raw.get("name") or "").strip() or process
     profile = str(raw.get("profile") or "").strip()
     scene = str(raw.get("scene") or "").strip()
-    if not profile and not scene:
+    fan_mode = str(raw.get("fan_mode") or "").strip().lower()
+    if fan_mode not in ("", "auto", "max"):
+        fan_mode = ""
+    if not profile and not scene and not fan_mode:
         return None
     return {
+        "name": name,
         "process": process,
         "profile": profile,
         "scene": scene,
+        "fan_mode": fan_mode,
+        "enabled": bool(raw.get("enabled", True)),
+        "restore_on_exit": bool(raw.get("restore_on_exit", True)),
     }
 
 
@@ -1444,7 +1452,7 @@ def load_game_sync(path: Path = GAME_SYNC_PATH) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return default
     rules_raw = raw.get("rules")
-    rules: list[dict[str, str]] = []
+    rules: list[dict[str, Any]] = []
     if isinstance(rules_raw, list):
         for item in rules_raw:
             norm = _normalize_game_rule(item)
@@ -1455,7 +1463,7 @@ def load_game_sync(path: Path = GAME_SYNC_PATH) -> dict[str, Any]:
 
 def save_game_sync(cfg: dict[str, Any], path: Path = GAME_SYNC_PATH) -> None:
     """Atomically persist Game Sync configuration."""
-    rules: list[dict[str, str]] = []
+    rules: list[dict[str, Any]] = []
     for item in cfg.get("rules") or []:
         norm = _normalize_game_rule(item)
         if norm is not None:
@@ -1467,14 +1475,50 @@ def save_game_sync(cfg: dict[str, Any], path: Path = GAME_SYNC_PATH) -> None:
     tmp.replace(path)
 
 
-def find_matching_game_rule(
-    rules: list[dict[str, str]],
+def list_running_processes(
     proc_root: Path = Path("/proc"),
-) -> dict[str, str] | None:
-    """Return the first Game Sync rule matching a running process under /proc."""
+    *,
+    limit: int = 24,
+) -> list[str]:
+    """Return sorted unique user-interesting process names currently running."""
+    skip = {
+        "systemd", "dbus-daemon", "dbus-broker", "kworker", "ksoftirqd",
+        "migration", "rcu_", "irq/", "cpuhp", "idle_inject", "kswapd",
+        "jbd2", "ext4", "pipewire", "wireplumber", "xdg-", "gvfs",
+        "at-spi", "gnome-keyring", "bash", "zsh", "sh", "python3",
+        "predatorsense", "predatorsense-b", "predatorsense-a", "ps",
+    }
+    found: set[str] = set()
+    try:
+        entries = [p for p in proc_root.iterdir() if p.name.isdecimal()]
+    except OSError:
+        return []
+    for entry in entries:
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            continue
+        if not comm or len(comm) < 2:
+            continue
+        low = comm.lower()
+        if any(low == s or low.startswith(s) for s in skip):
+            continue
+        found.add(comm)
+    return sorted(found, key=str.lower)[:limit]
+
+
+def find_matching_game_rule(
+    rules: list[dict[str, Any]],
+    proc_root: Path = Path("/proc"),
+) -> dict[str, Any] | None:
+    """Return the first enabled Game Sync rule matching a running process under /proc."""
     if not rules:
         return None
-    needles = [(r, r.get("process", "").strip().lower()) for r in rules if r.get("process", "").strip()]
+    needles = [
+        (r, str(r.get("process") or "").strip().lower())
+        for r in rules
+        if r.get("enabled", True) and str(r.get("process") or "").strip()
+    ]
     if not needles:
         return None
     try:
@@ -1579,6 +1623,7 @@ __all__ = [
     "format_bytes",
     "format_doctor",
     "interpolate_fan_curve",
+    "list_running_processes",
     "load_fan_curve",
     "load_game_sync",
     "parse_color",

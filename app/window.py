@@ -33,6 +33,7 @@ from app.pages.battery import BatteryPage
 from app.pages.dashboard import DashboardPage
 from app.pages.diagnostics import DiagnosticsPage
 from app.pages.fans import FansPage
+from app.pages.gamesync import GameSyncPage
 from app.pages.lighting import LightingPage
 from app.pages.performance import PerformancePage
 from app.pages.power import PowerPage
@@ -49,6 +50,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
         ("power",       "Power",       "power-profile-performance-symbolic"),
         ("fans",        "Fans",        "weather-windy-symbolic"),
         ("battery",     "Battery",     "battery-level-80-symbolic"),
+        ("gamesync",    "Game Sync",   "applications-games-symbolic"),
     )),
     ("SYSTEM", (
         ("diagnostics", "Diagnostics", "dialog-information-symbolic"),
@@ -123,6 +125,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
             self.page_power,
             self.page_fans,
             self.page_battery,
+            self.page_gamesync,
             self.page_diagnostics,
         ):
             page.set_accent(hex_color)
@@ -194,11 +197,11 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
                 self.nav_list.append(row)
                 if first_selectable is None:
                     first_selectable = row
-        sidebar_box.append(self.nav_list)
-
-        spacer = Gtk.Box()
-        spacer.set_vexpand(True)
-        sidebar_box.append(spacer)
+        nav_scroll = Gtk.ScrolledWindow()
+        nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        nav_scroll.set_vexpand(True)
+        nav_scroll.set_child(self.nav_list)
+        sidebar_box.append(nav_scroll)
 
         from app.widgets import make_card
         footer = make_card("ps-sidebar-footer", spacing=2)
@@ -267,6 +270,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
             on_run_action=self._run_local_action,
         )
         self.page_battery = BatteryPage(self.client, self._run_action, self)
+        self.page_gamesync = GameSyncPage(self.client, self._run_action)
         self.page_diagnostics = DiagnosticsPage(self._poll_diagnostics)
 
         self.stack.add_named(self.page_dashboard, "dashboard")
@@ -275,6 +279,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.page_power, "power")
         self.stack.add_named(self.page_fans, "fans")
         self.stack.add_named(self.page_battery, "battery")
+        self.stack.add_named(self.page_gamesync, "gamesync")
         self.stack.add_named(self.page_diagnostics, "diagnostics")
 
         self.main_panel.content.append(self.stack)
@@ -398,6 +403,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.page_lighting.update_snapshot(snap)
         self.page_power.update_snapshot(snap)
         self.page_fans.update_snapshot(snap)
+        self.page_gamesync.update_snapshot(snap)
         self.page_battery.update_snapshot(snap)
         return False
 

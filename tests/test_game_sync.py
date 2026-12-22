@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Unit tests for Game Sync rule persistence and /proc matching."""
+"""Unit tests for Game Sync rule persistence, filtering, and /proc matching."""
 from __future__ import annotations
 
 import sys
@@ -9,7 +9,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.data import find_matching_game_rule, load_game_sync, save_game_sync
+from app.data import (
+    find_matching_game_rule,
+    list_running_processes,
+    load_game_sync,
+    save_game_sync,
+)
 
 
 class GameSyncTests(unittest.TestCase):
@@ -19,8 +24,24 @@ class GameSyncTests(unittest.TestCase):
             cfg = {
                 "enabled": True,
                 "rules": [
-                    {"process": "cs2", "profile": "performance", "scene": "red-alert"},
-                    {"process": "blender", "profile": "balanced", "scene": ""},
+                    {
+                        "name": "CS2",
+                        "process": "cs2",
+                        "profile": "performance",
+                        "scene": "red-alert",
+                        "fan_mode": "max",
+                        "enabled": True,
+                        "restore_on_exit": True,
+                    },
+                    {
+                        "name": "Blender",
+                        "process": "blender",
+                        "profile": "balanced",
+                        "scene": "",
+                        "fan_mode": "",
+                        "enabled": False,
+                        "restore_on_exit": False,
+                    },
                 ],
             }
             save_game_sync(cfg, path)
@@ -32,7 +53,7 @@ class GameSyncTests(unittest.TestCase):
             path.write_text("not json")
             self.assertEqual(load_game_sync(path), {"enabled": False, "rules": []})
 
-    def test_find_matching_game_rule_matches_comm_and_cmdline(self):
+    def test_find_matching_game_rule_skips_disabled(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = Path(tmp)
             p1 = proc / "1234"
@@ -41,14 +62,20 @@ class GameSyncTests(unittest.TestCase):
             (p1 / "cmdline").write_bytes(b"/usr/bin/cs2\x00-novid\x00")
 
             rules = [
-                {"process": "cyberpunk", "profile": "performance", "scene": ""},
-                {"process": "cs2", "profile": "performance", "scene": "red-alert"},
+                {"name": "CS2 Off", "process": "cs2", "profile": "performance", "enabled": False},
+                {"name": "CS2 On", "process": "cs2", "profile": "performance", "scene": "red-alert", "enabled": True},
             ]
             hit = find_matching_game_rule(rules, proc_root=proc)
-            self.assertEqual(hit, rules[1])
+            self.assertEqual(hit["name"], "CS2 On")
 
-            none_hit = find_matching_game_rule([rules[0]], proc_root=proc)
-            self.assertIsNone(none_hit)
+    def test_list_running_processes_filters_system_noise(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            for pid, name in ((1, "systemd"), (2, "cs2"), (3, "blender")):
+                d = proc / str(pid)
+                d.mkdir()
+                (d / "comm").write_text(f"{name}\n")
+            self.assertEqual(list_running_processes(proc_root=proc), ["blender", "cs2"])
 
 
 if __name__ == "__main__":
