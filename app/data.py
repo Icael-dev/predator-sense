@@ -1638,7 +1638,14 @@ def list_running_apps(
                             continue
                         cls = str(c.get("class") or c.get("initialClass") or "").strip()
                         if cls and cls.lower() not in ("io.github.predatorsense.app", "predatorsense"):
-                            _add(cls, _proc_comm(c.get("pid"), cls))
+                            label = cls
+                            if re.match(r"^(chrome|chromium|brave)-[a-p]{32}-", cls, re.IGNORECASE):
+                                title = str(c.get("title") or "").strip()
+                                if title:
+                                    label = title.split(" - ")[-1].strip()[:28] or title[:28]
+                                else:
+                                    label = cls.split("-", 1)[0].capitalize()
+                            _add(label, _proc_comm(c.get("pid"), cls))
                     if apps:
                         return sorted(apps, key=lambda a: a["label"].lower())[:limit]
         except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
