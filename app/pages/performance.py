@@ -85,6 +85,7 @@ class PerformancePage(Gtk.Box):
         self.append(list_scroll)
 
         self._row_subs: dict[str, Gtk.Label] = {}
+        self._row_items: dict[str, Any] = {}
         items = (
             ("cpu", "CPU", "Cores, clocks & EPP"),
             ("memory", "Memory", "RAM, Virtual & ZRAM"),
@@ -93,6 +94,7 @@ class PerformancePage(Gtk.Box):
             ("storage", "Storage", "I/O & partitions"),
             ("thermals", "Thermals", "Temperatures & hwmon"),
         )
+        from app.widgets import ChamferedNavItem
         for key, title, sub in items:
             row = Gtk.ListBoxRow()
             row._ps_key = key  # type: ignore[attr-defined]
@@ -100,9 +102,11 @@ class PerformancePage(Gtk.Box):
             box.append(make_label(title, ""))
             sub_lbl = make_label(sub, "ps-muted")
             box.append(sub_lbl)
-            row.set_child(box)
+            item = ChamferedNavItem(box, cut=7.0)
+            row.set_child(item)
             self.selector.append(row)
             self._row_subs[key] = sub_lbl
+            self._row_items[key] = item
 
         # ---- Right detail stack
         self.stack = Gtk.Stack()
@@ -135,7 +139,10 @@ class PerformancePage(Gtk.Box):
 
     def _on_row_selected(self, _box, row) -> None:
         if row is not None:
-            self.stack.set_visible_child_name(row._ps_key)
+            key = row._ps_key
+            for k, item in self._row_items.items():
+                item.set_selected(k == key)
+            self.stack.set_visible_child_name(key)
 
     def _pane(self, name: str, title: str, subtitle: str) -> Gtk.Box:
         scroll = Gtk.ScrolledWindow()

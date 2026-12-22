@@ -465,6 +465,99 @@ class ChamferedCard(FacetedCard):
         cr.stroke()
 
 
+class ChamferedNavItem(Gtk.Overlay):
+    """Chamfered sidebar item matching PredatorSensePanel's cut-corner geometry."""
+
+    def __init__(self, child: Gtk.Widget, *, accent: str | None = None, cut: float = 7.0):
+        super().__init__()
+        self._accent = accent or _GLOBAL_CARD_ACCENT
+        self._cut = cut
+        self._selected = False
+        self._hovered = False
+        self.set_hexpand(True)
+        self.set_vexpand(False)
+
+        self._bg = Gtk.DrawingArea()
+        self._bg.set_hexpand(True)
+        self._bg.set_vexpand(False)
+        self._bg.set_draw_func(self._draw_bg)
+        self.set_child(self._bg)
+
+        child.set_hexpand(True)
+        child.set_margin_top(7)
+        child.set_margin_bottom(7)
+        child.set_margin_start(13)
+        child.set_margin_end(12)
+        self.add_overlay(child)
+        self.set_measure_overlay(child, True)
+
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", self._on_enter)
+        motion.connect("leave", self._on_leave)
+        self.add_controller(motion)
+        _AUTO_ACCENT_CARDS.add(self)  # type: ignore[arg-type]
+
+    def set_accent(self, hex_color: str) -> None:
+        self._accent = hex_color
+        self._bg.queue_draw()
+
+    def set_selected(self, selected: bool) -> None:
+        if self._selected != selected:
+            self._selected = selected
+            self._bg.queue_draw()
+
+    def _on_enter(self, *_args) -> None:
+        self._hovered = True
+        self._bg.queue_draw()
+
+    def _on_leave(self, *_args) -> None:
+        self._hovered = False
+        self._bg.queue_draw()
+
+    def _draw_bg(self, _area, cr, width: int, height: int) -> None:
+        w = float(width)
+        h = float(height)
+        if w < 20 or h < 18:
+            return
+        r, g, b, _ = hex_to_rgba(self._accent)
+        cut = min(self._cut, h * 0.35)
+
+        cr.new_path()
+        cr.move_to(0.8, 0.8)
+        cr.line_to(w - cut - 0.8, 0.8)
+        cr.line_to(w - 0.8, cut + 0.8)
+        cr.line_to(w - 0.8, h - 0.8)
+        cr.line_to(cut + 0.8, h - 0.8)
+        cr.line_to(0.8, h - cut - 0.8)
+        cr.close_path()
+
+        if self._selected:
+            cr.set_source_rgba(r * 0.18 + 0.04, g * 0.18 + 0.04, b * 0.18 + 0.04, 1.0)
+        elif self._hovered:
+            cr.set_source_rgba(0.110, 0.122, 0.141, 1.0)
+        else:
+            cr.set_source_rgba(0.090, 0.090, 0.090, 1.0)
+        cr.fill_preserve()
+
+        if self._selected:
+            cr.set_line_width(1.3)
+            cr.set_source_rgba(r, g, b, 0.88)
+        elif self._hovered:
+            cr.set_line_width(1.1)
+            cr.set_source_rgba(r, g, b, 0.65)
+        else:
+            cr.set_line_width(1.0)
+            cr.set_source_rgba(0.15, 0.16, 0.18, 1.0)
+        cr.stroke()
+
+        if self._selected:
+            cr.set_line_width(3.0)
+            cr.set_source_rgba(r, g, b, 1.0)
+            cr.move_to(2.0, 2.0)
+            cr.line_to(2.0, h - cut - 1.0)
+            cr.stroke()
+
+
 class CircularGauge(Gtk.DrawingArea):
     """Segmented radial LED arc gauge matching predator-sense2's tech gauges."""
 

@@ -169,6 +169,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.nav_list.connect("row-selected", self._on_nav_selected)
 
         first_selectable = None
+        self._nav_items: dict[str, Any] = {}
         for group_label, items in NAV_GROUPS:
             hdr_row = Gtk.ListBoxRow()
             hdr_row.add_css_class("ps-nav-header-row")
@@ -186,7 +187,10 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
                 icon.set_pixel_size(15)
                 line.append(icon)
                 line.append(make_label(title))
-                row.set_child(line)
+                from app.widgets import ChamferedNavItem
+                item = ChamferedNavItem(line, cut=7.0)
+                row.set_child(item)
+                self._nav_items[key] = item
                 self.nav_list.append(row)
                 if first_selectable is None:
                     first_selectable = row
@@ -287,6 +291,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         if row is None or not hasattr(row, "_ps_key"):
             return
         key = row._ps_key
+        for k, item in getattr(self, "_nav_items", {}).items():
+            item.set_selected(k == key)
         self.stack.set_visible_child_name(key)
         title = next((t for k, t, _ in NAV_ITEMS if k == key), key.title())
         self.top_banner.set_page_title(title)

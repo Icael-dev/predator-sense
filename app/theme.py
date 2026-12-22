@@ -112,29 +112,29 @@ headerbar.ps-headerbar {
 }
 
 .ps-nav-list row {
-    border-radius: 2px;
-    padding: 4px 12px;
+    border-radius: 0;
+    padding: 0;
     margin: 2px 0;
-    min-height: 36px;
+    min-height: 34px;
     color: #9aa4b2;
-    background-color: #171717;
-    border: 1px solid #262626;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
     font-weight: 600;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .ps-nav-list row:hover {
-    background-color: #1c1f24;
-    border-color: #ACCENT_HEX#;
+    background-color: transparent;
+    border: none;
     color: #f1f5f9;
 }
 
 .ps-nav-list row:selected {
-    background-color: #ACCENT_DARK#;
+    background-color: transparent;
     color: #ACCENT_BRIGHT#;
     font-weight: 700;
-    border-color: #ACCENT_HEX#;
-    box-shadow: inset 3px 0 0 #ACCENT_BRIGHT#;
+    border: none;
+    box-shadow: none;
 }
 
 .ps-nav-list row.ps-nav-header-row {
@@ -449,28 +449,28 @@ button.ps-subtab.active {
 }
 
 .ps-perf-list row {
-    border-radius: 2px;
-    padding: 9px 12px;
+    border-radius: 0;
+    padding: 0;
     margin: 2px 0;
     color: #9aa4b2;
-    background-color: #171717;
-    border: 1px solid #262626;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
     font-weight: 600;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .ps-perf-list row:hover {
-    border-color: #ACCENT_HEX#;
-    background-color: #1c1f24;
+    background-color: transparent;
+    border: none;
     color: #f1f5f9;
 }
 
 .ps-perf-list row:selected {
-    background-color: #ACCENT_DARK#;
-    border-color: #ACCENT_HEX#;
+    background-color: transparent;
+    border: none;
     color: #ACCENT_BRIGHT#;
     font-weight: 700;
-    box-shadow: inset 3px 0 0 #ACCENT_BRIGHT#;
+    box-shadow: none;
 }
 
 scale trough {
