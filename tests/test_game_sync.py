@@ -111,6 +111,26 @@ class GameSyncTests(unittest.TestCase):
                 {"label": "google-chrome", "process": "google-chrome"},
             ])
 
+    def test_list_running_apps_falls_back_to_desktop_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = root / "proc"
+            apps_dir = root / "apps"
+            proc.mkdir()
+            apps_dir.mkdir()
+            for pid, name in ((10, "firefox"), (11, "random-daemon")):
+                d = proc / str(pid)
+                d.mkdir()
+                (d / "comm").write_text(f"{name}\n")
+                (d / "cmdline").write_bytes(f"/usr/bin/{name}\x00".encode())
+            (apps_dir / "firefox.desktop").write_text(
+                "[Desktop Entry]\nName=Firefox\nExec=/usr/lib/firefox/firefox %u\n"
+            )
+            with mock.patch("app.data.shutil.which", return_value=None), \
+                 mock.patch.dict("app.data.os.environ", {}, clear=True):
+                apps = list_running_apps(proc_root=proc, desktop_dirs=(apps_dir,))
+            self.assertEqual(apps, [{"label": "Firefox", "process": "firefox"}])
+
 
 if __name__ == "__main__":
     unittest.main()

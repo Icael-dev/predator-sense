@@ -1519,16 +1519,81 @@ def list_running_processes(
     return sorted(found, key=str.lower)[:limit]
 
 
+def _desktop_app_index(
+    desktop_dirs: tuple[Path, ...] | None = None,
+) -> dict[str, str]:
+    """Map executable basenames (lowercase) -> display Name from .desktop files."""
+    if desktop_dirs is None:
+        desktop_dirs = (
+            Path("/usr/share/applications"),
+            Path("/usr/local/share/applications"),
+            Path.home() / ".local/share/applications",
+        )
+    index: dict[str, str] = {}
+    for d in desktop_dirs:
+        if not d.is_dir():
+            continue
+        for fpath in d.glob("*.desktop"):
+            try:
+                text = fpath.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            name = ""
+            exec_cmd = ""
+            no_display = False
+            in_main = False
+            for line in text.splitlines():
+                s = line.strip()
+                if s.startswith("["):
+                    in_main = s == "[Desktop Entry]"
+                    continue
+                if not in_main:
+                    continue
+                if s.startswith("Name=") and not name:
+                    name = s[5:].strip()
+                elif s.startswith("Exec=") and not exec_cmd:
+                    exec_cmd = s[5:].strip()
+                elif s.startswith("NoDisplay=true"):
+                    no_display = True
+            if no_display or not name or not exec_cmd:
+                continue
+            tokens = exec_cmd.split()
+            exe = ""
+            for tok in tokens:
+                if tok == "env" or ("=" in tok and not tok.startswith("/")):
+                    continue
+                exe = Path(tok.strip('"\'')).name.lower()
+                break
+            if exe and exe not in index and exe not in ("sh", "bash", "zsh", "python", "python3", "flatpak"):
+                index[exe] = name
+    return index
+
+
+def _walk_i3_tree(node: Any, out: list[tuple[str, int | None]]) -> None:
+    if not isinstance(node, dict):
+        return
+    if node.get("type") in ("con", "floating_con") and not node.get("nodes") and node.get("name"):
+        app_id = str(node.get("app_id") or "").strip()
+        wp = node.get("window_properties")
+        if not app_id and isinstance(wp, dict):
+            app_id = str(wp.get("class") or "").strip()
+        pid = node.get("pid")
+        if app_id:
+            out.append((app_id, pid if isinstance(pid, int) and pid > 0 else None))
+    for key in ("nodes", "floating_nodes"):
+        for child in node.get(key) or []:
+            _walk_i3_tree(child, out)
+
+
 def list_running_apps(
     proc_root: Path = Path("/proc"),
     *,
     limit: int = 24,
+    desktop_dirs: tuple[Path, ...] | None = None,
 ) -> list[dict[str, str]]:
-    """Return real open GUI applications (via Hyprland/wmctrl) with process matchers.
+    """Return real open GUI applications across Hyprland, Sway/i3, Niri, X11, KDE & GNOME.
 
     Each item is ``{"label": display_name, "process": process_matcher}``.
-    Falls back to filtered ``list_running_processes()`` when no compositor IPC
-    is available.
     """
     apps: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -1544,49 +1609,123 @@ def list_running_apps(
         seen.add(key)
         apps.append({"label": lbl, "process": proc})
 
-    # 1. Hyprland: exact list of open GUI windows (no background daemons/CLI tools)
+    def _proc_comm(pid: int | None, fallback: str) -> str:
+        if isinstance(pid, int) and pid > 0:
+            try:
+                comm = (proc_root / str(pid) / "comm").read_text(
+                    encoding="utf-8", errors="ignore"
+                ).strip()
+                if comm and comm.lower() not in ("python", "python3"):
+                    return comm
+            except OSError:
+                pass
+        return fallback
+
+    # 1. Hyprland
     hyprctl = shutil.which("hyprctl")
     if hyprctl and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         try:
             res = subprocess.run(
                 [hyprctl, "clients", "-j"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                timeout=1.5,
-                check=False,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, timeout=1.5, check=False,
             )
             if res.returncode == 0 and res.stdout.strip():
                 clients = json.loads(res.stdout)
                 if isinstance(clients, list):
                     for c in clients:
-                        if not isinstance(c, dict):
-                            continue
-                        if not c.get("mapped", True):
+                        if not isinstance(c, dict) or not c.get("mapped", True):
                             continue
                         cls = str(c.get("class") or c.get("initialClass") or "").strip()
-                        if not cls:
-                            continue
-                        if cls.lower() in ("io.github.predatorsense.app", "predatorsense"):
-                            continue
-                        pid = c.get("pid")
-                        proc_name = ""
-                        if isinstance(pid, int) and pid > 0:
-                            try:
-                                proc_name = (proc_root / str(pid) / "comm").read_text(
-                                    encoding="utf-8", errors="ignore"
-                                ).strip()
-                            except OSError:
-                                proc_name = ""
-                        if not proc_name or proc_name.lower() in ("python", "python3"):
-                            proc_name = cls
-                        _add(cls, proc_name)
+                        if cls and cls.lower() not in ("io.github.predatorsense.app", "predatorsense"):
+                            _add(cls, _proc_comm(c.get("pid"), cls))
                     if apps:
                         return sorted(apps, key=lambda a: a["label"].lower())[:limit]
         except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
             pass
 
-    # 2. Fallback: filtered running user processes
+    # 2. Niri (Wayland)
+    niri = shutil.which("niri")
+    if niri and os.environ.get("NIRI_SOCKET"):
+        try:
+            res = subprocess.run(
+                [niri, "msg", "--json", "windows"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, timeout=1.5, check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                wins = json.loads(res.stdout)
+                if isinstance(wins, list):
+                    for w in wins:
+                        if not isinstance(w, dict):
+                            continue
+                        app_id = str(w.get("app_id") or "").strip()
+                        if app_id and app_id.lower() not in ("io.github.predatorsense.app", "predatorsense"):
+                            _add(app_id, _proc_comm(w.get("pid"), app_id))
+                    if apps:
+                        return sorted(apps, key=lambda a: a["label"].lower())[:limit]
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            pass
+
+    # 3. Sway / i3
+    for tool, env_key in (("swaymsg", "SWAYSOCK"), ("i3-msg", "I3SOCK")):
+        exe = shutil.which(tool)
+        if exe and os.environ.get(env_key):
+            try:
+                res = subprocess.run(
+                    [exe, "-t", "get_tree"],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    text=True, timeout=1.5, check=False,
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    found_i3: list[tuple[str, int | None]] = []
+                    _walk_i3_tree(json.loads(res.stdout), found_i3)
+                    for app_id, pid in found_i3:
+                        if app_id.lower() not in ("io.github.predatorsense.app", "predatorsense"):
+                            _add(app_id, _proc_comm(pid, app_id))
+                    if apps:
+                        return sorted(apps, key=lambda a: a["label"].lower())[:limit]
+            except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+                pass
+
+    # 4. X11 (KDE X11, XFCE, Openbox, Awesome, etc.) via wmctrl
+    wmctrl = shutil.which("wmctrl")
+    if wmctrl and os.environ.get("DISPLAY"):
+        try:
+            res = subprocess.run(
+                [wmctrl, "-lxp"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, timeout=1.5, check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                for line in res.stdout.splitlines():
+                    parts = line.split(None, 4)
+                    if len(parts) < 4:
+                        continue
+                    try:
+                        pid = int(parts[2])
+                    except ValueError:
+                        pid = None
+                    wm_cls = parts[3].split(".", 1)[-1].strip()
+                    if wm_cls and wm_cls.lower() not in ("io.github.predatorsense.app", "predatorsense"):
+                        _add(wm_cls, _proc_comm(pid, wm_cls))
+                if apps:
+                    return sorted(apps, key=lambda a: a["label"].lower())[:limit]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    # 5. Universal Wayland/desktop fallback (GNOME Wayland, KDE Plasma Wayland):
+    #    intersect current user's running processes with installed .desktop GUI apps.
+    desktop_idx = _desktop_app_index(desktop_dirs)
+    if desktop_idx:
+        for pname in list_running_processes(proc_root=proc_root, limit=200):
+            low = pname.lower()
+            if low in desktop_idx:
+                _add(desktop_idx[low], pname)
+        if apps:
+            return sorted(apps, key=lambda a: a["label"].lower())[:limit]
+
+    # 6. Last-resort fallback: filtered running user processes
     for pname in list_running_processes(proc_root=proc_root, limit=limit):
         _add(pname, pname)
     return apps
