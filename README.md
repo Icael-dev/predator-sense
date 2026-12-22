@@ -26,41 +26,56 @@ It is an independent community project developed and maintained by **@Icael-dev*
 
 ### Lighting Studio
 
-| Keyboard RGB | Rear Lightbar |
+| Keyboard RGB (EC Effects) | Per-Key Designs |
 | --- | --- |
-| ![Keyboard RGB](docs/screenshots/lighting-keyboard.png) | ![Rear Lightbar](docs/screenshots/lighting-lightbar.png) |
+| ![Keyboard RGB](docs/screenshots/lighting-keyboard.png) | ![Per-Key Designs](docs/screenshots/lighting-designs.png) |
+
+| Per-Key Animations | Rear Lightbar |
+| --- | --- |
+| ![Per-Key Animations](docs/screenshots/lighting-animations.png) | ![Rear Lightbar](docs/screenshots/lighting-lightbar.png) |
 
 ![Unified Scenes](docs/screenshots/lighting-unified.png)
 
-### Power, Fans, Battery & Diagnostics
+### Dynamic Theme Accents (Power Modes)
 
-| Power & Cooling | AeroBlade 3D Fans |
+| Eco Mode | Balanced Mode |
 | --- | --- |
-| ![Power](docs/screenshots/power.png) | ![Fans](docs/screenshots/fans.png) |
+| ![Power Eco](docs/screenshots/power-eco.png) | ![Power Balanced](docs/screenshots/power-balanced.png) |
 
-| Battery Care | Health & Diagnostics |
+| Performance Mode | Turbo Mode |
 | --- | --- |
-| ![Battery](docs/screenshots/battery.png) | ![Diagnostics](docs/screenshots/diagnostics.png) |
+| ![Power Performance](docs/screenshots/power.png) | ![Power Turbo](docs/screenshots/power-turbo.png) |
+
+### Fans, Battery, Game Sync & Diagnostics
+
+| AeroBlade 3D Fans & Custom Curves | Battery Care |
+| --- | --- |
+| ![Fans](docs/screenshots/fans.png) | ![Battery](docs/screenshots/battery.png) |
+
+| Game Sync | Health & Diagnostics |
+| --- | --- |
+| ![Game Sync](docs/screenshots/gamesync.png) | ![Diagnostics](docs/screenshots/diagnostics.png) |
 
 ---
 
 ## Features
 
 ### Desktop Application (`predatorsense-app`)
-Seven focused pages in a responsive dark Predator-themed interface (minimum & default floating size `1020×740`):
+Eight focused pages in a responsive dark Predator-themed interface with chamfered cards and live mode-driven accents (minimum & default floating size `1020×740`):
 
 - **Dashboard** — Quick overview of system status, active thermal/power profile, display backlight slider, and fast controls.
-- **Performance** — Real-time TMOG-style scrolling charts and circular gauges across:
-  - **CPU**, **Memory** (RAM, virtual memory, Swap & ZRAM), **GPU** (all detected GPUs), **Network**, and **Storage** (with live USB/external hot-plug detection).
+- **Performance** — Full-width horizontal top tabs with real-time TMOG-style scrolling charts and circular gauges across:
+  - **CPU**, **Memory** (RAM, virtual memory, Swap & ZRAM), **GPU** (all detected GPUs with dual NVIDIA/Intel chart), **Network**, and **Storage** (with live USB/external hot-plug detection).
   - **Thermals** — Compact **3×3 grid** of 9 hwmon sensor gauges (`CPU`, `GPU`, `CHASSIS`, `NVME`, `CPU PKG`, `RAM`, `WI-FI`, `CPU PEAK`, `NVME 2`), hottest-sensor history chart, and raw hwmon table.
 - **Lighting Studio** — Unified live preview and control hub:
-  - **Keyboard RGB** — Hardware EC effects, per-zone/global colors, `%` brightness, configurable timeout (including *never*).
+  - **Keyboard RGB** — Hardware EC effects, right-side control column (`Pause Preview`, `LEDs Off`, `Never off`, `Timeout`), `%` brightness, and global/zone color.
   - **Per-Key Designs & Animations** — 15 static designs and 15 live Python animations (including `ripple`, `scanner`, `starfield`, `heartbeat`, `ocean_wave`, `aurora_flow`, `matrix_rain`, `comet`, `fire`, `plasma`, etc.) with live speed multiplier (`0.25×–3.0×`), custom color support on monochrome animations, and real-time 15 FPS preview synced with `keyboard0/frame`.
   - **Rear Lightbar** — Effect mode tiles with automatic color-picker gating for multicolor modes, custom color selection (including monochrome `wave`), `%` brightness, and speed (`1–10`).
   - **Unified Scenes** — 9 synchronized keyboard + lightbar scenes (`predator-cyan`, `stealth-ice`, `cyber-mauve`, `forest`, `ocean`, `rainbow`, `red-alert`, `sunset`, `off`).
-- **Fans** — Live AeroBlade 3D RPM tachometers (with % indicators), thermal profile selector, and real **WMBH fan control** (`Auto`, `Max`, and `Manual` CPU/GPU speed sliders) when the kernel module exposes `fan_mode` / `fan_speed`.
-- **Power** — Platform profile switching (`eco`, `quiet`, `balanced`, `performance`, `turbo`, depending on firmware) and AC/battery power-source policy.
+- **Fans** — Live AeroBlade 3D RPM tachometers (with `%` indicators), real **WMBH fan control** (`Auto`, `Max`, and `Manual` 0–100%), and **Custom Fan Curves** (4-point temperature → `%` interpolation for CPU & GPU with `100%` safety override at `≥ 90 °C`).
+- **Power** — Platform profile switching (`eco`, `quiet`, `balanced`, `performance`, `turbo`, depending on firmware) with independent AC/battery auto-profile policy (manual mode selection never overwrites saved defaults), competing power manager detection, and `LCD Overdrive`.
 - **Battery** — Charge health limit (`80%` / `100%`) and battery calibration control where supported by the firmware.
+- **Game Sync** — Automatic per-game/app rule engine (`~/.config/predatorsense/game-sync.json`) switching power profile, unified RGB scene, and fan mode (`Auto`/`Max`) with automatic restore on exit, activity log, and cross-DE quick-pick (Hyprland, Niri, Sway/i3, X11, KDE Plasma & GNOME).
 - **Diagnostics** — `predatorsense doctor` checks, active power manager detection (`power-profiles-daemon`, `tuned`, `auto-cpufreq`, `system76-power`, `tlp`), PredatorSense hardware button status, and background RGB worker log.
 
 ### Hardware & System Integration
