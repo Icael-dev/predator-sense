@@ -193,7 +193,7 @@ systemctl --user enable --now predatorsense-restore.service
 | `systemd/` | System (`predatorsense-perms`) and user (`restore`, `powerwatch`, `button`) service units |
 | `udev/` | Device permissions for `/sys/class/predatorsense/` and the `hidraw` Predator button |
 | `docs/` | Detailed documentation (`INSTALL.md`, `MODELS.md`, `MONITORING.md`, `sysfs.md`) |
-| `tests/` | Unit test suite (`90` tests) |
+| `tests/` | Unit test suite (`102` tests) |
 | `VERSION` | Single source of truth for the project version |
 
 ---
