@@ -266,7 +266,8 @@ class PowerPage(Gtk.ScrolledWindow):
         if self._syncing_misc or self.client is None:
             return
         val = "on" if sw.get_active() else "off"
-        self._run_action(f"{attr} {val}", lambda: self.client._run("misc", attr, val))
+        cli_attr = attr.replace("_", "-")
+        self._run_action(f"{cli_attr} {val}", lambda: self.client._run("misc", cli_attr, val))
 
     def _rebuild_choices(self, choices: list[str]) -> None:
         self._choices_loaded = list(choices)
