@@ -114,8 +114,8 @@ headerbar.ps-headerbar {
 .ps-nav-list row {
     border-radius: 0;
     padding: 0;
-    margin: 3px 0;
-    min-height: 54px;
+    margin: 4px 0;
+    min-height: 64px;
     color: #9aa4b2;
     background-color: transparent;
     border: none;
