@@ -114,8 +114,8 @@ headerbar.ps-headerbar {
 .ps-nav-list row {
     border-radius: 0;
     padding: 0;
-    margin: 2px 0;
-    min-height: 34px;
+    margin: 4px 0;
+    min-height: 42px;
     color: #9aa4b2;
     background-color: transparent;
     border: none;
@@ -451,7 +451,8 @@ button.ps-subtab.active {
 .ps-perf-list row {
     border-radius: 0;
     padding: 0;
-    margin: 2px 0;
+    margin: 4px 0;
+    min-height: 48px;
     color: #9aa4b2;
     background-color: transparent;
     border: none;

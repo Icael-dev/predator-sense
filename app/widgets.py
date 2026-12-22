@@ -484,8 +484,8 @@ class ChamferedNavItem(Gtk.Overlay):
         self.set_child(self._bg)
 
         child.set_hexpand(True)
-        child.set_margin_top(7)
-        child.set_margin_bottom(7)
+        child.set_margin_top(11)
+        child.set_margin_bottom(11)
         child.set_margin_start(13)
         child.set_margin_end(12)
         self.add_overlay(child)
