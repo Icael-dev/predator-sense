@@ -38,13 +38,15 @@ It is an independent community project developed and maintained by **@Icael-dev*
 
 ### Dynamic Theme Accents (Power Modes)
 
-| Eco Mode | Balanced Mode |
+| Eco Mode | Quiet Mode |
 | --- | --- |
-| ![Power Eco](docs/screenshots/power-eco.png) | ![Power Balanced](docs/screenshots/power-balanced.png) |
+| ![Power Eco](docs/screenshots/power-eco.png) | ![Power Quiet](docs/screenshots/power-quiet.png) |
 
-| Performance Mode | Turbo Mode |
+| Balanced Mode | Performance Mode |
 | --- | --- |
-| ![Power Performance](docs/screenshots/power.png) | ![Power Turbo](docs/screenshots/power-turbo.png) |
+| ![Power Balanced](docs/screenshots/power-balanced.png) | ![Power Performance](docs/screenshots/power.png) |
+
+![Power Turbo](docs/screenshots/power-turbo.png)
 
 ### Fans, Battery, Game Sync & Diagnostics
 
