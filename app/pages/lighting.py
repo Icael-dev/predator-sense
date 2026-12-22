@@ -743,9 +743,9 @@ class LightingPage(Gtk.ScrolledWindow):
         uhdr.append(uplay_btn)
         sync_card.append(uhdr)
         self.uni_kb_preview = KeyboardPreview(
-            height=188, show_lightbar=False, frame_reader=self._read_live_frame
+            height=160, show_lightbar=False, frame_reader=self._read_live_frame
         )
-        self.uni_lb_preview = LightbarPreview(height=62)
+        self.uni_lb_preview = LightbarPreview(height=48)
         sync_card.append(self.uni_kb_preview)
         sync_card.append(self.uni_lb_preview)
         box.append(sync_card)
@@ -778,9 +778,10 @@ class LightingPage(Gtk.ScrolledWindow):
                 lb_cfg = meta.get("lightbar") if isinstance(meta.get("lightbar"), dict) else {}
                 accent_c = parse_color(str(kb_cfg.get("color") or lb_cfg.get("color") or "")) or self._accent
 
-                sc = FacetedCard(name.replace("-", " ").upper(), accent=accent_c, simple=True, spacing=8)
+                sc = FacetedCard(name.replace("-", " ").upper(), accent=accent_c, simple=True, spacing=6)
+                sc.set_vexpand(False)
+                sc.set_valign(Gtk.Align.START)
                 desc_lbl = make_label(desc, "ps-muted", wrap=True)
-                desc_lbl.set_vexpand(True)
                 sc.content.append(desc_lbl)
                 btn = Gtk.Button(label="Apply Scene")
                 btn.add_css_class("ps-btn-chip")

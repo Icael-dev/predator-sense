@@ -49,11 +49,11 @@ class DashboardPage(Gtk.ScrolledWindow):
         self._kernel_str = f"Linux {platform.release()}"
         self.connect("destroy", self._on_destroy)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        root.set_margin_top(20)
-        root.set_margin_bottom(28)
-        root.set_margin_start(24)
-        root.set_margin_end(24)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        root.set_margin_top(14)
+        root.set_margin_bottom(18)
+        root.set_margin_start(16)
+        root.set_margin_end(16)
         self.set_child(root)
 
         # ---- Focal Faceted Hero banner (signature Predator accent)

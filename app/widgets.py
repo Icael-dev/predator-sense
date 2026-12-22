@@ -65,7 +65,7 @@ def set_global_card_accent(hex_color: str) -> None:
 
 def make_card(css_class: str = "ps-card", *, spacing: int = 8) -> ChamferedCard:
     classes = css_class.split()
-    compact = any(c in ("ps-card-ok", "ps-card-alert") for c in classes)
+    compact = any(c in ("ps-card-ok", "ps-card-alert", "ps-sidebar-footer") for c in classes)
     card = ChamferedCard(
         accent=_GLOBAL_CARD_ACCENT,
         spacing=spacing,
@@ -311,23 +311,23 @@ class FacetedCard(Gtk.Overlay):
         self._simple = simple
         self._bg = Gtk.DrawingArea()
         self._bg.set_hexpand(True)
-        self._bg.set_vexpand(True)
+        self._bg.set_vexpand(False)
         self._bg.set_draw_func(self._draw_bg)
         self.set_child(self._bg)
 
         self.content = Gtk.Box(orientation=orientation, spacing=spacing)
         self.content.set_hexpand(True)
-        self.content.set_vexpand(True)
+        self.content.set_vexpand(False)
         if simple:
-            self.content.set_margin_top(26 if title else 14)
+            self.content.set_margin_top(24 if title else 12)
+            self.content.set_margin_bottom(12)
+            self.content.set_margin_start(14)
+            self.content.set_margin_end(14)
+        else:
+            self.content.set_margin_top(28 if title else 14)
             self.content.set_margin_bottom(14)
             self.content.set_margin_start(16)
             self.content.set_margin_end(16)
-        else:
-            self.content.set_margin_top(30 if title else 16)
-            self.content.set_margin_bottom(16)
-            self.content.set_margin_start(18)
-            self.content.set_margin_end(18)
         self.add_overlay(self.content)
         self.set_measure_overlay(self.content, True)
 
@@ -335,8 +335,8 @@ class FacetedCard(Gtk.Overlay):
             lbl = make_label(title.upper(), "ps-facet-title")
             lbl.set_halign(Gtk.Align.START)
             lbl.set_valign(Gtk.Align.START)
-            lbl.set_margin_start(18 if not simple else 16)
-            lbl.set_margin_top(9)
+            lbl.set_margin_start(16 if not simple else 14)
+            lbl.set_margin_top(8)
             lbl.set_can_target(False)
             self.add_overlay(lbl)
             self._title_lbl = lbl
@@ -387,16 +387,17 @@ class ChamferedCard(FacetedCard):
     ):
         self._compact = compact
         super().__init__(title=None, accent=accent, simple=True, spacing=spacing)
+        self.set_vexpand(False)
         if compact:
-            self.content.set_margin_top(10)
-            self.content.set_margin_bottom(10)
-            self.content.set_margin_start(16)
-            self.content.set_margin_end(16)
+            self.content.set_margin_top(8)
+            self.content.set_margin_bottom(8)
+            self.content.set_margin_start(12)
+            self.content.set_margin_end(12)
         else:
-            self.content.set_margin_top(16)
-            self.content.set_margin_bottom(16)
-            self.content.set_margin_start(18)
-            self.content.set_margin_end(18)
+            self.content.set_margin_top(12)
+            self.content.set_margin_bottom(12)
+            self.content.set_margin_start(14)
+            self.content.set_margin_end(14)
         for cls in css_classes:
             super().add_css_class(cls)
 
@@ -438,7 +439,7 @@ class ChamferedCard(FacetedCard):
             fill = (0.090, 0.090, 0.090, 1.0)     # #171717
             stroke = (r, g, b, 0.72)
 
-        cut = 10.0 if self._compact else 14.0
+        cut = 9.0 if self._compact else 12.0
         cr.new_path()
         cr.move_to(0.8, 0.8)
         cr.line_to(w - cut - 0.8, 0.8)
@@ -896,7 +897,7 @@ class KeyboardPreview(Gtk.DrawingArea):
             return
 
         # Chassis tray (#0f1116)
-        self._draw_rounded(cr, pad, 6.0, tray_w, tray_h, 10.0)
+        self._draw_rounded(cr, pad, 6.0, tray_w, tray_h, 3.0)
         cr.set_source_rgba(0.059, 0.067, 0.086, 1.0)
         cr.fill_preserve()
         cr.set_line_width(1.2)
@@ -1157,7 +1158,7 @@ class LightbarPreview(Gtk.DrawingArea):
         if w < 120 or h < 44:
             return
         pad = 6.0
-        rad = 10.0
+        rad = 3.0
         x0, y0, cw, ch = pad, pad, w - pad * 2, h - pad * 2
 
         # Outer dark exhaust bay (#0b0c0f)
