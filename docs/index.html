@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PredatorSense for Linux — Native Control Center for Acer Predator</title>
+  <meta name="description" content="Native GTK 4 + libadwaita control center, CLI, and DKMS kernel module for Acer Predator laptops on Arch Linux." />
+  <link rel="icon" type="image/png" href="assets/predatorsense.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <img src="assets/predator-emblem.png" alt="Predator emblem" />
+        <span>PredatorSense</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#themes">Modes</a>
+        <a href="#gallery">Screenshots</a>
+        <a href="#install">Install</a>
+        <a href="#compatibility">Compatibility</a>
+      </nav>
+      <a class="btn btn-primary" href="https://github.com/Icael-dev/predator-sense" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <img class="hero-logo" src="assets/predatorsense-logo.png" alt="Predator" />
+        <div class="version-pill"><span class="dot"></span> v0.23.8 · Arch Linux · GTK 4 + DKMS</div>
+        <h1>The native <span>PredatorSense</span> control center for Linux</h1>
+        <p class="hero-sub">
+          Monitor every sensor, control AeroBlade 3D fans with custom curves, drive per-key RGB &amp; rear lightbar,
+          and automate profiles with Game Sync — built for Acer Predator laptops on Arch Linux.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#install">Install on Arch Linux</a>
+          <a class="btn" href="#gallery">View 21 Screenshots</a>
+          <a class="btn" href="https://github.com/Icael-dev/predator-sense" target="_blank" rel="noopener">Source Code</a>
+        </div>
+        <div class="hero-frame chamfer">
+          <img class="zoomable" src="screenshots/dashboard.png" alt="PredatorSense Dashboard" />
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <div class="eyebrow">Capabilities</div>
+        <h2 class="section-title">Everything you expect from PredatorSense — built for Linux</h2>
+        <p class="section-sub">
+          Eight cohesive pages powered by a canonical CLI, an out-of-tree DKMS kernel module, and real hardware interfaces.
+        </p>
+        <div class="features-grid">
+          <article class="feature-card chamfer">
+            <h3>Performance Telemetry</h3>
+            <p>Full-width horizontal tabs with smooth scrolling charts and circular gauges for CPU P/E cores, RAM, Swap, ZRAM, dual GPUs (NVIDIA + Intel i915), Network, Storage hot-plug, and a 3×3 Thermals grid.</p>
+            <div class="tag-row"><span class="tag">CPU P/E</span><span class="tag">ZRAM</span><span class="tag">i915 RC6</span><span class="tag">9 hwmon</span></div>
+          </article>
+          <article class="feature-card chamfer">
+            <h3>Lighting Studio</h3>
+            <p>Real-time 15 FPS keyboard preview, hardware EC effects, 15 static per-key designs, 15 live Python animations (speed 0.25–3.0× &amp; custom color), rear lightbar, and 9 unified scenes.</p>
+            <div class="tag-row"><span class="tag">04f2:0117</span><span class="tag">Per-Key</span><span class="tag">Lightbar</span><span class="tag">9 Scenes</span></div>
+          </article>
+          <article class="feature-card chamfer">
+            <h3>AeroBlade 3D Fans</h3>
+            <p>Live RPM tachometers, real WMBH fan control (Auto, Max, Manual 0–100%), and custom 4-point temperature → % curves with a mandatory 100% safety override at ≥ 90 °C.</p>
+            <div class="tag-row"><span class="tag">WMBH</span><span class="tag">Manual %</span><span class="tag">Custom Curves</span></div>
+          </article>
+          <article class="feature-card chamfer">
+            <h3>Game Sync</h3>
+            <p>Automatically switches power profile, unified RGB scene, and fan mode when a game or app launches — restoring your previous state on exit. Works on Hyprland, Niri, Sway/i3, X11, KDE &amp; GNOME.</p>
+            <div class="tag-row"><span class="tag">Auto-Restore</span><span class="tag">Multi-DE</span><span class="tag">Quick Pick</span></div>
+          </article>
+          <article class="feature-card chamfer">
+            <h3>Power &amp; Battery Care</h3>
+            <p>Independent AC/battery auto-profile policy, competing power-manager detection, LCD Overdrive, 80% charge longevity limit, and firmware battery calibration.</p>
+            <div class="tag-row"><span class="tag">AC/Battery Policy</span><span class="tag">80% Cap</span><span class="tag">WMBE</span></div>
+          </article>
+          <article class="feature-card chamfer">
+            <h3>Hardware Button &amp; Doctor</h3>
+            <p>Read-only hidraw listener for the physical PredatorSense key, systemd permission setup, and a complete 7-check diagnostics panel.</p>
+            <div class="tag-row"><span class="tag">Button Daemon</span><span class="tag">Doctor 7/7</span><span class="tag">DKMS</span></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="themes">
+      <div class="container">
+        <div class="eyebrow">Dynamic Accents</div>
+        <h2 class="section-title">Click a mode to preview live theme accents</h2>
+        <p class="section-sub">
+          Just like the desktop app, switching power mode instantly recolors the entire interface.
+        </p>
+        <div class="mode-bar">
+          <button class="mode-btn" data-mode="eco" style="--m-color:#4ade80">Eco</button>
+          <button class="mode-btn" data-mode="quiet" style="--m-color:#2dd4bf">Quiet</button>
+          <button class="mode-btn" data-mode="balanced" style="--m-color:#38bdf8">Balanced</button>
+          <button class="mode-btn active" data-mode="performance" style="--m-color:#fb923c">Performance</button>
+          <button class="mode-btn" data-mode="turbo" style="--m-color:#f43f5e">Turbo</button>
+        </div>
+        <div class="mode-preview chamfer">
+          <img id="modePreviewImg" class="zoomable" src="screenshots/power.png" alt="PredatorSense Performance Mode" />
+        </div>
+      </div>
+    </section>
+
+    <section id="gallery">
+      <div class="container">
+        <div class="eyebrow">Gallery</div>
+        <h2 class="section-title">Every page, captured live on Predator PH18-71</h2>
+        <p class="section-sub">Click any screenshot to inspect it fullscreen.</p>
+        <div class="filter-bar">
+          <button class="filter-btn active" data-filter="all">All</button>
+          <button class="filter-btn" data-filter="performance">Performance</button>
+          <button class="filter-btn" data-filter="lighting">Lighting</button>
+          <button class="filter-btn" data-filter="control">Control &amp; System</button>
+        </div>
+        <div class="gallery-grid">
+          <figure class="shot-card chamfer chamfer-sm" data-cat="control"><img class="zoomable" src="screenshots/dashboard.png" alt="Dashboard" /><figcaption class="shot-caption">Dashboard <span>Overview</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="performance"><img class="zoomable" src="screenshots/performance-cpu.png" alt="CPU" /><figcaption class="shot-caption">CPU &amp; Cores <span>Performance</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="performance"><img class="zoomable" src="screenshots/performance-memory.png" alt="Memory" /><figcaption class="shot-caption">Memory &amp; ZRAM <span>Performance</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="performance"><img class="zoomable" src="screenshots/performance-gpu.png" alt="GPU" /><figcaption class="shot-caption">Dual GPU <span>Performance</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="performance"><img class="zoomable" src="screenshots/performance-network.png" alt="Network" /><figcaption class="shot-caption">Network <span>Performance</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="performance"><img class="zoomable" src="screenshots/performance-storage.png" alt="Storage" /><figcaption class="shot-caption">Storage <span>Performance</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="performance"><img class="zoomable" src="screenshots/performance-thermals.png" alt="Thermals" /><figcaption class="shot-caption">Thermals 3×3 <span>Performance</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="lighting"><img class="zoomable" src="screenshots/lighting-keyboard.png" alt="Keyboard RGB" /><figcaption class="shot-caption">Keyboard RGB (EC) <span>Lighting</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="lighting"><img class="zoomable" src="screenshots/lighting-designs.png" alt="Per-Key Designs" /><figcaption class="shot-caption">Per-Key Designs <span>Lighting</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="lighting"><img class="zoomable" src="screenshots/lighting-animations.png" alt="Per-Key Animations" /><figcaption class="shot-caption">Per-Key Animations <span>Lighting</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="lighting"><img class="zoomable" src="screenshots/lighting-lightbar.png" alt="Rear Lightbar" /><figcaption class="shot-caption">Rear Lightbar <span>Lighting</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="lighting"><img class="zoomable" src="screenshots/lighting-unified.png" alt="Unified Scenes" /><figcaption class="shot-caption">Unified Scenes <span>Lighting</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="control"><img class="zoomable" src="screenshots/fans.png" alt="Fans" /><figcaption class="shot-caption">Fans &amp; Curves <span>Control</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="control"><img class="zoomable" src="screenshots/battery.png" alt="Battery" /><figcaption class="shot-caption">Battery Care <span>Control</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="control"><img class="zoomable" src="screenshots/gamesync.png" alt="Game Sync" /><figcaption class="shot-caption">Game Sync <span>Control</span></figcaption></figure>
+          <figure class="shot-card chamfer chamfer-sm" data-cat="control"><img class="zoomable" src="screenshots/diagnostics.png" alt="Diagnostics" /><figcaption class="shot-caption">Diagnostics <span>System</span></figcaption></figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="container">
+        <div class="eyebrow">Installation</div>
+        <h2 class="section-title">Install on Arch Linux</h2>
+        <p class="section-sub">Choose automatic Git installation (configures groups, udev, DKMS, and user services) or build the clean Arch package.</p>
+        <div class="install-grid">
+          <div class="install-card chamfer">
+            <h3>From Git (Automatic Setup)</h3>
+            <p>Installs userspace, DKMS kernel module, udev rules, groups, and enables all services automatically.</p>
+            <div class="code-wrap">
+              <button class="copy-btn">Copy</button>
+              <pre><code>git clone https://github.com/Icael-dev/predator-sense.git
+cd predator-sense
+sudo make module-install</code></pre>
+            </div>
+          </div>
+          <div class="install-card chamfer">
+            <h3>Arch Package (PKGBUILD)</h3>
+            <p>Clean package build managed by <code>pacman</code> with DKMS auto-rebuild on kernel upgrades.</p>
+            <div class="code-wrap">
+              <button class="copy-btn">Copy</button>
+              <pre><code>cd packaging/arch
+makepkg -Cfsi
+sudo systemctl enable --now predatorsense-perms.service
+systemctl --user enable --now predatorsense-button.service \
+  predatorsense-restore.service predatorsense-powerwatch.service</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="compatibility">
+      <div class="container">
+        <div class="eyebrow">Hardware Support</div>
+        <h2 class="section-title">Model-agnostic interface detection</h2>
+        <p class="section-sub">Validated on <strong>Acer Predator PH18-71</strong> (Arch Linux). Features activate based on exposed kernel &amp; firmware interfaces.</p>
+        <div class="table-wrap chamfer">
+          <table>
+            <thead>
+              <tr><th>Feature</th><th>Interface</th><th>Scope</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>System Monitoring, Dual GPU, Thermals 3×3</td><td><code>/proc</code>, <code>hwmon</code>, DRM, <code>rc6_residency_ms</code></td><td><span class="badge-scope scope-univ">Universal</span></td></tr>
+              <tr><td>Power Profiles</td><td>Linux <code>platform_profile</code></td><td><span class="badge-scope scope-univ">Universal</span></td></tr>
+              <tr><td>Game Sync (App/Game Automation)</td><td>Hyprland, Niri, Sway/i3, X11, KDE &amp; GNOME</td><td><span class="badge-scope scope-univ">Universal</span></td></tr>
+              <tr><td>Battery Health Limit &amp; Calibration</td><td>Acer WMI <code>WMBE</code></td><td><span class="badge-scope scope-semi">Semi-universal</span></td></tr>
+              <tr><td>Rear Lightbar, LCD Overdrive &amp; WMBH Fans</td><td>Acer WMI <code>WMBH</code></td><td><span class="badge-scope scope-semi">Semi-universal</span></td></tr>
+              <tr><td>Keyboard RGB &amp; Hardware Button</td><td>USB HID <code>04f2:0117</code></td><td><span class="badge-scope scope-ctrl">04f2:0117</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>Developed &amp; maintained by <strong><a href="https://github.com/Icael-dev" target="_blank" rel="noopener">@Icael-dev</a></strong> · Licensed under <code>GPL-2.0-only</code></div>
+      <div><a href="https://github.com/Icael-dev/predator-sense" target="_blank" rel="noopener">GitHub Repository</a> · Independent community project, not affiliated with Acer.</div>
+    </div>
+  </footer>
+
+  <div class="lightbox" id="lightbox"><img id="lightboxImg" src="" alt="" /></div>
+  <script src="script.js"></script>
+</body>
+</html>
