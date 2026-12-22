@@ -48,12 +48,12 @@ class PerformancePage(Gtk.Box):
     """Two-pane Performance view with dynamic charts and comprehensive telemetry."""
 
     def __init__(self):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.add_css_class("ps-page")
-        self.set_margin_top(18)
-        self.set_margin_bottom(22)
-        self.set_margin_start(22)
-        self.set_margin_end(22)
+        self.set_margin_top(14)
+        self.set_margin_bottom(18)
+        self.set_margin_start(18)
+        self.set_margin_end(18)
 
         self._accent = "#00b0c8"
         self._temp_cards: dict[str, tuple[FacetedCard, Gtk.Label, CircularGauge]] = {}
@@ -73,42 +73,41 @@ class PerformancePage(Gtk.Box):
         self._disk_w_hist: deque[float] = deque(maxlen=60)
         self._temp_hist: deque[float] = deque(maxlen=60)
 
-        # ---- Left selector list
-        list_scroll = Gtk.ScrolledWindow()
-        list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        list_scroll.set_size_request(184, -1)
-        self.selector = Gtk.ListBox()
-        self.selector.add_css_class("ps-perf-list")
-        self.selector.set_selection_mode(Gtk.SelectionMode.SINGLE)
-        self.selector.connect("row-selected", self._on_row_selected)
-        list_scroll.set_child(self.selector)
-        self.append(list_scroll)
+        # ---- Horizontal top selector bar (gives full width to charts & grids)
+        self.tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.tab_bar.set_homogeneous(True)
+        self.tab_bar.set_hexpand(True)
+        self.append(self.tab_bar)
 
         self._row_subs: dict[str, Gtk.Label] = {}
         self._row_items: dict[str, Any] = {}
         items = (
-            ("cpu", "CPU", "Cores, clocks & EPP"),
-            ("memory", "Memory", "RAM, Virtual & ZRAM"),
-            ("gpu", "GPU", "All DRM / NVIDIA GPUs"),
-            ("network", "Network", "Interfaces RX / TX"),
-            ("storage", "Storage", "I/O & partitions"),
-            ("thermals", "Thermals", "Temperatures & hwmon"),
+            ("cpu", "CPU", "Cores & clocks"),
+            ("memory", "Memory", "RAM & ZRAM"),
+            ("gpu", "GPU", "DRM / NVIDIA"),
+            ("network", "Network", "RX / TX"),
+            ("storage", "Storage", "I/O & disks"),
+            ("thermals", "Thermals", "hwmon temps"),
         )
         from app.widgets import ChamferedNavItem
         for key, title, sub in items:
-            row = Gtk.ListBoxRow()
-            row._ps_key = key  # type: ignore[attr-defined]
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            btn = Gtk.Button()
+            btn.add_css_class("ps-perf-tab")
+            btn.set_hexpand(True)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
             box.append(make_label(title, ""))
             sub_lbl = make_label(sub, "ps-muted")
             box.append(sub_lbl)
             item = ChamferedNavItem(box, cut=7.0)
-            row.set_child(item)
-            self.selector.append(row)
+            item.content_box.set_margin_top(8)
+            item.content_box.set_margin_bottom(8)
+            btn.set_child(item)
+            btn.connect("clicked", lambda _b, k=key: self._select_tab(k))
+            self.tab_bar.append(btn)
             self._row_subs[key] = sub_lbl
             self._row_items[key] = item
 
-        # ---- Right detail stack
+        # ---- Detail stack (full width)
         self.stack = Gtk.Stack()
         self.stack.set_hexpand(True)
         self.stack.set_vexpand(True)
@@ -122,9 +121,7 @@ class PerformancePage(Gtk.Box):
         self._build_storage()
         self._build_thermals()
 
-        first = self.selector.get_row_at_index(0)
-        if first is not None:
-            self.selector.select_row(first)
+        self._select_tab("cpu")
 
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color
@@ -137,12 +134,10 @@ class PerformancePage(Gtk.Box):
         self.net_chart.accent = hex_color
         self.net_chart.queue_draw()
 
-    def _on_row_selected(self, _box, row) -> None:
-        if row is not None:
-            key = row._ps_key
-            for k, item in self._row_items.items():
-                item.set_selected(k == key)
-            self.stack.set_visible_child_name(key)
+    def _select_tab(self, key: str) -> None:
+        for k, item in self._row_items.items():
+            item.set_selected(k == key)
+        self.stack.set_visible_child_name(key)
 
     def _pane(self, name: str, title: str, subtitle: str) -> Gtk.Box:
         scroll = Gtk.ScrolledWindow()

@@ -444,6 +444,15 @@ button.ps-subtab.active {
     font-weight: 700;
 }
 
+button.ps-perf-tab {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+}
+
 .ps-perf-list {
     background-color: transparent;
 }
