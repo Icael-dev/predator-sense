@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import time
+import weakref
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -50,11 +51,29 @@ def make_label(text: str, css_class: str = "", *, wrap: bool = False, xalign: fl
     return lbl
 
 
-def make_card(css_class: str = "ps-card", *, spacing: int = 8) -> Gtk.Box:
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
-    for cls in css_class.split():
-        box.add_css_class(cls)
-    return box
+_GLOBAL_CARD_ACCENT = "#00b0c8"
+_AUTO_ACCENT_CARDS: weakref.WeakSet[FacetedCard] = weakref.WeakSet()
+
+
+def set_global_card_accent(hex_color: str) -> None:
+    """Update the outline accent of every chamfered make_card() container."""
+    global _GLOBAL_CARD_ACCENT
+    _GLOBAL_CARD_ACCENT = hex_color
+    for card in list(_AUTO_ACCENT_CARDS):
+        card.set_accent(hex_color)
+
+
+def make_card(css_class: str = "ps-card", *, spacing: int = 8) -> ChamferedCard:
+    classes = css_class.split()
+    compact = any(c in ("ps-card-ok", "ps-card-alert") for c in classes)
+    card = ChamferedCard(
+        accent=_GLOBAL_CARD_ACCENT,
+        spacing=spacing,
+        compact=compact,
+        css_classes=classes,
+    )
+    _AUTO_ACCENT_CARDS.add(card)
+    return card
 
 
 def make_pill(text: str, variant: str = "muted") -> Gtk.Label:
@@ -352,6 +371,88 @@ class FacetedCard(Gtk.Overlay):
         # Clean hairline accent border
         cr.set_line_width(1.3)
         cr.set_source_rgba(r, g, b, 0.72)
+        cr.stroke()
+
+
+class ChamferedCard(FacetedCard):
+    """Box-compatible chamfered container matching FacetedCard's exact shape."""
+
+    def __init__(
+        self,
+        *,
+        accent: str = "#00b0c8",
+        spacing: int = 8,
+        compact: bool = False,
+        css_classes: Sequence[str] = (),
+    ):
+        self._compact = compact
+        super().__init__(title=None, accent=accent, simple=True, spacing=spacing)
+        if compact:
+            self.content.set_margin_top(10)
+            self.content.set_margin_bottom(10)
+            self.content.set_margin_start(16)
+            self.content.set_margin_end(16)
+        else:
+            self.content.set_margin_top(16)
+            self.content.set_margin_bottom(16)
+            self.content.set_margin_start(18)
+            self.content.set_margin_end(18)
+        for cls in css_classes:
+            super().add_css_class(cls)
+
+    def append(self, child: Gtk.Widget) -> None:
+        self.content.append(child)
+
+    def remove(self, child: Gtk.Widget) -> None:
+        self.content.remove(child)
+
+    def get_first_child(self) -> Gtk.Widget | None:
+        return self.content.get_first_child()
+
+    def set_spacing(self, spacing: int) -> None:
+        self.content.set_spacing(spacing)
+
+    def add_css_class(self, css_class: str) -> None:
+        super().add_css_class(css_class)
+        if css_class in ("ps-card-ok", "ps-card-alert"):
+            self._bg.queue_draw()
+
+    def remove_css_class(self, css_class: str) -> None:
+        super().remove_css_class(css_class)
+        if css_class in ("ps-card-ok", "ps-card-alert"):
+            self._bg.queue_draw()
+
+    def _draw_bg(self, _area, cr, width: int, height: int) -> None:
+        w = float(width)
+        h = float(height)
+        if w < 24 or h < 24:
+            return
+        if self.has_css_class("ps-card-alert"):
+            fill = (0.165, 0.067, 0.078, 1.0)     # #2a1114
+            stroke = (0.863, 0.149, 0.149, 0.85)  # #dc2626
+        elif self.has_css_class("ps-card-ok"):
+            fill = (0.047, 0.141, 0.086, 1.0)     # #0c2416
+            stroke = (0.133, 0.773, 0.369, 0.75)  # #22c55e
+        else:
+            r, g, b, _ = hex_to_rgba(self._accent)
+            fill = (0.090, 0.090, 0.090, 1.0)     # #171717
+            stroke = (r, g, b, 0.72)
+
+        cut = 10.0 if self._compact else 14.0
+        cr.new_path()
+        cr.move_to(0.8, 0.8)
+        cr.line_to(w - cut - 0.8, 0.8)
+        cr.line_to(w - 0.8, cut + 0.8)
+        cr.line_to(w - 0.8, h - 0.8)
+        cr.line_to(cut + 0.8, h - 0.8)
+        cr.line_to(0.8, h - cut - 0.8)
+        cr.close_path()
+
+        cr.set_source_rgba(*fill)
+        cr.fill_preserve()
+
+        cr.set_line_width(1.3)
+        cr.set_source_rgba(*stroke)
         cr.stroke()
 
 

@@ -112,6 +112,8 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         if self._css_provider is not None:
             self._css_provider.load_from_data(build_css(key).encode("utf-8"))
         hex_color = accent_hex_for(key)
+        from app.widgets import set_global_card_accent
+        set_global_card_accent(hex_color)
         self.top_banner.set_accent(hex_color)
         self.main_panel.set_accent(hex_color)
         for page in (
