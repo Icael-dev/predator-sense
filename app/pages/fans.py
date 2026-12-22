@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+import threading
 from typing import Any, Callable
 
 import gi
@@ -10,7 +11,15 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from app.data import POWER_LABELS, set_fan_control_mode
+from app.data import (
+    DEFAULT_FAN_CURVE,
+    FAN_CURVE_CRITICAL_TEMP_C,
+    POWER_LABELS,
+    interpolate_fan_curve,
+    load_fan_curve,
+    save_fan_curve,
+    set_fan_control_mode,
+)
 from app.widgets import (
     AeroBladeFan,
     FacetedCard,
@@ -44,6 +53,11 @@ class FansPage(Gtk.ScrolledWindow):
         self._fan_info: dict[str, Any] = {"available": False, "mode": "readonly"}
         self._syncing_fan_sliders = False
         self._manual_selected = False
+        self._curve: dict[str, Any] = load_fan_curve()
+        self._last_curve_target: tuple[int, int] | None = None
+        self._syncing_curve_switch = False
+        self._cpu_curve_scales: list[tuple[int, Gtk.Scale]] = []
+        self._gpu_curve_scales: list[tuple[int, Gtk.Scale]] = []
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         root.set_margin_top(20)
@@ -170,6 +184,75 @@ class FansPage(Gtk.ScrolledWindow):
         ctrl_card.append(apply_row)
         root.append(ctrl_card)
 
+        # ---- Custom temperature → fan % curve (uses real WMBH manual control)
+        curve_card = make_card("ps-card-flat", spacing=12)
+        curve_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        curvet = make_label("CUSTOM FAN CURVE (TEMPERATURE → %)", "ps-section-title")
+        curvet.set_hexpand(True)
+        self.curve_pill = make_pill("OFF", "muted")
+        self.curve_switch = Gtk.Switch()
+        self.curve_switch.set_valign(Gtk.Align.CENTER)
+        self.curve_switch.set_active(bool(self._curve.get("enabled", False)))
+        self.curve_switch.connect("notify::active", self._on_curve_toggled)
+        curve_hdr.append(curvet)
+        curve_hdr.append(self.curve_pill)
+        curve_hdr.append(self.curve_switch)
+        curve_card.append(curve_hdr)
+
+        curve_card.append(make_label(
+            f"Automatically adjusts CPU & GPU fan speeds from live temperatures while PredatorSense is running "
+            f"(safety override: 100% at ≥ {int(FAN_CURVE_CRITICAL_TEMP_C)} °C).",
+            "ps-muted", wrap=True,
+        ))
+
+        curves_cols = Gtk.Grid(column_spacing=24, row_spacing=10)
+        curves_cols.set_column_homogeneous(True)
+        for col_idx, (title, key, target_list, target_attr) in enumerate((
+            ("CPU CURVE", "cpu", self._cpu_curve_scales, "cpu_curve_target_lbl"),
+            ("GPU CURVE", "gpu", self._gpu_curve_scales, "gpu_curve_target_lbl"),
+        )):
+            cbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            chdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            clbl = make_label(title, "ps-kv-label")
+            clbl.set_hexpand(True)
+            tlbl = make_label("Target: —", "ps-kv-value")
+            setattr(self, target_attr, tlbl)
+            chdr.append(clbl)
+            chdr.append(tlbl)
+            cbox.append(chdr)
+            cgrid = Gtk.Grid(column_spacing=10, row_spacing=6)
+            for row_idx, (temp_pt, pct_pt) in enumerate(self._curve[key]):
+                pt_lbl = make_label(f"{int(temp_pt)} °C", "ps-muted")
+                pt_lbl.set_size_request(44, -1)
+                sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
+                sc.set_hexpand(True)
+                sc.set_draw_value(True)
+                sc.set_value_pos(Gtk.PositionType.RIGHT)
+                sc.set_digits(0)
+                sc.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
+                sc.set_value(float(pct_pt))
+                cgrid.attach(pt_lbl, 0, row_idx, 1, 1)
+                cgrid.attach(sc, 1, row_idx, 1, 1)
+                target_list.append((int(temp_pt), sc))
+            cbox.append(cgrid)
+            curves_cols.attach(cbox, col_idx, 0, 1, 1)
+        curve_card.append(curves_cols)
+
+        curve_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        curve_spacer = Gtk.Box()
+        curve_spacer.set_hexpand(True)
+        self.btn_curve_reset = Gtk.Button(label="Reset Default")
+        self.btn_curve_reset.add_css_class("ps-btn-chip")
+        self.btn_curve_reset.connect("clicked", lambda _b: self._reset_curve())
+        self.btn_curve_save = Gtk.Button(label="Save Curve")
+        self.btn_curve_save.add_css_class("ps-btn-primary")
+        self.btn_curve_save.connect("clicked", lambda _b: self._save_curve())
+        curve_btns.append(self.btn_curve_reset)
+        curve_btns.append(curve_spacer)
+        curve_btns.append(self.btn_curve_save)
+        curve_card.append(curve_btns)
+        root.append(curve_card)
+
         # ---- Quick thermal mode selector (the real control affecting fan curves)
         mode_card = make_card("ps-card-flat", spacing=10)
         mode_card.append(make_label("THERMAL PROFILE (AFFECTS FAN CURVE)", "ps-section-title"))
@@ -246,6 +329,8 @@ class FansPage(Gtk.ScrolledWindow):
         if not self._fan_info.get("available"):
             return
         if mode == "manual":
+            if self._curve.get("enabled"):
+                self._set_curve_enabled(False)
             self._manual_selected = True
             self._update_fan_mode_buttons("manual")
             self.cpu_fan_scale.set_sensitive(True)
@@ -253,6 +338,8 @@ class FansPage(Gtk.ScrolledWindow):
             self.btn_fan_apply.set_sensitive(self._on_run_action is not None)
             return
         self._manual_selected = False
+        if self._curve.get("enabled"):
+            self._set_curve_enabled(False)
         if self._on_run_action is None:
             return
         info = dict(self._fan_info)
@@ -271,6 +358,53 @@ class FansPage(Gtk.ScrolledWindow):
             f"fan manual CPU {cpu_pct}% / GPU {gpu_pct}%",
             lambda: set_fan_control_mode("manual", info, cpu_pct=cpu_pct, gpu_pct=gpu_pct),
         )
+
+    def _read_curve_from_ui(self) -> dict[str, Any]:
+        return {
+            "enabled": bool(self.curve_switch.get_active()),
+            "cpu": [[t, int(round(sc.get_value()))] for t, sc in self._cpu_curve_scales],
+            "gpu": [[t, int(round(sc.get_value()))] for t, sc in self._gpu_curve_scales],
+        }
+
+    def _set_curve_enabled(self, enabled: bool) -> None:
+        self._curve["enabled"] = enabled
+        self._last_curve_target = None
+        if self.curve_switch.get_active() != enabled:
+            self._syncing_curve_switch = True
+            try:
+                self.curve_switch.set_active(enabled)
+            finally:
+                self._syncing_curve_switch = False
+        save_fan_curve(self._curve)
+
+    def _on_curve_toggled(self, sw: Gtk.Switch, _p) -> None:
+        if self._syncing_curve_switch:
+            return
+        self._curve = self._read_curve_from_ui()
+        self._last_curve_target = None
+        save_fan_curve(self._curve)
+        if sw.get_active() and self._fan_info.get("available"):
+            self._manual_selected = False
+
+    def _save_curve(self) -> None:
+        self._curve = self._read_curve_from_ui()
+        self._last_curve_target = None
+        save_fan_curve(self._curve)
+
+    def _reset_curve(self) -> None:
+        for (_, sc), (_, pct) in zip(self._cpu_curve_scales, DEFAULT_FAN_CURVE["cpu"]):
+            sc.set_value(float(pct))
+        for (_, sc), (_, pct) in zip(self._gpu_curve_scales, DEFAULT_FAN_CURVE["gpu"]):
+            sc.set_value(float(pct))
+        self._save_curve()
+
+    def _apply_curve_async(self, info: dict[str, Any], cpu_pct: int, gpu_pct: int) -> None:
+        threading.Thread(
+            target=set_fan_control_mode,
+            args=("manual", dict(info)),
+            kwargs={"cpu_pct": cpu_pct, "gpu_pct": gpu_pct},
+            daemon=True,
+        ).start()
 
     def _update_fan_mode_buttons(self, active_mode: str) -> None:
         for btn, mode in (
@@ -326,6 +460,33 @@ class FansPage(Gtk.ScrolledWindow):
 
         for b in (self.btn_fan_auto, self.btn_fan_max, self.btn_fan_manual):
             b.set_sensitive(can_act)
+        self.curve_switch.set_sensitive(avail)
+
+        cpu_temp = temps.get("cpu_pkg", temps.get("cpu"))
+        gpu_temp = temps.get("gpu")
+        cpu_target = interpolate_fan_curve(self._curve["cpu"], cpu_temp)
+        gpu_target = interpolate_fan_curve(self._curve["gpu"], gpu_temp)
+        self.cpu_curve_target_lbl.set_text(
+            f"Target: {cpu_temp} °C → {cpu_target}%" if cpu_temp is not None else f"Target: {cpu_target}%"
+        )
+        self.gpu_curve_target_lbl.set_text(
+            f"Target: {gpu_temp} °C → {gpu_target}%" if gpu_temp is not None else f"Target: {gpu_target}%"
+        )
+        if not avail:
+            set_pill(self.curve_pill, "NO PWM", "amber")
+        elif self._curve.get("enabled"):
+            critical = (
+                (cpu_temp is not None and cpu_temp >= FAN_CURVE_CRITICAL_TEMP_C)
+                or (gpu_temp is not None and gpu_temp >= FAN_CURVE_CRITICAL_TEMP_C)
+            )
+            set_pill(self.curve_pill, "SAFETY 100%" if critical else "ACTIVE", "red" if critical else "green")
+            prev = self._last_curve_target
+            if prev is None or abs(cpu_target - prev[0]) >= 2 or abs(gpu_target - prev[1]) >= 2 or critical:
+                if prev != (cpu_target, gpu_target):
+                    self._last_curve_target = (cpu_target, gpu_target)
+                    self._apply_curve_async(fan_ctrl, cpu_target, gpu_target)
+        else:
+            set_pill(self.curve_pill, "OFF", "muted")
 
         self.fans_empty.set_visible(not bool(fans))
         for idx, rpm in sorted(fans.items()):

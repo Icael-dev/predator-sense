@@ -1327,6 +1327,93 @@ def set_fan_control_mode(
     return subprocess.CompletedProcess([], 1, "", "Unsupported fan backend")
 
 
+FAN_CURVE_PATH = Path.home() / ".config" / "predatorsense" / "fan-curve.json"
+FAN_CURVE_CRITICAL_TEMP_C = 90.0
+DEFAULT_FAN_CURVE_TEMPS = (40, 55, 70, 85)
+DEFAULT_FAN_CURVE: dict[str, Any] = {
+    "enabled": False,
+    "cpu": [[40, 25], [55, 40], [70, 65], [85, 100]],
+    "gpu": [[40, 25], [55, 40], [70, 65], [85, 100]],
+}
+
+
+def _normalize_curve_points(raw: Any, fallback: list[list[int]]) -> list[list[int]]:
+    if not isinstance(raw, list) or len(raw) < 2:
+        return [list(pt) for pt in fallback]
+    pts: list[list[int]] = []
+    for item in raw:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            continue
+        try:
+            t = max(20, min(105, int(round(float(item[0])))))
+            p = max(0, min(100, int(round(float(item[1])))))
+        except (TypeError, ValueError):
+            continue
+        pts.append([t, p])
+    if len(pts) < 2:
+        return [list(pt) for pt in fallback]
+    pts.sort(key=lambda pair: pair[0])
+    return pts
+
+
+def interpolate_fan_curve(points: list[list[int]] | tuple[tuple[int, int], ...], temp_c: float | None) -> int:
+    """Linearly interpolate fan duty % (0–100) from sorted [temp, pct] points.
+
+    Enforces a 100% safety override at or above FAN_CURVE_CRITICAL_TEMP_C.
+    """
+    if temp_c is None:
+        return 50
+    if temp_c >= FAN_CURVE_CRITICAL_TEMP_C:
+        return 100
+    pts = sorted(((float(t), float(p)) for t, p in points), key=lambda pair: pair[0])
+    if not pts:
+        return 50
+    if temp_c <= pts[0][0]:
+        return max(0, min(100, int(round(pts[0][1]))))
+    if temp_c >= pts[-1][0]:
+        return max(0, min(100, int(round(pts[-1][1]))))
+    for (t0, p0), (t1, p1) in zip(pts, pts[1:]):
+        if t0 <= temp_c <= t1:
+            if t1 <= t0:
+                return max(0, min(100, int(round(p1))))
+            frac = (temp_c - t0) / (t1 - t0)
+            return max(0, min(100, int(round(p0 + frac * (p1 - p0)))))
+    return max(0, min(100, int(round(pts[-1][1]))))
+
+
+def load_fan_curve(path: Path = FAN_CURVE_PATH) -> dict[str, Any]:
+    """Load persisted custom fan curve configuration with safe defaults."""
+    default = {
+        "enabled": bool(DEFAULT_FAN_CURVE["enabled"]),
+        "cpu": [list(pt) for pt in DEFAULT_FAN_CURVE["cpu"]],
+        "gpu": [list(pt) for pt in DEFAULT_FAN_CURVE["gpu"]],
+    }
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return default
+    if not isinstance(raw, dict):
+        return default
+    return {
+        "enabled": bool(raw.get("enabled", False)),
+        "cpu": _normalize_curve_points(raw.get("cpu"), DEFAULT_FAN_CURVE["cpu"]),
+        "gpu": _normalize_curve_points(raw.get("gpu"), DEFAULT_FAN_CURVE["gpu"]),
+    }
+
+
+def save_fan_curve(curve: dict[str, Any], path: Path = FAN_CURVE_PATH) -> None:
+    """Atomically save custom fan curve configuration."""
+    clean = {
+        "enabled": bool(curve.get("enabled", False)),
+        "cpu": _normalize_curve_points(curve.get("cpu"), DEFAULT_FAN_CURVE["cpu"]),
+        "gpu": _normalize_curve_points(curve.get("gpu"), DEFAULT_FAN_CURVE["gpu"]),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
 def collect_snapshot(
     client: PredatorSenseClient | None,
     monitor: SystemMonitor,
@@ -1378,6 +1465,10 @@ def collect_snapshot(
 
 
 __all__ = [
+    "DEFAULT_FAN_CURVE",
+    "DEFAULT_FAN_CURVE_TEMPS",
+    "FAN_CURVE_CRITICAL_TEMP_C",
+    "FAN_CURVE_PATH",
     "POWER_LABELS",
     "CpuTelemetryTracker",
     "NetworkDetailsTracker",
@@ -1394,6 +1485,8 @@ __all__ = [
     "format_battery_capacity",
     "format_bytes",
     "format_doctor",
+    "interpolate_fan_curve",
+    "load_fan_curve",
     "parse_color",
     "parse_cpu_list",
     "read_active_design",
@@ -1412,6 +1505,7 @@ __all__ = [
     "read_loadavg",
     "read_memory_details",
     "read_power_rgb_config",
+    "save_fan_curve",
     "set_backlight_percent",
     "set_fan_control_mode",
     "write_anim_color",
