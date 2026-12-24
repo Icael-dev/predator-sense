@@ -16,6 +16,7 @@ from gi.repository import Gdk, GLib, Gtk
 from app.data import (
     PredatorSenseClient,
     animation_supports_color,
+    apply_led_gamma,
     parse_color,
     read_active_design,
     read_anim_color,
@@ -389,6 +390,20 @@ class LightingPage(Gtk.ScrolledWindow):
         timeout_row.append(self.kb_timeout)
         timeout_row.append(make_label("s", "ps-muted"))
         side_ctrl.append(timeout_row)
+
+        gamma_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        gamma_lbl = make_label("LED Gamma", "ps-kv-label")
+        gamma_lbl.set_hexpand(True)
+        self.kb_gamma_switch = Gtk.Switch()
+        self.kb_gamma_switch.set_active(True)
+        self.kb_gamma_switch.set_valign(Gtk.Align.CENTER)
+        self.kb_gamma_switch.set_tooltip_text(
+            "Applies perceptual gamma 2.2 correction when sending colors to the keyboard LEDs "
+            "so dark reds, deep blues, and mixed shades look distinct instead of washing out."
+        )
+        gamma_row.append(gamma_lbl)
+        gamma_row.append(self.kb_gamma_switch)
+        side_ctrl.append(gamma_row)
 
         top_split.append(side_ctrl)
         prev_card.append(top_split)
@@ -952,6 +967,11 @@ class LightingPage(Gtk.ScrolledWindow):
         if self.client is not None:
             self._on_apply_custom_keys()
 
+    def _hw_color(self, hex_color: str) -> str:
+        if hasattr(self, "kb_gamma_switch") and self.kb_gamma_switch.get_active():
+            return apply_led_gamma(hex_color, 2.2)
+        return hex_color
+
     def _on_fill_all_keys(self) -> None:
         if self.client is None:
             return
@@ -959,12 +979,13 @@ class LightingPage(Gtk.ScrolledWindow):
         if not color:
             self._toast("Invalid color (use #RRGGBB)")
             return
+        hw_color = self._hw_color(color)
         bright = _pct_to_byte(self.kb_brightness.get_value())
         timeout = self._effective_timeout()
         self._set_active_design(None)
         self._run_action(
             f"fill keyboard {color}",
-            lambda: self.client.rgb_fill(color, brightness=bright, timeout=timeout),
+            lambda c=hw_color: self.client.rgb_fill(c, brightness=bright, timeout=timeout),
         )
 
     def _on_apply_custom_keys(self) -> None:
@@ -979,12 +1000,13 @@ class LightingPage(Gtk.ScrolledWindow):
         if not color:
             self._toast("Invalid color (use #RRGGBB)")
             return
+        hw_color = self._hw_color(color)
         bright = _pct_to_byte(self.kb_brightness.get_value())
         timeout = self._effective_timeout()
         self._set_active_design(None)
         self._run_action(
             f"paint {len(keys)} key(s) {color}",
-            lambda: self.client.rgb_keys(keys, color, brightness=bright, timeout=timeout),
+            lambda c=hw_color: self.client.rgb_keys(keys, c, brightness=bright, timeout=timeout),
         )
 
     def _update_color_sensitivity(self) -> None:
@@ -1060,7 +1082,8 @@ class LightingPage(Gtk.ScrolledWindow):
         self._update_anim_color_sensitivity()
         color = None
         if name in self._colorable_anims:
-            color = parse_color(self.anim_color_entry.get_text())
+            raw_c = parse_color(self.anim_color_entry.get_text())
+            color = self._hw_color(raw_c) if raw_c else None
         self._run_action(
             f"animation {name}",
             lambda: self.client.rgb_animate(
@@ -1207,17 +1230,18 @@ class LightingPage(Gtk.ScrolledWindow):
         if color is None:
             self._notify("Enter a valid hex color like #00b0c8")
             return
+        hw_color = self._hw_color(color)
         self._set_active_scene(None)
         self._set_active_design(None)
         if mode == "static":
             self._run_action(
                 "keyboard lighting",
-                lambda: self.client.rgb_static(color, brightness=bright, timeout=timeout),
+                lambda c=hw_color: self.client.rgb_static(c, brightness=bright, timeout=timeout),
             )
         else:
             self._run_action(
                 "keyboard effect",
-                lambda: self.client.rgb_effect(mode, hex_color=color, brightness=bright, timeout=timeout),
+                lambda c=hw_color: self.client.rgb_effect(mode, hex_color=c, brightness=bright, timeout=timeout),
             )
 
     def _on_apply_lightbar(self, _btn) -> None:

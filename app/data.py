@@ -1028,6 +1028,32 @@ def write_anim_speed(value: float, path: Path = ANIM_SPEED_PATH) -> float:
     return clamped
 
 
+def apply_led_gamma(hex_color: str, gamma: float = 2.2) -> str:
+    """Convert perceptual sRGB #rrggbb to linear LED output using power-law gamma.
+
+    Keyboard SMD LEDs respond linearly while human eyes perceive brightness
+    logarithmically, so raw sRGB values make dark shades (e.g. #800000 vs
+    #ff0000) look nearly identical and drown out minor color channels.
+    """
+    norm = parse_color(hex_color)
+    if norm is None:
+        return hex_color
+    if gamma <= 0 or gamma == 1.0:
+        return norm
+    r = int(norm[1:3], 16)
+    g = int(norm[3:5], 16)
+    b = int(norm[5:7], 16)
+
+    def _corr(v: int) -> int:
+        if v <= 0:
+            return 0
+        if v >= 255:
+            return 255
+        return max(1, min(255, int(round((v / 255.0) ** gamma * 255.0))))
+
+    return f"#{_corr(r):02x}{_corr(g):02x}{_corr(b):02x}"
+
+
 def read_anim_color(path: Path = ANIM_COLOR_PATH) -> str | None:
     """Read persisted custom color (#rrggbb) for single-color animations."""
     if path.is_symlink() or not path.is_file():
@@ -1869,6 +1895,7 @@ __all__ = [
     "load_fan_curve",
     "load_game_sync",
     "parse_color",
+    "apply_led_gamma",
     "parse_cpu_list",
     "read_active_design",
     "read_all_gpus",
