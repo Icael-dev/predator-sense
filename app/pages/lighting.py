@@ -125,21 +125,47 @@ def _apply_swatch_css(widget: Gtk.Widget, hex_color: str) -> None:
     widget.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
+def _apply_chip_css(widget: Gtk.Widget, hex_color: str) -> None:
+    provider = Gtk.CssProvider()
+    css = (
+        f"button.ps-color-chip {{ background-color: {hex_color}; background-image: none; "
+        f"border: 1px solid rgba(255,255,255,0.28); border-radius: 3px; min-width: 44px; min-height: 28px; }}"
+    )
+    provider.load_from_data(css.encode("utf-8"))
+    widget.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
 def _make_wheel_color_picker(
     initial_hex: str,
     on_change: Callable[[str], None] | None = None,
     on_commit: Callable[[str], None] | None = None,
-    wheel_size: int = 136,
+    wheel_size: int = 196,
 ) -> tuple[Gtk.Box, Gtk.Entry, ColorWheel]:
-    """Venator-style HSV color wheel paired with a synced #RRGGBB Entry."""
-    container = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-    container.set_valign(Gtk.Align.CENTER)
+    """Compact [color button] [#RRGGBB entry] row; clicking the button opens a
+    popover containing the interactive Venator-style HSV ColorWheel."""
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     syncing = {"active": False}
 
     entry = Gtk.Entry()
     entry.set_text(initial_hex)
     entry.set_placeholder_text("#RRGGBB")
     entry.set_max_length(7)
+    entry.set_hexpand(True)
+
+    chip_btn = Gtk.MenuButton()
+    chip_btn.add_css_class("ps-color-chip")
+    chip_btn.set_tooltip_text("Click to open the HSV color wheel")
+    _apply_chip_css(chip_btn, initial_hex)
+
+    pop = Gtk.Popover()
+    pop.set_has_arrow(True)
+    pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    pop_box.set_margin_top(12)
+    pop_box.set_margin_bottom(12)
+    pop_box.set_margin_start(12)
+    pop_box.set_margin_end(12)
+
+    pop_hex_lbl = make_label(initial_hex.upper(), "ps-kv-value", xalign=0.5)
 
     def _wheel_changed(hx: str) -> None:
         if syncing["active"]:
@@ -147,6 +173,8 @@ def _make_wheel_color_picker(
         syncing["active"] = True
         try:
             entry.set_text(hx)
+            pop_hex_lbl.set_text(hx.upper())
+            _apply_chip_css(chip_btn, hx)
         finally:
             syncing["active"] = False
         if on_change is not None:
@@ -162,43 +190,17 @@ def _make_wheel_color_picker(
         on_change=_wheel_changed,
         on_commit=_wheel_committed,
     )
-    container.append(wheel)
+    pop_box.append(wheel)
+    pop_box.append(make_label("Outer ring = 100% saturation", "ps-muted", xalign=0.5))
+    pop_box.append(pop_hex_lbl)
 
-    right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-    right.set_valign(Gtk.Align.CENTER)
-    right.set_hexpand(True)
-    right.append(make_label("HEX", "ps-kv-label"))
-    right.append(entry)
-    right.append(make_label(
-        "Outer ring = 100% saturation. Click or drag the dot.",
-        "ps-muted", wrap=True,
-    ))
+    done_btn = Gtk.Button(label="Done")
+    done_btn.add_css_class("ps-btn-primary")
+    done_btn.connect("clicked", lambda _b: pop.popdown())
+    pop_box.append(done_btn)
 
-    if hasattr(Gtk, "ColorDialogButton") and hasattr(Gtk, "ColorDialog"):
-        dialog = Gtk.ColorDialog(with_alpha=False)
-        dlg_btn = Gtk.ColorDialogButton(dialog=dialog)
-        rgba = Gdk.RGBA()
-        if rgba.parse(initial_hex):
-            dlg_btn.set_rgba(rgba)
-
-        def _on_rgba(_w, _p) -> None:
-            if syncing["active"]:
-                return
-            hx = _rgba_to_hex(dlg_btn.get_rgba())
-            syncing["active"] = True
-            try:
-                entry.set_text(hx)
-                wheel.set_hex(hx)
-            finally:
-                syncing["active"] = False
-            if on_change is not None:
-                on_change(hx)
-            if on_commit is not None:
-                on_commit(hx)
-
-        dlg_btn.connect("notify::rgba", _on_rgba)
-        dlg_btn.set_halign(Gtk.Align.START)
-        right.append(dlg_btn)
+    pop.set_child(pop_box)
+    chip_btn.set_popover(pop)
 
     def _on_entry(_w) -> None:
         if syncing["active"]:
@@ -208,14 +210,17 @@ def _make_wheel_color_picker(
             syncing["active"] = True
             try:
                 wheel.set_hex(norm)
+                pop_hex_lbl.set_text(norm.upper())
+                _apply_chip_css(chip_btn, norm)
             finally:
                 syncing["active"] = False
             if on_change is not None:
                 on_change(norm)
 
     entry.connect("changed", _on_entry)
-    container.append(right)
-    return container, entry, wheel
+    row.append(chip_btn)
+    row.append(entry)
+    return row, entry, wheel
 
 
 def _make_color_picker(
@@ -614,7 +619,7 @@ class LightingPage(Gtk.ScrolledWindow):
 
         cur_color = (self.client.get_color() if self.client else "") or "#00b0c8"
         self.kb_color_picker_row, self.kb_color_entry, self.kb_color_wheel = _make_wheel_color_picker(
-            cur_color, on_change=lambda _c: self._sync_preview(), wheel_size=132,
+            cur_color, on_change=lambda _c: self._sync_preview(), wheel_size=196,
         )
         self.kb_color_card.append(self.kb_color_picker_row)
         self.kb_color_hint = make_label("", "ps-muted", wrap=True)
@@ -725,8 +730,8 @@ class LightingPage(Gtk.ScrolledWindow):
         acol_lbl.set_size_request(54, -1)
         init_acol = read_anim_color() or self._accent
         self.anim_swatch_box = self._make_swatch_bar(self._on_anim_swatch)
-        self.anim_color_row, self.anim_color_entry, _ = _make_color_picker(
-            init_acol, on_change=self._on_anim_color_changed
+        self.anim_color_row, self.anim_color_entry, _ = _make_wheel_color_picker(
+            init_acol, on_change=self._on_anim_color_changed, wheel_size=196,
         )
         anim_col_hdr.append(acol_lbl)
         anim_col_hdr.append(self.anim_swatch_box)
@@ -823,7 +828,7 @@ class LightingPage(Gtk.ScrolledWindow):
         cust_color_row, self.custom_key_color_entry, self.custom_key_wheel = _make_wheel_color_picker(
             "#00e5ff",
             on_commit=lambda _c: self._on_apply_custom_keys() if self.client is not None else None,
-            wheel_size=132,
+            wheel_size=196,
         )
         ccol_box.append(cust_color_row)
         cgrid.attach(ccol_box, 1, 0, 1, 1)
@@ -920,7 +925,7 @@ class LightingPage(Gtk.ScrolledWindow):
         raw_col = str(cur_lb.get("color", "")).lstrip("#")
         init_col = f"#{raw_col}" if len(raw_col) == 6 else "#00b0c8"
         self.lb_color_row, self.lb_color_entry, self.lb_color_wheel = _make_wheel_color_picker(
-            init_col, on_change=lambda _c: self._sync_preview(), wheel_size=132,
+            init_col, on_change=lambda _c: self._sync_preview(), wheel_size=196,
         )
         ctrl_card.append(self.lb_color_row)
         self.lb_color_hint = make_label("", "ps-muted", wrap=True)
