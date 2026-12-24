@@ -71,6 +71,10 @@ class PerformancePage(Gtk.Box):
         self._tx_hist: deque[float] = deque(maxlen=60)
         self._disk_r_hist: deque[float] = deque(maxlen=60)
         self._disk_w_hist: deque[float] = deque(maxlen=60)
+        self._per_disk_r_hist: dict[str, deque[float]] = {}
+        self._per_disk_w_hist: dict[str, deque[float]] = {}
+        self._selected_disk: str | None = None
+        self._disk_model_map: dict[str, str] = {}
         self._temp_hist: deque[float] = deque(maxlen=60)
 
         # ---- Horizontal top selector bar (gives full width to charts & grids)
@@ -323,7 +327,16 @@ class PerformancePage(Gtk.Box):
         box.append(io_card)
 
         disks_card = make_card("ps-card-flat", spacing=10)
-        disks_card.append(make_label("PHYSICAL & REMOVABLE DRIVES", "ps-section-title"))
+        disks_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        disks_title = make_label("PHYSICAL & REMOVABLE DRIVES (CLICK TO FILTER CHART)", "ps-section-title")
+        disks_title.set_hexpand(True)
+        self.all_disks_btn = Gtk.Button(label="All Drives")
+        self.all_disks_btn.add_css_class("ps-btn-chip")
+        self.all_disks_btn.add_css_class("active")
+        self.all_disks_btn.connect("clicked", lambda _b: self._select_disk(None))
+        disks_hdr.append(disks_title)
+        disks_hdr.append(self.all_disks_btn)
+        disks_card.append(disks_hdr)
         self.disks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         disks_card.append(self.disks_box)
         box.append(disks_card)
@@ -449,6 +462,23 @@ class PerformancePage(Gtk.Box):
             if m.get("removable"):
                 sub = f"USB · {format_bytes(m['used_bytes'])}"
             gauge.set_value(float(m["used_percent"]), sub)
+
+    def _select_disk(self, name: str | None) -> None:
+        self._selected_disk = name
+        self._update_disk_io_chart()
+        (self.all_disks_btn.add_css_class if name is None else self.all_disks_btn.remove_css_class)("active")
+
+    def _update_disk_io_chart(self) -> None:
+        if self._selected_disk is None:
+            self.disk_io_chart.title = "Disk I/O (All Drives)"
+            self.disk_io_chart.set_data(self._disk_r_hist, secondary=self._disk_w_hist)
+        else:
+            model = self._disk_model_map.get(self._selected_disk, self._selected_disk)
+            self.disk_io_chart.title = f"Disk I/O — {self._selected_disk} ({model})"
+            rh = self._per_disk_r_hist.get(self._selected_disk, deque(maxlen=60))
+            wh = self._per_disk_w_hist.get(self._selected_disk, deque(maxlen=60))
+            self.disk_io_chart.set_data(rh, secondary=wh)
+        (self.all_disks_btn.add_css_class if self._selected_disk is None else self.all_disks_btn.remove_css_class)("active")
 
     # -------------------------------------------------------------- Update
     def update_snapshot(
@@ -696,16 +726,40 @@ class PerformancePage(Gtk.Box):
         if rbps is not None and wbps is not None:
             self._disk_r_hist.append(float(rbps) / 1024.0)
             self._disk_w_hist.append(float(wbps) / 1024.0)
-        self.disk_io_chart.set_data(self._disk_r_hist, secondary=self._disk_w_hist)
+
+        disks = stg.get("disks") or []
+        live_names = {d["name"] for d in disks}
+        self._disk_model_map = {d["name"]: str(d.get("model") or d["name"]) for d in disks}
+        for d in disks:
+            dname = d["name"]
+            rh = self._per_disk_r_hist.setdefault(dname, deque(maxlen=60))
+            wh = self._per_disk_w_hist.setdefault(dname, deque(maxlen=60))
+            dr, dw = d.get("read_bps"), d.get("write_bps")
+            if dr is not None and dw is not None:
+                rh.append(float(dr) / 1024.0)
+                wh.append(float(dw) / 1024.0)
+        for stale in list(self._per_disk_r_hist.keys()):
+            if stale not in live_names:
+                self._per_disk_r_hist.pop(stale, None)
+                self._per_disk_w_hist.pop(stale, None)
+        if self._selected_disk is not None and self._selected_disk not in live_names:
+            self._selected_disk = None
+        self._update_disk_io_chart()
 
         _clear_box(self.disks_box)
-        disks = stg.get("disks") or []
         if not disks:
             self.disks_box.append(make_label("No block devices detected.", "ps-muted"))
         for d in disks:
+            dname = d["name"]
+            row_btn = Gtk.Button()
+            row_btn.add_css_class("ps-btn-chip")
+            if dname == self._selected_disk:
+                row_btn.add_css_class("active")
+            row_btn.set_halign(Gtk.Align.FILL)
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            lbl = make_label(f"{d['name']} · {d['model']}", "ps-kv-value")
+            lbl = make_label(f"{dname} · {d['model']}", "ps-kv-value")
             lbl.set_hexpand(True)
+            lbl.set_xalign(0.0)
             row.append(lbl)
             if d.get("removable"):
                 badge = "USB / EXT" if d.get("transport") == "usb" else "REMOVABLE"
@@ -714,7 +768,9 @@ class PerformancePage(Gtk.Box):
                 f"R {_fmt_rate(d.get('read_bps'))}  ·  W {_fmt_rate(d.get('write_bps'))}  ·  {format_bytes(d.get('size_bytes'))}",
                 "ps-muted",
             ))
-            self.disks_box.append(row)
+            row_btn.set_child(row)
+            row_btn.connect("clicked", lambda _b, n=dname: self._select_disk(n))
+            self.disks_box.append(row_btn)
 
         _clear_box(self.mounts_box)
         if mounts:
