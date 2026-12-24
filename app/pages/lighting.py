@@ -74,7 +74,7 @@ _SWATCH_COLORS: tuple[tuple[str, str], ...] = (
 )
 
 
-_BRIGHTNESS_GAMMA = 2.2
+_BRIGHTNESS_GAMMA = 1.7
 
 
 def _pct_to_preview_byte(pct: float) -> int:
@@ -441,7 +441,8 @@ class LightingPage(Gtk.ScrolledWindow):
         bar.set_hexpand(True)
 
         blbl = make_label("Brightness", "ps-kv-label")
-        self.kb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        self.kb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 0.5)
+        self.kb_brightness.set_increments(0.5, 2)
         self.kb_brightness.set_draw_value(True)
         self.kb_brightness.set_value_pos(Gtk.PositionType.RIGHT)
         self.kb_brightness.set_digits(0)
@@ -826,7 +827,8 @@ class LightingPage(Gtk.ScrolledWindow):
         ctrl_card.append(self.lb_color_hint)
 
         # 3. Brightness (0–100%) & Speed (1–10) side by side
-        self.lb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        self.lb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 0.5)
+        self.lb_brightness.set_increments(0.5, 2)
         self.lb_brightness.set_draw_value(True)
         self.lb_brightness.set_digits(0)
         self.lb_brightness.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
