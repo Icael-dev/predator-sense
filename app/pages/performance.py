@@ -73,7 +73,6 @@ class PerformancePage(Gtk.Box):
         self._disk_w_hist: deque[float] = deque(maxlen=60)
         self._ext_disk_r_hist: deque[float] = deque(maxlen=60)
         self._ext_disk_w_hist: deque[float] = deque(maxlen=60)
-        self._mem_filter: str = "both"
         self._temp_hist: deque[float] = deque(maxlen=60)
 
         # ---- Horizontal top selector bar (gives full width to charts & grids)
@@ -204,20 +203,6 @@ class PerformancePage(Gtk.Box):
         box.append(gauges_grid)
 
         card = make_card("ps-card-flat", spacing=6)
-        mem_flt_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        mem_flt_lbl = make_label("FILTER", "ps-kv-label")
-        mem_flt_lbl.set_hexpand(True)
-        mem_flt_row.append(mem_flt_lbl)
-        self._mem_filter_btns: dict[str, Gtk.Button] = {}
-        for mkey, mlabel in (("both", "RAM + Swap"), ("ram", "RAM"), ("swap", "Swap")):
-            mb = Gtk.Button(label=mlabel)
-            mb.add_css_class("ps-btn-chip")
-            if mkey == "both":
-                mb.add_css_class("active")
-            mb.connect("clicked", lambda _b, k=mkey: self._select_mem_filter(k))
-            mem_flt_row.append(mb)
-            self._mem_filter_btns[mkey] = mb
-        card.append(mem_flt_row)
         self.mem_chart = SparkChart(
             "Memory Usage",
             accent="#a78bfa",
@@ -325,6 +310,9 @@ class PerformancePage(Gtk.Box):
         self.storage_gauges_flow.set_homogeneous(True)
         box.append(self.storage_gauges_flow)
 
+        io_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        io_row.set_homogeneous(True)
+
         io_card = make_card("ps-card-flat", spacing=6)
         self.disk_io_chart = SparkChart(
             "Internal Disk I/O",
@@ -334,10 +322,10 @@ class PerformancePage(Gtk.Box):
             secondary_label="Write",
             auto_scale=True,
             unit="KiB/s",
-            height=180,
+            height=190,
         )
         io_card.append(self.disk_io_chart)
-        box.append(io_card)
+        io_row.append(io_card)
 
         self.ext_io_card = make_card("ps-card-flat", spacing=6)
         self.ext_disk_io_chart = SparkChart(
@@ -348,11 +336,12 @@ class PerformancePage(Gtk.Box):
             secondary_label="Write",
             auto_scale=True,
             unit="KiB/s",
-            height=170,
+            height=190,
         )
         self.ext_io_card.append(self.ext_disk_io_chart)
         self.ext_io_card.set_visible(False)
-        box.append(self.ext_io_card)
+        io_row.append(self.ext_io_card)
+        box.append(io_row)
 
         disks_card = make_card("ps-card-flat", spacing=10)
         disks_card.append(make_label("PHYSICAL & REMOVABLE DRIVES", "ps-section-title"))
@@ -482,34 +471,6 @@ class PerformancePage(Gtk.Box):
                 sub = f"USB · {format_bytes(m['used_bytes'])}"
             gauge.set_value(float(m["used_percent"]), sub)
 
-    def _select_mem_filter(self, key: str) -> None:
-        self._mem_filter = key
-        for k, b in self._mem_filter_btns.items():
-            (b.add_css_class if k == key else b.remove_css_class)("active")
-        self._update_mem_chart()
-
-    def _update_mem_chart(self) -> None:
-        if self._mem_filter == "ram":
-            self.mem_chart.title = "Memory Usage (RAM)"
-            self.mem_chart.primary_label = "RAM"
-            self.mem_chart.secondary_label = ""
-            self.mem_chart.set_data(self._mem_hist, secondary=None)
-        elif self._mem_filter == "swap":
-            self.mem_chart.title = "Memory Usage (Swap)"
-            self.mem_chart.primary_label = "Swap"
-            self.mem_chart.secondary_label = ""
-            self.mem_chart.accent = "#fb923c"
-            self.mem_chart.set_data(self._swap_hist, secondary=None)
-            return
-        else:
-            self.mem_chart.title = "Memory Usage"
-            self.mem_chart.primary_label = "RAM"
-            self.mem_chart.secondary_label = "Swap"
-            self.mem_chart.accent = "#a78bfa"
-            self.mem_chart.set_data(self._mem_hist, secondary=self._swap_hist)
-            return
-        self.mem_chart.accent = "#a78bfa"
-
     # -------------------------------------------------------------- Update
     def update_snapshot(
         self,
@@ -576,7 +537,7 @@ class PerformancePage(Gtk.Box):
             self._row_subs["memory"].set_text(f"{mem_pct:.1f}%")
         else:
             self._row_subs["memory"].set_text("Unavailable")
-        self._update_mem_chart()
+        self.mem_chart.set_data(self._mem_hist, secondary=self._swap_hist)
 
         ram_sub = (
             f"{format_bytes(mem_d.get('used_bytes'))} / {format_bytes(mem_d.get('total_bytes'))}"
