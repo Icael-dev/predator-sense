@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 from app.data import (
     PredatorSenseClient,
@@ -21,6 +21,7 @@ from app.data import (
     read_anim_color,
     read_anim_speed,
     read_keymap,
+    read_saved_timeout,
     write_anim_color,
     write_anim_speed,
 )
@@ -352,11 +353,16 @@ class LightingPage(Gtk.ScrolledWindow):
         btn_row.append(self.kb_off_btn)
         side_ctrl.append(btn_row)
 
+        self._syncing_timeout = False
+        self._timeout_debounce_id = 0
+        self._saved_timeout = read_saved_timeout()
+        self._keymap_keys: dict[str, int] = dict(read_keymap().get("keys") or {})
+
         never_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         never_lbl = make_label("Never off", "ps-kv-label")
         never_lbl.set_hexpand(True)
         self.kb_never_off_switch = Gtk.Switch()
-        self.kb_never_off_switch.set_active(True)
+        self.kb_never_off_switch.set_active(self._saved_timeout == 0)
         self.kb_never_off_switch.set_valign(Gtk.Align.CENTER)
         self.kb_never_off_switch.set_tooltip_text(
             "When enabled (timeout=0), keeps keyboard backlight permanently on."
@@ -370,9 +376,12 @@ class LightingPage(Gtk.ScrolledWindow):
         timeout_lbl = make_label("Timeout", "ps-kv-label")
         timeout_lbl.set_hexpand(True)
         self.kb_timeout = Gtk.SpinButton.new_with_range(5, 60, 5)
-        self.kb_timeout.set_value(30)
-        self.kb_timeout.set_sensitive(False)
-        self.kb_timeout.set_tooltip_text("Inactivity timeout in seconds (when Never off is disabled)")
+        self.kb_timeout.set_value(self._saved_timeout if self._saved_timeout > 0 else 30)
+        self.kb_timeout.set_sensitive(self._saved_timeout > 0)
+        self.kb_timeout.set_tooltip_text(
+            "Inactivity timeout in seconds (when Never off is disabled). Takes effect immediately."
+        )
+        self.kb_timeout.connect("value-changed", self._on_timeout_value_changed)
         timeout_row.append(timeout_lbl)
         timeout_row.append(self.kb_timeout)
         timeout_row.append(make_label("s", "ps-muted"))
@@ -407,6 +416,7 @@ class LightingPage(Gtk.ScrolledWindow):
             ("effects", "Hardware Effects (EC)"),
             ("designs", "Per-Key Designs"),
             ("anims", "Per-Key Animations"),
+            ("custom", "Custom Keys"),
         ):
             cbtn = Gtk.Button(label=clabel)
             cbtn.add_css_class("ps-btn-chip")
@@ -614,6 +624,73 @@ class LightingPage(Gtk.ScrolledWindow):
         self._update_anim_color_sensitivity()
         self.kb_cat_stack.add_named(anim_view, "anims")
 
+        # ---- Sub-view D: Custom Keys (paint individual keys / groups)
+        cust_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        chdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        ch_lbl = make_label(
+            "Pick one or more keys (comma-separated) or a preset group, choose a color, then apply.",
+            "ps-muted", wrap=True,
+        )
+        ch_lbl.set_hexpand(True)
+        chdr.append(ch_lbl)
+        chdr.append(make_pill(f"{len(self._keymap_keys)} KEYS MAPPED", "cyan" if self._keymap_keys else "amber"))
+        cust_view.append(chdr)
+
+        cgrid = Gtk.Grid(column_spacing=20, row_spacing=12)
+        cgrid.set_column_homogeneous(True)
+
+        keys_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        keys_col.append(make_label("KEY SELECTION", "ps-kv-label"))
+        self.custom_keys_entry = Gtk.Entry()
+        self.custom_keys_entry.set_placeholder_text("e.g. W,A,S,D or Esc,Space,Enter")
+        self.custom_keys_entry.set_text("W,A,S,D")
+        keys_col.append(self.custom_keys_entry)
+
+        presets = Gtk.FlowBox()
+        presets.set_selection_mode(Gtk.SelectionMode.NONE)
+        presets.set_row_spacing(6)
+        presets.set_column_spacing(6)
+        presets.set_max_children_per_line(6)
+        for plabel, pkeys in (
+            ("WASD", "W,A,S,D"),
+            ("Arrows", "Up,Down,Left,Right"),
+            ("F-Row", "F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12"),
+            ("Numbers", "1,2,3,4,5,6,7,8,9,0"),
+            ("Modifiers", "Ctrl,Shift,Alt,Win,Tab,Caps"),
+            ("Space/Enter", "Space,Enter,Bksp,Esc"),
+        ):
+            pbtn = Gtk.Button(label=plabel)
+            pbtn.add_css_class("ps-btn-chip")
+            pbtn.connect("clicked", lambda _b, k=pkeys: self.custom_keys_entry.set_text(k))
+            presets.append(pbtn)
+        keys_col.append(presets)
+        cgrid.attach(keys_col, 0, 0, 1, 1)
+
+        ccol_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        ccol_box.append(make_label("KEY COLOR", "ps-kv-label"))
+        ccol_box.append(self._make_swatch_bar(self._on_custom_key_swatch))
+        cust_color_row, self.custom_key_color_entry, _ = _make_color_picker("#00e5ff")
+        ccol_box.append(cust_color_row)
+        cgrid.attach(ccol_box, 1, 0, 1, 1)
+        cust_view.append(cgrid)
+
+        cactions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        fill_btn = Gtk.Button(label="Fill Entire Keyboard")
+        fill_btn.add_css_class("ps-btn-chip")
+        fill_btn.set_sensitive(self.client is not None)
+        fill_btn.connect("clicked", lambda _b: self._on_fill_all_keys())
+        cactions.append(fill_btn)
+        cspacer = Gtk.Box()
+        cspacer.set_hexpand(True)
+        cactions.append(cspacer)
+        apply_keys_btn = Gtk.Button(label="Apply Selected Keys")
+        apply_keys_btn.add_css_class("ps-btn-primary")
+        apply_keys_btn.set_sensitive(self.client is not None)
+        apply_keys_btn.connect("clicked", lambda _b: self._on_apply_custom_keys())
+        cactions.append(apply_keys_btn)
+        cust_view.append(cactions)
+        self.kb_cat_stack.add_named(cust_view, "custom")
+
         box.append(mode_card)
         self._select_kb_cat("effects")
         self._update_color_sensitivity()
@@ -818,8 +895,68 @@ class LightingPage(Gtk.ScrolledWindow):
     def _effective_timeout(self) -> int:
         return 0 if self.kb_never_off_switch.get_active() else int(self.kb_timeout.get_value())
 
+    def _schedule_timeout_apply(self) -> None:
+        if self._syncing_timeout or self.client is None:
+            return
+        if self._timeout_debounce_id:
+            GLib.source_remove(self._timeout_debounce_id)
+            self._timeout_debounce_id = 0
+        self._timeout_debounce_id = GLib.timeout_add(250, self._apply_timeout_now)
+
+    def _apply_timeout_now(self) -> bool:
+        self._timeout_debounce_id = 0
+        if self.client is None:
+            return False
+        timeout = self._effective_timeout()
+        label = "keyboard never off" if timeout == 0 else f"keyboard timeout {timeout}s"
+        self._run_action(label, lambda t=timeout: self.client.rgb_timeout(t))
+        return False
+
     def _on_never_off_toggled(self, sw: Gtk.Switch, _p) -> None:
         self.kb_timeout.set_sensitive(not sw.get_active())
+        self._schedule_timeout_apply()
+
+    def _on_timeout_value_changed(self, _spin: Gtk.SpinButton) -> None:
+        if not self.kb_never_off_switch.get_active():
+            self._schedule_timeout_apply()
+
+    def _on_custom_key_swatch(self, hex_color: str) -> None:
+        self.custom_key_color_entry.set_text(hex_color)
+
+    def _on_fill_all_keys(self) -> None:
+        if self.client is None:
+            return
+        color = parse_color(self.custom_key_color_entry.get_text())
+        if not color:
+            self._toast("Invalid color (use #RRGGBB)")
+            return
+        bright = _pct_to_byte(self.kb_brightness.get_value())
+        timeout = self._effective_timeout()
+        self._set_active_design(None)
+        self._run_action(
+            f"fill keyboard {color}",
+            lambda: self.client.rgb_fill(color, brightness=bright, timeout=timeout),
+        )
+
+    def _on_apply_custom_keys(self) -> None:
+        if self.client is None:
+            return
+        raw_keys = self.custom_keys_entry.get_text()
+        keys = [k.strip() for k in raw_keys.split(",") if k.strip()]
+        if not keys:
+            self._toast("Enter at least one key name (e.g. W,A,S,D)")
+            return
+        color = parse_color(self.custom_key_color_entry.get_text())
+        if not color:
+            self._toast("Invalid color (use #RRGGBB)")
+            return
+        bright = _pct_to_byte(self.kb_brightness.get_value())
+        timeout = self._effective_timeout()
+        self._set_active_design(None)
+        self._run_action(
+            f"paint {len(keys)} key(s) {color}",
+            lambda: self.client.rgb_keys(keys, color, brightness=bright, timeout=timeout),
+        )
 
     def _update_color_sensitivity(self) -> None:
         uses_color = self._selected_kb_mode.lower() not in _MULTICOLOR_EFFECTS

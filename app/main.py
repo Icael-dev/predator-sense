@@ -65,12 +65,12 @@ class PredatorSenseApp(Adw.Application):
                 window = PredatorSenseWindow(self)
                 window.present()
             else:
-                window = windows[0]
-                if window.get_visible() and window.is_active():
-                    window.set_visible(False)
-                else:
-                    window.set_visible(True)
-                    window.present()
+                # Close cleanly instead of hiding via set_visible(False):
+                # Wayland compositors (Hyprland, etc.) can lose focus/map state
+                # on repeatedly hidden GTK surfaces. Closing lets the next press
+                # spawn a fresh, responsive window every single time.
+                for window in list(windows):
+                    window.close()
             return 0
         self.activate()
         return 0

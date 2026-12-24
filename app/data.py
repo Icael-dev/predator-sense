@@ -1088,6 +1088,16 @@ def read_power_rgb_config(path: Path = POWER_RGB_CONFIG_PATH) -> dict[str, Any]:
     }
 
 
+def read_saved_timeout(path: Path = DEFAULT_PROFILE_PATH) -> int:
+    """Return saved keyboard idle timeout (0 = never off) from default profile."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        val = int(data.get("timeout", 0))
+        return max(0, min(60, val))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return 0
+
+
 def read_active_design(path: Path = DEFAULT_PROFILE_PATH) -> str | None:
     """Read last-applied per-key design name from default profile (symlink-safe)."""
     if path.is_symlink() or not path.is_file():
@@ -1876,6 +1886,7 @@ __all__ = [
     "read_loadavg",
     "read_memory_details",
     "read_power_rgb_config",
+    "read_saved_timeout",
     "save_fan_curve",
     "save_game_sync",
     "set_backlight_percent",

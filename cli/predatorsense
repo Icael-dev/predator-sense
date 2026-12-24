@@ -1831,6 +1831,43 @@ def cmd_rgb_keys(args: argparse.Namespace) -> None:
     start_keepalive(args.timeout)
 
 
+def cmd_rgb_timeout(args: argparse.Namespace) -> None:
+    """Update inactivity timeout immediately without resetting the active mode."""
+    timeout = int(args.seconds)
+    dev = find_device()
+    snap_path = PROFILES_DIR / "default.json"
+    existing: dict[str, object] = {}
+    if snap_path.exists():
+        try:
+            loaded = json.loads(snap_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing = loaded
+        except (OSError, json.JSONDecodeError):
+            existing = {}
+
+    anim_name = existing.get("animation_name")
+    design_name = existing.get("design_name")
+    save_default(
+        dev,
+        animation_name=anim_name if isinstance(anim_name, str) and anim_name else None,
+        design_name=design_name if isinstance(design_name, str) and design_name else None,
+        timeout=timeout,
+    )
+
+    if isinstance(anim_name, str) and anim_name:
+        bright = read_int_attr(dev, "brightness")
+        start_animator(
+            anim_name, bright, timeout,
+            speed=read_anim_speed(),
+            color=read_anim_color(),
+        )
+    else:
+        mode = read_text_attr(dev, "mode") or "off"
+        if mode != "off":
+            start_keepalive(timeout)
+    print("timeout: never off" if timeout == 0 else f"timeout: {timeout}s")
+
+
 # ------------------------------------------------------------------- map
 
 def cmd_map_show(args: argparse.Namespace) -> None:
@@ -3849,6 +3886,10 @@ def build_parser() -> argparse.ArgumentParser:
     ra.set_defaults(func=cmd_rgb_animate)
 
     rgb.add_parser("off", help="turn LEDs off").set_defaults(func=cmd_rgb_off)
+
+    rto = rgb.add_parser("timeout", help="update idle timeout immediately (0 = never off)")
+    rto.add_argument("seconds", type=parse_timeout, help=f"0..{TIMEOUT_MAX_S} seconds")
+    rto.set_defaults(func=cmd_rgb_timeout)
 
     # ---- low-level (stage; --apply to commit)
     def low(parser_):

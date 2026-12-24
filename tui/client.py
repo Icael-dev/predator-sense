@@ -187,6 +187,9 @@ class PredatorSenseClient:
     def rgb_off(self) -> subprocess.CompletedProcess:
         return self._run("rgb", "off")
 
+    def rgb_timeout(self, timeout: int) -> subprocess.CompletedProcess:
+        return self._run("rgb", "timeout", str(int(timeout)))
+
     def rgb_static(self, hex_color: str, *, brightness: int | None = None,
                    timeout: int = 0) -> subprocess.CompletedProcess:
         args = ["rgb", "static", hex_color, "--timeout", str(timeout)]
