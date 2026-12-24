@@ -1011,7 +1011,7 @@ class KeyboardPreview(Gtk.DrawingArea):
         gap = max(2.2, unit * 0.10)
 
         kr, kg, kb, _ = hex_to_rgba(self._kb_color)
-        base_int = 0.0 if self._kb_mode == "off" else max(0.10, self._kb_bright / 255.0)
+        base_int = 0.0 if (self._kb_mode == "off" or self._kb_bright <= 0) else (self._kb_bright / 255.0)
         mode = self._kb_mode.lower()
         is_rainbow = mode == "rainbow"
         is_breath = mode in ("breathing", "breath", "pulse")

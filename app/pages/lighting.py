@@ -1138,7 +1138,11 @@ class LightingPage(Gtk.ScrolledWindow):
             pass
 
     def _on_kb_brightness_changed(self, scale: Gtk.Scale) -> None:
-        self._sync_preview()
+        val = _pct_to_byte(scale.get_value())
+        # Only update brightness on the previews so dragging the slider never
+        # clobbers the active live mode/color/per-key frame with stale picker state.
+        self.kb_preview.set_state(kb_bright=val)
+        self.uni_kb_preview.set_state(kb_bright=val)
         if self._syncing_kb_bright or self.client is None or self._destroyed:
             return
         if self._kb_bright_debounce_id:
