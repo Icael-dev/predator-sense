@@ -220,6 +220,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self._timeout_debounce_id = 0
         self._kb_bright_debounce_id = 0
         self._lb_bright_debounce_id = 0
+        self._lb_speed_debounce_id = 0
         self._destroyed = False
         self._keymap = read_keymap()
         self._preview_follow_live = True
@@ -845,7 +846,7 @@ class LightingPage(Gtk.ScrolledWindow):
             self.lb_speed.set_value(max(1, min(10, int(cur_lb.get("speed", 5)))))
         except (TypeError, ValueError):
             self.lb_speed.set_value(5)
-        self.lb_speed.connect("value-changed", lambda _s: self._sync_preview())
+        self.lb_speed.connect("value-changed", self._on_lb_speed_changed)
 
         sliders_grid = Gtk.Grid(column_spacing=20, row_spacing=10)
         sliders_grid.set_column_homogeneous(True)
@@ -950,7 +951,12 @@ class LightingPage(Gtk.ScrolledWindow):
     # -------------------------------------------------------------- Handlers
     def _on_destroy(self, _w) -> None:
         self._destroyed = True
-        for attr in ("_timeout_debounce_id", "_kb_bright_debounce_id", "_lb_bright_debounce_id"):
+        for attr in (
+            "_timeout_debounce_id",
+            "_kb_bright_debounce_id",
+            "_lb_bright_debounce_id",
+            "_lb_speed_debounce_id",
+        ):
             tid = getattr(self, attr, 0)
             if tid:
                 GLib.source_remove(tid)
@@ -1217,6 +1223,28 @@ class LightingPage(Gtk.ScrolledWindow):
             pass
         return False
 
+    def _on_lb_speed_changed(self, _scale: Gtk.Scale) -> None:
+        self._sync_preview()
+        if self.client is None or not self.client.lightbar_present() or self._destroyed:
+            return
+        if self._lb_speed_debounce_id:
+            GLib.source_remove(self._lb_speed_debounce_id)
+            self._lb_speed_debounce_id = 0
+        self._lb_speed_debounce_id = GLib.timeout_add(120, self._apply_lb_speed_now)
+
+    def _apply_lb_speed_now(self) -> bool:
+        self._lb_speed_debounce_id = 0
+        if self._destroyed or self.client is None or not self.client.lightbar_present():
+            return False
+        val = max(1, min(10, int(round(self.lb_speed.get_value()))))
+        lb_dir = self.client.LIGHTBAR_DIR
+        try:
+            (lb_dir / "speed").write_text(str(val))
+            (lb_dir / "apply").write_text("1")
+        except OSError:
+            pass
+        return False
+
     def _read_live_frame(self) -> bytes | None:
         if self.client is None:
             return None
@@ -1328,12 +1356,13 @@ class LightingPage(Gtk.ScrolledWindow):
             if color is None:
                 self._notify("Enter a valid hex color like #00b0c8")
                 return
+            color = self._hw_color(color)
         self._set_active_scene(None)
         self._run_action(
             "lightbar lighting",
-            lambda: self.client.set_lightbar(
+            lambda c=color: self.client.set_lightbar(
                 mode=mode,
-                hex_color=color,
+                hex_color=c,
                 brightness=_pct_to_byte(self.lb_brightness.get_value()),
                 speed=int(self.lb_speed.get_value()),
             ),
