@@ -176,7 +176,8 @@ class SystemInfoPage(Gtk.ScrolledWindow):
 
     def update_snapshot(self, snap: dict[str, Any]) -> None:
         self._last_snap = snap or {}
-        self._rebuild_identity()
+        # Refresh both identity and feature matrix (GPU / fan counts come from snap).
+        self._rebuild()
 
     def update_report(
         self,
@@ -207,27 +208,44 @@ class SystemInfoPage(Gtk.ScrolledWindow):
 
         snap = self._last_snap
         if snap:
-            sys_info = snap.get("system") or {}
-            cpu_name = sys_info.get("cpu_model") or (snap.get("cpu") or {}).get("model") or "—"
+            cpu_detail = snap.get("cpu_detail") or {}
+            cpu_name = cpu_detail.get("model_name") or (snap.get("metrics") or {}).get("cpu", {}).get("model") or "—"
+            pcores = cpu_detail.get("physical_cores")
+            lcpus = cpu_detail.get("logical_cpus")
+            if pcores and lcpus:
+                cpu_name = f"{cpu_name} ({pcores}c/{lcpus}t)"
             self._id_labels["cpu"].set_text(str(cpu_name))
-            gpus = snap.get("gpus") or []
+            gpus = snap.get("gpus_detail") or []
             if gpus:
                 gtxt = " · ".join(
-                    f"{g.get('vendor', '?')} ({g.get('driver', '?')})" for g in gpus
+                    str(g.get("name") or f"{g.get('vendor', '?')} ({g.get('driver', '?')})")
+                    for g in gpus
                 )
             else:
                 gtxt = "—"
             self._id_labels["gpus"].set_text(gtxt)
-            mem = snap.get("memory") or {}
+            mem = snap.get("mem_detail") or {}
             if mem.get("total_bytes"):
                 tot_g = float(mem["total_bytes"]) / (1024 ** 3)
-                self._id_labels["memory"].set_text(f"{tot_g:.1f} GiB RAM")
-            storage = snap.get("storage") or []
-            if storage:
-                root_s = next((s for s in storage if s.get("mount") == "/"), storage[0])
+                swap_g = float(mem.get("swap_total_bytes") or 0) / (1024 ** 3)
+                self._id_labels["memory"].set_text(
+                    f"{tot_g:.1f} GiB RAM" + (f" · {swap_g:.1f} GiB Swap" if swap_g > 0 else "")
+                )
+            st = snap.get("storage_detail") or {}
+            mounts = st.get("mounts") or []
+            disks = st.get("disks") or []
+            if mounts:
+                root_s = next((s for s in mounts if s.get("mount") == "/"), mounts[0])
                 tot_s = float(root_s.get("total_bytes") or 0) / (1024 ** 3)
+                used_p = root_s.get("used_percent")
                 if tot_s > 0:
-                    self._id_labels["storage"].set_text(f"{tot_s:.0f} GiB ({root_s.get('mount', '/')})")
+                    self._id_labels["storage"].set_text(
+                        f"{tot_s:.0f} GiB" + (f" ({used_p:.0f}% used)" if used_p is not None else "")
+                    )
+            elif disks:
+                tot_s = float(disks[0].get("size_bytes") or 0) / (1024 ** 3)
+                if tot_s > 0:
+                    self._id_labels["storage"].set_text(f"{tot_s:.0f} GiB ({disks[0].get('model') or disks[0].get('name')})")
 
         compat = (self._last_caps.get("compatibility") or {})
         c_status = str(compat.get("status") or "").lower()
@@ -322,7 +340,7 @@ class SystemInfoPage(Gtk.ScrolledWindow):
         pp_path = Path("/sys/firmware/acpi/platform_profile")
         fan_ctrl = self._last_snap.get("fan_control") or {}
         fans = self._last_snap.get("fans") or {}
-        gpus = self._last_snap.get("gpus") or []
+        gpus = self._last_snap.get("gpus_detail") or []
         bs = self._last_btn
 
         def _rw_state(path: Path | None, writable_attr: str | None = None) -> tuple[str, str]:
@@ -340,7 +358,7 @@ class SystemInfoPage(Gtk.ScrolledWindow):
             ("Battery Telemetry", *(("RO", "cyan") if bat_dir else ("MISSING", "red")), str(bat_dir.name) if bat_dir else "No BAT*"),
             ("80% Charge Limit", *_rw_state(ps_root / "battery0" / "health_mode" if (ps_root / "battery0" / "health_mode").exists() else None), "battery0/health_mode"),
             ("Battery Calibration", *_rw_state(ps_root / "battery0" / "calibration_mode" if (ps_root / "battery0" / "calibration_mode").exists() else None), "battery0/calibration_mode"),
-            ("LCD Overdrive", *_rw_state(gm_dir / "lcd_override" if (gm_dir / "lcd_override").exists() else None), "gaming0/lcd_override"),
+            ("LCD Overdrive", *_rw_state(gm_dir / "lcd_overdrive" if (gm_dir / "lcd_overdrive").exists() else None), "gaming0/lcd_overdrive"),
             (
                 "Predator Button",
                 "RW" if bs.get("state") == "ready" else "RO" if bs.get("state") == "permission_denied" else "MISSING",
