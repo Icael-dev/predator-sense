@@ -192,6 +192,8 @@ class LightingPage(Gtk.ScrolledWindow):
         self._anim_running = False
         self._syncing_kb_bright = False
         self._timeout_debounce_id = 0
+        self._kb_bright_debounce_id = 0
+        self._lb_bright_debounce_id = 0
         self._destroyed = False
         self._keymap = read_keymap()
         self._preview_follow_live = True
@@ -806,7 +808,7 @@ class LightingPage(Gtk.ScrolledWindow):
             self.lb_brightness.set_value(_byte_to_pct(max(0, min(255, int(cur_lb.get("brightness", 180))))))
         except (TypeError, ValueError):
             self.lb_brightness.set_value(_byte_to_pct(180))
-        self.lb_brightness.connect("value-changed", lambda _s: self._sync_preview())
+        self.lb_brightness.connect("value-changed", self._on_lb_brightness_changed)
 
         self.lb_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 10, 1)
         self.lb_speed.set_draw_value(True)
@@ -920,9 +922,11 @@ class LightingPage(Gtk.ScrolledWindow):
     # -------------------------------------------------------------- Handlers
     def _on_destroy(self, _w) -> None:
         self._destroyed = True
-        if self._timeout_debounce_id:
-            GLib.source_remove(self._timeout_debounce_id)
-            self._timeout_debounce_id = 0
+        for attr in ("_timeout_debounce_id", "_kb_bright_debounce_id", "_lb_bright_debounce_id"):
+            tid = getattr(self, attr, 0)
+            if tid:
+                GLib.source_remove(tid)
+                setattr(self, attr, 0)
 
     def _effective_timeout(self) -> int:
         return 0 if self.kb_never_off_switch.get_active() else int(self.kb_timeout.get_value())
@@ -1135,14 +1139,51 @@ class LightingPage(Gtk.ScrolledWindow):
 
     def _on_kb_brightness_changed(self, scale: Gtk.Scale) -> None:
         self._sync_preview()
-        if self._syncing_kb_bright or not self._anim_running or self.client is None:
+        if self._syncing_kb_bright or self.client is None or self._destroyed:
             return
-        # Live-update sysfs brightness (0..255 from 0..100% slider) while an animation runs.
-        val = _pct_to_byte(scale.get_value())
+        if self._kb_bright_debounce_id:
+            GLib.source_remove(self._kb_bright_debounce_id)
+            self._kb_bright_debounce_id = 0
+        self._kb_bright_debounce_id = GLib.timeout_add(120, self._apply_kb_brightness_now)
+
+    def _apply_kb_brightness_now(self) -> bool:
+        self._kb_bright_debounce_id = 0
+        if self._destroyed or self.client is None:
+            return False
+        val = _pct_to_byte(self.kb_brightness.get_value())
         try:
             (self.client.dev / "brightness").write_text(str(val))
+            # For static / effect / per-key modes, commit immediately so the
+            # hardware updates live as the user drags the slider.
+            if not self._anim_running:
+                mode = (self.client.get_mode() or "").strip().lower()
+                if mode and mode != "off":
+                    (self.client.dev / "apply").write_text("1")
         except OSError:
             pass
+        return False
+
+    def _on_lb_brightness_changed(self, _scale: Gtk.Scale) -> None:
+        self._sync_preview()
+        if self.client is None or not self.client.lightbar_present() or self._destroyed:
+            return
+        if self._lb_bright_debounce_id:
+            GLib.source_remove(self._lb_bright_debounce_id)
+            self._lb_bright_debounce_id = 0
+        self._lb_bright_debounce_id = GLib.timeout_add(120, self._apply_lb_brightness_now)
+
+    def _apply_lb_brightness_now(self) -> bool:
+        self._lb_bright_debounce_id = 0
+        if self._destroyed or self.client is None or not self.client.lightbar_present():
+            return False
+        val = _pct_to_byte(self.lb_brightness.get_value())
+        lb_dir = self.client.LIGHTBAR_DIR
+        try:
+            (lb_dir / "brightness").write_text(str(val))
+            (lb_dir / "apply").write_text("1")
+        except OSError:
+            pass
+        return False
 
     def _read_live_frame(self) -> bytes | None:
         if self.client is None:
