@@ -13,7 +13,6 @@ from gi.repository import Gtk
 from app.data import POWER_LABELS, PredatorSenseClient, parse_color, read_power_rgb_config
 from app.theme import PROFILE_ACCENTS, accent_hex_for
 from app.widgets import (
-    AeroBladeFan,
     FacetedCard,
     make_card,
     make_label,
@@ -395,30 +394,6 @@ class PowerPage(Gtk.ScrolledWindow):
             )
             self.bat_flow.append(b_bat)
             self._bat_btns[choice] = b_bat
-
-    def _ensure_fan_card(self, idx: int) -> tuple[FacetedCard, AeroBladeFan, Gtk.Label, Gtk.Label]:
-        if idx not in self._fan_cards:
-            label = "CPU FAN" if idx == 1 else "GPU FAN" if idx == 2 else f"FAN {idx}"
-            card = FacetedCard(
-                f"{label} (READ-ONLY)",
-                accent=self._accent,
-                spacing=14,
-                orientation=Gtk.Orientation.HORIZONTAL,
-            )
-            fan = AeroBladeFan(size=118, accent=self._accent)
-            fan.set_valign(Gtk.Align.CENTER)
-            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            info.set_valign(Gtk.Align.CENTER)
-            info.set_hexpand(True)
-            rpm_lbl = make_label("— RPM", "ps-big-readout")
-            temp_lbl = make_label("Sensor: —", "ps-muted")
-            info.append(rpm_lbl)
-            info.append(temp_lbl)
-            card.content.append(fan)
-            card.content.append(info)
-            self.fans_row.append(card)
-            self._fan_cards[idx] = (card, fan, rpm_lbl, temp_lbl)
-        return self._fan_cards[idx]
 
     def update_snapshot(self, snap: dict[str, Any]) -> None:
         profile = snap["profile"]

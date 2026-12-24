@@ -2762,7 +2762,7 @@ def cmd_battery_info(_: argparse.Namespace) -> None:
     elif not (bat / "charge_control_end_threshold").exists():
         print()
         print("  NOTE: no charge-control sysfs found. Load the kernel half:")
-        print("    sudo modprobe predatorsense   # or `sudo make install`")
+        print("    sudo modprobe predatorsense   # or `sudo make module-install`")
         print("  Then re-run `predatorsense battery info`.")
 
 
@@ -3554,7 +3554,7 @@ def _launch_frontend(rel_path: str, extra_args: list[str], label: str) -> None:
     ]
     target = next((p for p in candidates if p.is_file()), None)
     if target is None:
-        die(f"can't find {rel_path} — install via `sudo make install` "
+        die(f"can't find {rel_path} — install the Arch package or run `sudo make module-install` "
             "or run from a source checkout")
     try:
         os.execvp(sys.executable, [sys.executable, str(target), *extra_args])

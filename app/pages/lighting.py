@@ -294,63 +294,6 @@ def _make_wheel_color_picker(
     return row, entry, wheel_ref[0]
 
 
-def _make_color_picker(
-    initial_hex: str,
-    on_change: Callable[[str], None] | None = None,
-) -> tuple[Gtk.Box, Gtk.Entry, Gtk.ColorDialogButton | None]:
-    """Return a row containing a synced native color button (GTK 4.10+) and hex Entry."""
-    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    entry = Gtk.Entry()
-    entry.set_text(initial_hex)
-    entry.set_placeholder_text("#RRGGBB")
-    entry.set_hexpand(True)
-
-    btn = None
-    syncing = {"active": False}
-
-    if hasattr(Gtk, "ColorDialogButton") and hasattr(Gtk, "ColorDialog"):
-        dialog = Gtk.ColorDialog(with_alpha=False)
-        btn = Gtk.ColorDialogButton(dialog=dialog)
-        rgba = Gdk.RGBA()
-        if rgba.parse(initial_hex):
-            btn.set_rgba(rgba)
-
-        def _on_rgba(_w, _p) -> None:
-            if syncing["active"]:
-                return
-            syncing["active"] = True
-            try:
-                hx = _rgba_to_hex(btn.get_rgba())
-                entry.set_text(hx)
-                if on_change is not None:
-                    on_change(hx)
-            finally:
-                syncing["active"] = False
-
-        btn.connect("notify::rgba", _on_rgba)
-        row.append(btn)
-
-    def _on_entry(_w) -> None:
-        if syncing["active"]:
-            return
-        norm = parse_color(entry.get_text())
-        if norm:
-            if btn is not None:
-                parsed = Gdk.RGBA()
-                if parsed.parse(norm):
-                    syncing["active"] = True
-                    try:
-                        btn.set_rgba(parsed)
-                    finally:
-                        syncing["active"] = False
-            if on_change is not None:
-                on_change(norm)
-
-    entry.connect("changed", _on_entry)
-    row.append(entry)
-    return row, entry, btn
-
-
 def _read_scene_meta(path: Any) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -1168,10 +1111,6 @@ class LightingPage(Gtk.ScrolledWindow):
             if tid:
                 GLib.source_remove(tid)
                 setattr(self, attr, 0)
-
-    def _on_stop_worker_clicked(self, _btn: Gtk.Button) -> None:
-        if self.client is not None:
-            self._run_action("stop worker", self.client.bg_stop)
 
     def _rebuild_profiles(self) -> None:
         if not hasattr(self, "profiles_box"):

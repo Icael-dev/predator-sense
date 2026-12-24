@@ -132,7 +132,7 @@ sudo make module-install SECUREBOOT=1   # Sign module for Secure Boot (sbctl or 
 After pulling new changes that only touch Python/assets (no kernel module changes):
 
 ```bash
-sudo make install
+sudo make module-install
 ```
 
 ### Uninstall
