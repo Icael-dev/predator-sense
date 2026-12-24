@@ -104,8 +104,9 @@ class FansPage(Gtk.ScrolledWindow):
             min_val=0,
             max_val=_MAX_FAN_RPM,
             unit="RPM",
-            height=220,
+            height=290,
         )
+        self.rpm_chart.set_vexpand(True)
         chart_card.append(self.rpm_chart)
         mid_grid.attach(chart_card, 0, 0, 1, 1)
 
