@@ -329,6 +329,7 @@ class PerformancePage(Gtk.Box):
             unit="KiB/s",
             height=190,
         )
+        self.disk_io_chart.set_vexpand(True)
         io_card.append(self.disk_io_chart)
         io_row.append(io_card)
 
