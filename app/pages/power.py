@@ -103,18 +103,7 @@ class PowerPage(Gtk.ScrolledWindow):
         root.append(self.modes_empty)
         root.append(self.modes_grid)
 
-        # ---- Animated AeroBlade Fan cards (focal FacetedCards)
-        root.append(make_label("COOLING FANS (READ-ONLY TACHOMETERS)", "ps-section-title"))
-        self.fans_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        self.fans_row.set_homogeneous(True)
-        self.fans_empty = make_label("No fan tachometers exposed by firmware / EC.", "ps-muted")
-        root.append(self.fans_empty)
-        root.append(self.fans_row)
-
-        # ---- CPU Energy Policy (EPP) read-only + Auto AC / Battery Policy
-        pol_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
-        pol_grid.set_column_homogeneous(True)
-
+        # ---- Auto AC / Battery Policy (full width; Cooling Fans & CPU EPP live in Fans / Performance)
         pol_card = make_card("ps-card-flat", spacing=12)
         pol_card.append(make_label("AUTO PROFILE POLICY (PLUG / UNPLUG)", "ps-section-title"))
         self.policy_label = make_label("AC → —  ·  Battery → —", "ps-muted")
@@ -128,7 +117,7 @@ class PowerPage(Gtk.ScrolledWindow):
         self.ac_flow.set_selection_mode(Gtk.SelectionMode.NONE)
         self.ac_flow.set_row_spacing(6)
         self.ac_flow.set_column_spacing(6)
-        self.ac_flow.set_max_children_per_line(3)
+        self.ac_flow.set_max_children_per_line(5)
         ac_col.append(self.ac_flow)
 
         bat_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -137,7 +126,7 @@ class PowerPage(Gtk.ScrolledWindow):
         self.bat_flow.set_selection_mode(Gtk.SelectionMode.NONE)
         self.bat_flow.set_row_spacing(6)
         self.bat_flow.set_column_spacing(6)
-        self.bat_flow.set_max_children_per_line(3)
+        self.bat_flow.set_max_children_per_line(5)
         bat_col.append(self.bat_flow)
         ab_grid.attach(ac_col, 0, 0, 1, 1)
         ab_grid.attach(bat_col, 1, 0, 1, 1)
@@ -148,24 +137,7 @@ class PowerPage(Gtk.ScrolledWindow):
         )
         self.adv_check.connect("toggled", self._on_adv_toggled)
         pol_card.append(self.adv_check)
-        pol_grid.attach(pol_card, 0, 0, 1, 1)
-
-        epp_card = make_card("ps-card-flat", spacing=10)
-        epp_card.append(make_label("CPU ENERGY POLICY (READ-ONLY)", "ps-section-title"))
-        self.epp_driver = make_label("Driver: —", "ps-kv-value")
-        self.epp_governor = make_label("Governor: —", "ps-kv-value")
-        self.epp_current = make_label("EPP: —", "ps-metric-value")
-        self.epp_avail = make_label("Available: —", "ps-muted", wrap=True)
-        epp_card.append(self.epp_current)
-        epp_card.append(self.epp_driver)
-        epp_card.append(self.epp_governor)
-        epp_card.append(self.epp_avail)
-        epp_card.append(make_label(
-            "Changing firmware mode automatically updates CPU Energy Performance Preference on intel_pstate.",
-            "ps-muted", wrap=True,
-        ))
-        pol_grid.attach(epp_card, 1, 0, 1, 1)
-        root.append(pol_grid)
+        root.append(pol_card)
 
         # ---- Competing Power Managers (with live detection pills) + WMBH Gaming Misc
         bottom_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
@@ -325,9 +297,6 @@ class PowerPage(Gtk.ScrolledWindow):
 
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color
-        for card, fan, _rpm, _tmp in self._fan_cards.values():
-            card.set_accent(hex_color)
-            fan.set_accent(hex_color)
 
     def update_power_managers(self, managers: list[dict[str, Any]]) -> None:
         while (child := self.pm_flow.get_first_child()) is not None:
@@ -456,10 +425,7 @@ class PowerPage(Gtk.ScrolledWindow):
         choices = snap["choices"]
         on_ac = snap["on_ac"]
         policy = snap["policy"]
-        fans = snap["fans"]
-        temps = snap.get("temps", {})
         gaming = snap["gaming"]
-        cpu_detail = snap.get("cpu_detail") or {}
 
         self.current_label.set_text(POWER_LABELS.get(profile, profile) if profile else "Unavailable")
         if on_ac is True:
@@ -493,29 +459,6 @@ class PowerPage(Gtk.ScrolledWindow):
             f"AC → {POWER_LABELS.get(ac_p, ac_p) if ac_p else '—'}  ·  "
             f"Battery → {POWER_LABELS.get(bat_p, bat_p) if bat_p else '—'}"
         )
-
-        # CPU EPP read-only info
-        epp = cpu_detail.get("epp")
-        self.epp_current.set_text(epp or "Unavailable")
-        self.epp_driver.set_text(f"Driver   : {cpu_detail.get('scaling_driver') or '—'}")
-        self.epp_governor.set_text(f"Governor : {cpu_detail.get('scaling_governor') or '—'}")
-        avail = cpu_detail.get("epp_available") or []
-        self.epp_avail.set_text(f"Available: {', '.join(avail)}" if avail else "Available: —")
-
-        # Fans
-        self.fans_empty.set_visible(not bool(fans))
-        for idx, rpm in sorted(fans.items()):
-            _card, fan, rpm_lbl, temp_lbl = self._ensure_fan_card(idx)
-            fan.set_rpm(float(rpm))
-            rpm_lbl.set_text(f"{int(rpm)} RPM")
-            if idx == 1:
-                t = temps.get("cpu_pkg", temps.get("cpu"))
-                temp_lbl.set_text(f"CPU Temp: {t} °C" if t is not None else "CPU Temp: —")
-            elif idx == 2:
-                t = temps.get("gpu")
-                temp_lbl.set_text(f"GPU Temp: {t} °C" if t is not None else "GPU Temp: —")
-            else:
-                temp_lbl.set_text("EC tachometer speed")
 
         # Gaming misc
         any_misc = any(attr in gaming for attr in self.misc_rows)
