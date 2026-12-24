@@ -1207,6 +1207,29 @@ def _restore_static_default(dev: Path) -> None:
         pass
 
 
+def _step_brightness_perceptual(cur_byte: int, delta: int,
+                                step_pct: float = 5.0,
+                                gamma: float = 1.7) -> int:
+    """Step hardware brightness (0..255) by perceptual percentage increments.
+
+    Matches the GUI's gamma 1.7 curve so Fn brightness keys step smoothly
+    across ~20 even levels instead of jumping in coarse linear chunks.
+    """
+    cur = max(0, min(255, int(cur_byte)))
+    if not delta:
+        return cur
+    pct = 0.0 if cur <= 0 else (100.0 if cur >= 255 else ((cur / 255.0) ** (1.0 / gamma)) * 100.0)
+    new_pct = max(0.0, min(100.0, pct + float(delta) * float(step_pct)))
+    if new_pct <= 0.0:
+        return 0
+    if new_pct >= 100.0:
+        return 255
+    nxt = max(1, min(255, int(round(((new_pct / 100.0) ** gamma) * 255.0))))
+    if nxt == cur:
+        nxt = max(0, min(255, cur + (1 if delta > 0 else -1)))
+    return nxt
+
+
 def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
                     speed: float | None = None, color: str | None = None) -> None:
     """Render the animation in a background loop.
@@ -1233,9 +1256,9 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
     # Brightness the per-frame apply sends. The MCU ignores its own Fn
     # brightness keys in per-key mode, so we implement them: cur_bright
     # starts from the requested value (or the live sysfs value) and the
-    # event loop below nudges it on KBDILLUMUP/DOWN. BRIGHT_STEP gives ~8
-    # levels across 0..255.
-    BRIGHT_STEP = 32
+    # event loop below nudges it on KBDILLUMUP/DOWN in 5% perceptual steps
+    # (~20 smooth levels across 0..255, matching the GUI gamma 1.7 curve).
+    BRIGHT_STEP_PCT = 5.0
     if brightness is not None:
         cur_bright = brightness
     else:
@@ -1300,7 +1323,7 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
             # the next frame's apply uses it. Works whether or not a
             # timeout is set.
             if bright_delta:
-                cur_bright = max(0, min(255, cur_bright + bright_delta * BRIGHT_STEP))
+                cur_bright = _step_brightness_perceptual(cur_bright, bright_delta, BRIGHT_STEP_PCT)
                 try:
                     write_text_attr(dev, "brightness", str(cur_bright))
                 except SystemExit as e:
