@@ -180,7 +180,13 @@ def _make_wheel_color_picker(
         start_hex = parse_color(entry.get_text()) or initial_hex
         root_win = chip_btn.get_root()
         dlg = Gtk.Window(title="Choose Color", modal=True, resizable=False)
-        dlg.add_css_class("ps-page")
+        dlg_css = Gtk.CssProvider()
+        dlg_css.load_from_data(
+            b"window.ps-color-dlg { background-color: #14161b; background-image: none; "
+            b"border: 1px solid rgba(255, 255, 255, 0.16); }"
+        )
+        dlg.add_css_class("ps-color-dlg")
+        dlg.get_style_context().add_provider(dlg_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         if isinstance(root_win, Gtk.Window):
             dlg.set_transient_for(root_win)
 
