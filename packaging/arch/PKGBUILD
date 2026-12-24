@@ -1,7 +1,7 @@
 # Maintainer: Icael-dev <https://github.com/Icael-dev>
 
 pkgname=predatorsense
-pkgver=0.25.3
+pkgver=0.25.4
 pkgrel=1
 pkgdesc="Native GTK 4 control center, CLI, and DKMS kernel module for Acer Predator laptops"
 arch=('x86_64')
@@ -26,7 +26,7 @@ optdepends=(
 install='predatorsense.install'
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
 # Replace 'SKIP' with real checksum via `updpkgsums` after publishing the GitHub tag.
-sha256sums=('a2a8ee43205aebf531659fde7350ec0d60cf11395b902a6af0b5e0f64fbbc410')
+sha256sums=('e5b8af78cf91195d104727c0d456173e835c3585b98cfc4cc9a61d0cc3736e68')
 
 package() {
     local _srcdir="predator-sense-${pkgver}"

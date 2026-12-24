@@ -128,8 +128,10 @@ def _apply_swatch_css(widget: Gtk.Widget, hex_color: str) -> None:
 def _apply_chip_css(widget: Gtk.Widget, hex_color: str) -> None:
     provider = Gtk.CssProvider()
     css = (
-        f"button.ps-color-chip {{ background-color: {hex_color}; background-image: none; "
-        f"border: 1px solid rgba(255,255,255,0.28); border-radius: 3px; min-width: 44px; min-height: 28px; }}"
+        f"button.ps-color-chip, button.ps-color-chip:hover, button.ps-color-chip:active {{ "
+        f"background-color: {hex_color}; background-image: none; box-shadow: none; "
+        f"border: 1px solid rgba(255,255,255,0.32); border-radius: 4px; "
+        f"padding: 0; min-width: 48px; min-height: 30px; }}"
     )
     provider.load_from_data(css.encode("utf-8"))
     widget.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -141,8 +143,8 @@ def _make_wheel_color_picker(
     on_commit: Callable[[str], None] | None = None,
     wheel_size: int = 196,
 ) -> tuple[Gtk.Box, Gtk.Entry, ColorWheel]:
-    """Compact [color button] [#RRGGBB entry] row; clicking the button opens a
-    popover containing the interactive Venator-style HSV ColorWheel."""
+    """Compact [solid color square] [#RRGGBB entry] row; clicking the square
+    opens a popover containing the interactive Venator-style HSV ColorWheel."""
     row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     syncing = {"active": False}
 
@@ -152,12 +154,14 @@ def _make_wheel_color_picker(
     entry.set_max_length(7)
     entry.set_hexpand(True)
 
-    chip_btn = Gtk.MenuButton()
+    chip_btn = Gtk.Button()
     chip_btn.add_css_class("ps-color-chip")
+    chip_btn.set_valign(Gtk.Align.CENTER)
     chip_btn.set_tooltip_text("Click to open the HSV color wheel")
     _apply_chip_css(chip_btn, initial_hex)
 
     pop = Gtk.Popover()
+    pop.set_parent(chip_btn)
     pop.set_has_arrow(True)
     pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     pop_box.set_margin_top(12)
@@ -200,7 +204,8 @@ def _make_wheel_color_picker(
     pop_box.append(done_btn)
 
     pop.set_child(pop_box)
-    chip_btn.set_popover(pop)
+    chip_btn.connect("clicked", lambda _b: pop.popup())
+    chip_btn.connect("destroy", lambda _w: pop.unparent())
 
     def _on_entry(_w) -> None:
         if syncing["active"]:
