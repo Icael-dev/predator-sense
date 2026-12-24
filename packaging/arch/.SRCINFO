@@ -19,6 +19,6 @@ pkgbase = predatorsense
 	optdepends = linux-zen-headers: build the kernel module for the Zen kernel
 	optdepends = nvidia-utils: live NVIDIA dGPU telemetry via nvidia-smi
 	source = predatorsense-0.26.4.tar.gz::https://github.com/Icael-dev/predator-sense/archive/refs/tags/v0.26.4.tar.gz
-	sha256sums = e792bd1cb13820d2e35158f628f84203d386b64862a79298c2669bc031ef92a2
+	sha256sums = 3de9372928ebfec5ceab4188eda9220262f20f3222d5dce574c4bdf30cb5d320
 
 pkgname = predatorsense
