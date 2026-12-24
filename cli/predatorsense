@@ -1835,7 +1835,7 @@ def cmd_rgb_timeout(args: argparse.Namespace) -> None:
     """Update inactivity timeout immediately without resetting the active mode."""
     timeout = int(args.seconds)
     dev = find_device()
-    snap_path = PROFILES_DIR / "default.json"
+    snap_path = PROFILE_DIR / f"{DEFAULT_PROFILE_NAME}.json"
     existing: dict[str, object] = {}
     if snap_path.exists():
         try:
@@ -1847,24 +1847,38 @@ def cmd_rgb_timeout(args: argparse.Namespace) -> None:
 
     anim_name = existing.get("animation_name")
     design_name = existing.get("design_name")
-    save_default(
-        dev,
-        animation_name=anim_name if isinstance(anim_name, str) and anim_name else None,
-        design_name=design_name if isinstance(design_name, str) and design_name else None,
-        timeout=timeout,
-    )
+    cur_mode = read_text_attr(dev, "mode") or "off"
+
+    # If the keyboard is currently asleep (mode == "off") and we have a saved
+    # non-off profile, preserve its lighting fields instead of overwriting
+    # default.json with mode="off".
+    if cur_mode == "off" and (existing.get("mode") not in (None, "", "off") or anim_name):
+        existing["timeout"] = timeout
+        _atomic_write_text(snap_path, json.dumps(existing, indent=2, sort_keys=True))
+    else:
+        save_default(
+            dev,
+            animation_name=anim_name if isinstance(anim_name, str) and anim_name else None,
+            design_name=design_name if isinstance(design_name, str) and design_name else None,
+            timeout=timeout,
+        )
 
     if isinstance(anim_name, str) and anim_name:
-        bright = read_int_attr(dev, "brightness")
+        bright_raw = existing.get("brightness") if cur_mode == "off" else None
+        try:
+            bright = int(bright_raw) if bright_raw is not None else read_int_attr(dev, "brightness")
+        except (TypeError, ValueError):
+            bright = read_int_attr(dev, "brightness")
         start_animator(
             anim_name, bright, timeout,
             speed=read_anim_speed(),
             color=read_anim_color(),
         )
-    else:
-        mode = read_text_attr(dev, "mode") or "off"
-        if mode != "off":
-            start_keepalive(timeout)
+    elif cur_mode != "off":
+        start_keepalive(timeout)
+    elif timeout == 0 and existing.get("mode") not in (None, "", "off"):
+        _restore_static_default(dev)
+        start_keepalive(0)
     print("timeout: never off" if timeout == 0 else f"timeout: {timeout}s")
 
 

@@ -312,6 +312,50 @@ class CliCommandTests(unittest.TestCase):
             p.write_text(sample)
             self.assertEqual(cli._kb_illum_event_paths(p), ["/dev/input/event13"])
 
+    def test_cmd_rgb_timeout_never_off_uses_profile_dir_and_starts_keepalive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prof_dir = Path(tmp)
+            dev = prof_dir / "keyboard0"
+            dev.mkdir()
+            (dev / "mode").write_text("static\n")
+            (dev / "color").write_text("00ff88\n")
+            (dev / "brightness").write_text("200\n")
+            (dev / "effect_id").write_text("1\n")
+            args = mock.Mock(seconds=0)
+            with mock.patch.object(cli, "PROFILE_DIR", prof_dir), \
+                 mock.patch.object(cli, "find_device", return_value=dev), \
+                 mock.patch.object(cli, "start_keepalive") as m_ka:
+                cli.cmd_rgb_timeout(args)
+            m_ka.assert_called_once_with(0)
+            saved = json.loads((prof_dir / "default.json").read_text())
+            self.assertEqual(saved["timeout"], 0)
+            self.assertEqual(saved["mode"], "static")
+
+    def test_cmd_rgb_timeout_never_off_wakes_asleep_keyboard_without_clobbering_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prof_dir = Path(tmp)
+            dev = prof_dir / "keyboard0"
+            dev.mkdir()
+            (dev / "mode").write_text("off\n")
+            (dev / "brightness").write_text("200\n")
+            (prof_dir / "default.json").write_text(json.dumps({
+                "mode": "static",
+                "color": "00ff88",
+                "brightness": "200",
+                "timeout": 15,
+            }))
+            args = mock.Mock(seconds=0)
+            with mock.patch.object(cli, "PROFILE_DIR", prof_dir), \
+                 mock.patch.object(cli, "find_device", return_value=dev), \
+                 mock.patch.object(cli, "_restore_static_default") as m_restore, \
+                 mock.patch.object(cli, "start_keepalive") as m_ka:
+                cli.cmd_rgb_timeout(args)
+            m_restore.assert_called_once_with(dev)
+            m_ka.assert_called_once_with(0)
+            saved = json.loads((prof_dir / "default.json").read_text())
+            self.assertEqual(saved["timeout"], 0)
+            self.assertEqual(saved["mode"], "static")
+
 
 if __name__ == "__main__":
     unittest.main()
