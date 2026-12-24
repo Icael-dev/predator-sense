@@ -26,7 +26,7 @@ optdepends=(
 install='predatorsense.install'
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
 # Replace 'SKIP' with real checksum via `updpkgsums` after publishing the GitHub tag.
-sha256sums=('d904a28722144d7e0f48ac63e206f9972580c4b364a53e9951c6f17af9f5db06')
+sha256sums=('320bb03dfa4b951df1d4897f199014e762716bcfe9a8d6a34011cb88d9d0b498')
 
 package() {
     local _srcdir="predator-sense-${pkgver}"

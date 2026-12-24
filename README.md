@@ -32,7 +32,8 @@ It is an independent community project developed and maintained by **@Icael-dev*
 
 | Per-Key Animations | Rear Lightbar |
 | --- | --- |
-| ![Per-Key Animations](docs/screenshots/lighting-animations.png) | ![Rear Lightbar](docs/screenshots/lighting-lightbar.png) |
+| ![Per-Key Animations](docs/screenshots/lighting-animations.png) | ![Custom Keys](docs/screenshots/lighting-custom-keys.png) |
+| ![HSV Color Wheel](docs/screenshots/lighting-colorwheel.png) | ![Rear Lightbar](docs/screenshots/lighting-lightbar.png) |
 
 ![Unified Scenes](docs/screenshots/lighting-unified.png)
 
@@ -56,7 +57,9 @@ It is an independent community project developed and maintained by **@Icael-dev*
 
 | Game Sync | Health & Diagnostics |
 | --- | --- |
-| ![Game Sync](docs/screenshots/gamesync.png) | ![Diagnostics](docs/screenshots/diagnostics.png) |
+| ![Game Sync](docs/screenshots/gamesync.png) | ![System Info](docs/screenshots/system-info.png) |
+
+![Diagnostics](docs/screenshots/diagnostics.png)
 
 ---
 
