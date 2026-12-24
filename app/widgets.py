@@ -1926,3 +1926,170 @@ class CpuCoreBars(Gtk.DrawingArea):
                 ext = cr.text_extents(lbl)
                 cr.move_to(x + bar_w / 2.0 - ext.width / 2.0 - ext.x_bearing, pad_t + h + 13.0)
                 cr.show_text(lbl)
+
+
+class ColorWheel(Gtk.DrawingArea):
+    """Interactive Venator-style HSV color wheel with draggable crosshair dot.
+
+    Outer ring is full-saturation hue (S=1.0, V=1.0), smoothly fading to white
+    at the center. Emits `on_change(hex_color)` while dragging and optional
+    `on_commit(hex_color)` on pointer release.
+    """
+
+    def __init__(
+        self,
+        initial_hex: str = "#00b0c8",
+        size: int = 148,
+        on_change: Callable[[str], None] | None = None,
+        on_commit: Callable[[str], None] | None = None,
+    ):
+        super().__init__()
+        self._size = int(size)
+        self._on_change = on_change
+        self._on_commit = on_commit
+        self._hue = 0.52
+        self._sat = 1.0
+        self._drag_origin: tuple[float, float] = (0.0, 0.0)
+        self._surface: cairo.ImageSurface | None = None
+        self._surface_dim = 0
+
+        self.set_content_width(self._size)
+        self.set_content_height(self._size)
+        self.set_halign(Gtk.Align.CENTER)
+        self.set_valign(Gtk.Align.CENTER)
+        self.set_hexpand(False)
+        self.set_vexpand(False)
+        self.set_cursor_from_name("crosshair")
+        self.set_draw_func(self._draw)
+        self.set_hex(initial_hex)
+
+        drag = Gtk.GestureDrag()
+        drag.connect("drag-begin", self._on_drag_begin)
+        drag.connect("drag-update", self._on_drag_update)
+        drag.connect("drag-end", self._on_drag_end)
+        self.add_controller(drag)
+
+    def _current_hex(self) -> str:
+        import colorsys
+
+        r, g, b = colorsys.hsv_to_rgb(self._hue, self._sat, 1.0)
+        return (
+            f"#{int(round(r * 255)):02x}"
+            f"{int(round(g * 255)):02x}"
+            f"{int(round(b * 255)):02x}"
+        )
+
+    def set_hex(self, hex_color: str) -> None:
+        import colorsys
+
+        r, g, b, _ = hex_to_rgba(hex_color)
+        h, s, _v = colorsys.rgb_to_hsv(r, g, b)
+        self._hue = h
+        self._sat = max(0.0, min(1.0, s))
+        self.queue_draw()
+
+    def _pick_at(self, x: float, y: float, *, commit: bool = False) -> None:
+        w = max(1.0, float(self.get_width() or self._size))
+        h = max(1.0, float(self.get_height() or self._size))
+        cx, cy = w * 0.5, h * 0.5
+        radius = max(1.0, min(cx, cy) - 8.0)
+        dx = x - cx
+        dy = y - cy
+        dist = math.hypot(dx, dy)
+        self._sat = max(0.0, min(1.0, dist / radius))
+        angle = math.atan2(dy, dx)
+        if angle < 0:
+            angle += 2.0 * math.pi
+        self._hue = angle / (2.0 * math.pi)
+        self.queue_draw()
+        hx = self._current_hex()
+        if self._on_change is not None:
+            self._on_change(hx)
+        if commit and self._on_commit is not None:
+            self._on_commit(hx)
+
+    def _on_drag_begin(self, _g, start_x: float, start_y: float) -> None:
+        self._drag_origin = (start_x, start_y)
+        self._pick_at(start_x, start_y, commit=False)
+
+    def _on_drag_update(self, _g, offset_x: float, offset_y: float) -> None:
+        self._pick_at(self._drag_origin[0] + offset_x, self._drag_origin[1] + offset_y, commit=False)
+
+    def _on_drag_end(self, _g, offset_x: float, offset_y: float) -> None:
+        self._pick_at(self._drag_origin[0] + offset_x, self._drag_origin[1] + offset_y, commit=True)
+
+    def _ensure_surface(self, dim: int) -> cairo.ImageSurface:
+        if self._surface is not None and self._surface_dim == dim:
+            return self._surface
+        import colorsys
+
+        buf = bytearray(dim * dim * 4)
+        cx = cy = dim * 0.5
+        radius = max(1.0, dim * 0.5 - 8.0)
+        r_outer = radius + 1.2
+        two_pi = 2.0 * math.pi
+        for py in range(dim):
+            dy = py + 0.5 - cy
+            row_off = py * dim * 4
+            for px in range(dim):
+                dx = px + 0.5 - cx
+                dist = math.hypot(dx, dy)
+                if dist > r_outer:
+                    continue
+                alpha = 1.0 if dist <= radius else max(0.0, 1.0 - (dist - radius) / 1.2)
+                sat = min(1.0, dist / radius)
+                angle = math.atan2(dy, dx)
+                if angle < 0:
+                    angle += two_pi
+                rf, gf, bf = colorsys.hsv_to_rgb(angle / two_pi, sat, 1.0)
+                a = int(round(alpha * 255.0))
+                off = row_off + px * 4
+                # CAIRO_FORMAT_ARGB32 is premultiplied BGRA on little-endian
+                buf[off + 0] = int(round(bf * a))
+                buf[off + 1] = int(round(gf * a))
+                buf[off + 2] = int(round(rf * a))
+                buf[off + 3] = a
+        self._surface = cairo.ImageSurface.create_for_data(buf, cairo.FORMAT_ARGB32, dim, dim, dim * 4)
+        self._surface_dim = dim
+        return self._surface
+
+    def _draw(self, _area, cr, width: int, height: int) -> None:
+        dim = max(32, min(width, height))
+        ox = (width - dim) * 0.5
+        oy = (height - dim) * 0.5
+        cx = width * 0.5
+        cy = height * 0.5
+        radius = max(1.0, dim * 0.5 - 8.0)
+
+        # Subtle dark bezel ring
+        cr.arc(cx, cy, radius + 3.0, 0, 2.0 * math.pi)
+        cr.set_source_rgba(0.08, 0.10, 0.14, 0.92)
+        cr.fill()
+        cr.arc(cx, cy, radius + 3.0, 0, 2.0 * math.pi)
+        cr.set_line_width(1.2)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
+        cr.stroke()
+
+        # Cached HSV color wheel image
+        surf = self._ensure_surface(dim)
+        cr.set_source_surface(surf, ox, oy)
+        cr.paint()
+
+        # Selected crosshair dot
+        angle = self._hue * 2.0 * math.pi
+        px = cx + math.cos(angle) * (self._sat * radius)
+        py = cy + math.sin(angle) * (self._sat * radius)
+        r, g, b, _ = hex_to_rgba(self._current_hex())
+
+        cr.arc(px, py, 8.0, 0, 2.0 * math.pi)
+        cr.set_line_width(2.4)
+        cr.set_source_rgba(0.05, 0.06, 0.09, 0.92)
+        cr.stroke()
+
+        cr.arc(px, py, 6.2, 0, 2.0 * math.pi)
+        cr.set_source_rgba(r, g, b, 1.0)
+        cr.fill_preserve()
+        cr.set_line_width(2.0)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.96)
+        cr.stroke()
+
