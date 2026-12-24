@@ -34,6 +34,7 @@ from app.pages.dashboard import DashboardPage
 from app.pages.diagnostics import DiagnosticsPage
 from app.pages.fans import FansPage
 from app.pages.gamesync import GameSyncPage
+from app.pages.info import SystemInfoPage
 from app.pages.lighting import LightingPage
 from app.pages.performance import PerformancePage
 from app.pages.power import PowerPage
@@ -53,6 +54,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
         ("gamesync",    "Game Sync",   "applications-games-symbolic"),
     )),
     ("SYSTEM", (
+        ("info",        "System Info", "computer-symbolic"),
         ("diagnostics", "Diagnostics", "dialog-information-symbolic"),
     )),
 )
@@ -126,6 +128,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
             self.page_fans,
             self.page_battery,
             self.page_gamesync,
+            self.page_info,
             self.page_diagnostics,
         ):
             page.set_accent(hex_color)
@@ -271,6 +274,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         )
         self.page_battery = BatteryPage(self.client, self._run_action, self)
         self.page_gamesync = GameSyncPage(self.client, self._run_action)
+        self.page_info = SystemInfoPage(self._poll_diagnostics)
         self.page_diagnostics = DiagnosticsPage(self._poll_diagnostics)
 
         self.stack.add_named(self.page_dashboard, "dashboard")
@@ -280,6 +284,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.page_fans, "fans")
         self.stack.add_named(self.page_battery, "battery")
         self.stack.add_named(self.page_gamesync, "gamesync")
+        self.stack.add_named(self.page_info, "info")
         self.stack.add_named(self.page_diagnostics, "diagnostics")
 
         self.main_panel.content.append(self.stack)
@@ -302,12 +307,12 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         title = next((t for k, t, _ in NAV_ITEMS if k == key), key.title())
         self.top_banner.set_page_title(title)
         self.set_title(f"PredatorSense — {title}")
-        if key == "diagnostics":
+        if key in ("info", "diagnostics"):
             self._poll_diagnostics()
 
     def _on_refresh_clicked(self, _btn) -> None:
         self._poll_telemetry()
-        if self.stack.get_visible_child_name() == "diagnostics":
+        if self.stack.get_visible_child_name() in ("info", "diagnostics"):
             self._poll_diagnostics()
 
     def _toast(self, message: str) -> None:
@@ -405,6 +410,7 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.page_fans.update_snapshot(snap)
         self.page_gamesync.update_snapshot(snap)
         self.page_battery.update_snapshot(snap)
+        self.page_info.update_snapshot(snap)
         return False
 
     def _poll_diagnostics(self) -> bool:
@@ -440,5 +446,6 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         if self._destroyed:
             return False
         self.page_power.update_power_managers(power_mgrs)
+        self.page_info.update_report(doctor, caps, btn_status)
         self.page_diagnostics.update_report(doctor, report_text, caps, bg_log, power_mgrs, btn_status, err)
         return False
