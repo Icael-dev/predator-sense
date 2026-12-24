@@ -645,32 +645,40 @@ class LightingPage(Gtk.ScrolledWindow):
         keys_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         keys_col.append(make_label("KEY SELECTION", "ps-kv-label"))
         self.custom_keys_entry = Gtk.Entry()
-        self.custom_keys_entry.set_placeholder_text("e.g. W,A,S,D or Esc,Space,Enter")
-        self.custom_keys_entry.set_text("W,A,S,D")
+        self.custom_keys_entry.set_placeholder_text("e.g. Predator,Power or W,A,S,D")
+        self.custom_keys_entry.set_text("Predator,Power")
         keys_col.append(self.custom_keys_entry)
 
         presets = Gtk.FlowBox()
         presets.set_selection_mode(Gtk.SelectionMode.NONE)
         presets.set_row_spacing(6)
         presets.set_column_spacing(6)
-        presets.set_max_children_per_line(6)
+        presets.set_max_children_per_line(5)
+        self._custom_preset_btns: list[tuple[str, Gtk.Button]] = []
         for plabel, pkeys in (
+            ("Predator + Power", "Predator,Power"),
+            ("Predator", "Predator"),
+            ("Power", "Power"),
             ("WASD", "W,A,S,D"),
             ("Arrows", "Up,Down,Left,Right"),
             ("F-Row", "F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12"),
             ("Numbers", "1,2,3,4,5,6,7,8,9,0"),
-            ("Modifiers", "Ctrl,Shift,Alt,Win,Tab,Caps"),
-            ("Space/Enter", "Space,Enter,Bksp,Esc"),
+            ("Modifiers", "Ctrl,LShift,LAlt,Windows,Tab,CapsLock"),
+            ("Space/Enter", "Space,Return,Backspace,Esc"),
+            ("Media", "PlayPause,Backward,Forward"),
         ):
             pbtn = Gtk.Button(label=plabel)
             pbtn.add_css_class("ps-btn-chip")
-            pbtn.connect("clicked", lambda _b, k=pkeys: self.custom_keys_entry.set_text(k))
+            pbtn.connect("clicked", lambda _b, k=pkeys: self._select_custom_preset(k))
             presets.append(pbtn)
+            self._custom_preset_btns.append((pkeys, pbtn))
+        self.custom_keys_entry.connect("changed", lambda _e: self._sync_custom_preset_btns())
+        self._sync_custom_preset_btns()
         keys_col.append(presets)
         cgrid.attach(keys_col, 0, 0, 1, 1)
 
         ccol_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        ccol_box.append(make_label("KEY COLOR", "ps-kv-label"))
+        ccol_box.append(make_label("KEY COLOR (CLICK SWATCH TO APPLY)", "ps-kv-label"))
         ccol_box.append(self._make_swatch_bar(self._on_custom_key_swatch))
         cust_color_row, self.custom_key_color_entry, _ = _make_color_picker("#00e5ff")
         ccol_box.append(cust_color_row)
@@ -929,8 +937,20 @@ class LightingPage(Gtk.ScrolledWindow):
         if not self.kb_never_off_switch.get_active():
             self._schedule_timeout_apply()
 
+    def _select_custom_preset(self, keys_csv: str) -> None:
+        self.custom_keys_entry.set_text(keys_csv)
+        self._sync_custom_preset_btns()
+
+    def _sync_custom_preset_btns(self) -> None:
+        cur = ",".join(k.strip().lower() for k in self.custom_keys_entry.get_text().split(",") if k.strip())
+        for pkeys, btn in getattr(self, "_custom_preset_btns", ()):
+            norm = ",".join(k.strip().lower() for k in pkeys.split(",") if k.strip())
+            (btn.add_css_class if cur == norm else btn.remove_css_class)("active")
+
     def _on_custom_key_swatch(self, hex_color: str) -> None:
         self.custom_key_color_entry.set_text(hex_color)
+        if self.client is not None:
+            self._on_apply_custom_keys()
 
     def _on_fill_all_keys(self) -> None:
         if self.client is None:
