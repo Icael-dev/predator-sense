@@ -90,7 +90,10 @@ class FansPage(Gtk.ScrolledWindow):
         root.append(self.fans_empty)
         root.append(self.fans_row)
 
-        # ---- Dual-curve live RPM chart
+        # ---- Dual-curve live RPM chart + Fan Speed Mode side by side
+        mid_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
+        mid_grid.set_column_homogeneous(True)
+
         chart_card = make_card("ps-card-flat", spacing=6)
         self.rpm_chart = SparkChart(
             "AeroBlade Fan Speeds",
@@ -104,7 +107,7 @@ class FansPage(Gtk.ScrolledWindow):
             height=220,
         )
         chart_card.append(self.rpm_chart)
-        root.append(chart_card)
+        mid_grid.attach(chart_card, 0, 0, 1, 1)
 
         # ---- Manual fan control (honestly gated on real hwmon PWM / linuwu-sense)
         ctrl_card = make_card("ps-card-flat", spacing=12)
@@ -182,7 +185,8 @@ class FansPage(Gtk.ScrolledWindow):
         apply_row.append(apply_spacer)
         apply_row.append(self.btn_fan_apply)
         ctrl_card.append(apply_row)
-        root.append(ctrl_card)
+        mid_grid.attach(ctrl_card, 1, 0, 1, 1)
+        root.append(mid_grid)
 
         # ---- Custom temperature → fan % curve (uses real WMBH manual control)
         curve_card = make_card("ps-card-flat", spacing=12)
