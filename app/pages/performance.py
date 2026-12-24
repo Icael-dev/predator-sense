@@ -73,6 +73,11 @@ class PerformancePage(Gtk.Box):
         self._disk_w_hist: deque[float] = deque(maxlen=60)
         self._ext_disk_r_hist: deque[float] = deque(maxlen=60)
         self._ext_disk_w_hist: deque[float] = deque(maxlen=60)
+        self._per_ext_r_hist: dict[str, deque[float]] = {}
+        self._per_ext_w_hist: dict[str, deque[float]] = {}
+        self._selected_ext_disk: str | None = None
+        self._ext_disk_names: list[str] = []
+        self._ext_filter_btns: dict[str | None, Gtk.Button] = {}
         self._temp_hist: deque[float] = deque(maxlen=60)
 
         # ---- Horizontal top selector bar (gives full width to charts & grids)
@@ -328,6 +333,8 @@ class PerformancePage(Gtk.Box):
         io_row.append(io_card)
 
         self.ext_io_card = make_card("ps-card-flat", spacing=6)
+        self.ext_filter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.ext_io_card.append(self.ext_filter_row)
         self.ext_disk_io_chart = SparkChart(
             "External / USB Disk I/O",
             accent="#fb923c",
@@ -470,6 +477,47 @@ class PerformancePage(Gtk.Box):
             if m.get("removable"):
                 sub = f"USB · {format_bytes(m['used_bytes'])}"
             gauge.set_value(float(m["used_percent"]), sub)
+
+    def _select_ext_disk(self, name: str | None) -> None:
+        self._selected_ext_disk = name
+        for key, btn in self._ext_filter_btns.items():
+            (btn.add_css_class if key == name else btn.remove_css_class)("active")
+        self._update_ext_disk_chart()
+
+    def _sync_ext_filter_btns(self, ext_names: list[str]) -> None:
+        if ext_names == self._ext_disk_names:
+            return
+        self._ext_disk_names = list(ext_names)
+        self._ext_filter_btns.clear()
+        _clear_box(self.ext_filter_row)
+        if not ext_names:
+            return
+        lbl = make_label("USB", "ps-kv-label")
+        lbl.set_hexpand(True)
+        self.ext_filter_row.append(lbl)
+        choices: list[tuple[str | None, str]] = [(None, "All USB")] + [(n, n) for n in ext_names]
+        for key, text in choices:
+            b = Gtk.Button(label=text)
+            b.add_css_class("ps-btn-chip")
+            if key == self._selected_ext_disk:
+                b.add_css_class("active")
+            b.connect("clicked", lambda _btn, k=key: self._select_ext_disk(k))
+            self.ext_filter_row.append(b)
+            self._ext_filter_btns[key] = b
+
+    def _update_ext_disk_chart(self) -> None:
+        if not self._ext_disk_names:
+            return
+        if self._selected_ext_disk and self._selected_ext_disk in self._ext_disk_names:
+            name = self._selected_ext_disk
+            self.ext_disk_io_chart.title = f"External / USB Disk I/O ({name})"
+            rh = self._per_ext_r_hist.get(name, deque(maxlen=60))
+            wh = self._per_ext_w_hist.get(name, deque(maxlen=60))
+            self.ext_disk_io_chart.set_data(rh, secondary=wh)
+        else:
+            joined = ", ".join(self._ext_disk_names)
+            self.ext_disk_io_chart.title = f"External / USB Disk I/O ({joined})"
+            self.ext_disk_io_chart.set_data(self._ext_disk_r_hist, secondary=self._ext_disk_w_hist)
 
     # -------------------------------------------------------------- Update
     def update_snapshot(
@@ -739,12 +787,31 @@ class PerformancePage(Gtk.Box):
             if has_ext_rate:
                 self._ext_disk_r_hist.append(ext_r / 1024.0)
                 self._ext_disk_w_hist.append(ext_w / 1024.0)
-            ext_names = ", ".join(d["name"] for d in ext_disks)
-            self.ext_disk_io_chart.title = f"External / USB Disk I/O ({ext_names})"
-            self.ext_disk_io_chart.set_data(self._ext_disk_r_hist, secondary=self._ext_disk_w_hist)
+            ext_names = [d["name"] for d in ext_disks]
+            live_ext = set(ext_names)
+            for d in ext_disks:
+                dn = d["name"]
+                rh = self._per_ext_r_hist.setdefault(dn, deque(maxlen=60))
+                wh = self._per_ext_w_hist.setdefault(dn, deque(maxlen=60))
+                dr, dw = d.get("read_bps"), d.get("write_bps")
+                if dr is not None and dw is not None:
+                    rh.append(float(dr) / 1024.0)
+                    wh.append(float(dw) / 1024.0)
+            for stale in list(self._per_ext_r_hist.keys()):
+                if stale not in live_ext:
+                    self._per_ext_r_hist.pop(stale, None)
+                    self._per_ext_w_hist.pop(stale, None)
+            if self._selected_ext_disk is not None and self._selected_ext_disk not in live_ext:
+                self._selected_ext_disk = None
+            self._sync_ext_filter_btns(ext_names)
+            self._update_ext_disk_chart()
         else:
             self._ext_disk_r_hist.clear()
             self._ext_disk_w_hist.clear()
+            self._per_ext_r_hist.clear()
+            self._per_ext_w_hist.clear()
+            self._selected_ext_disk = None
+            self._sync_ext_filter_btns([])
 
         _clear_box(self.disks_box)
         if not disks:
