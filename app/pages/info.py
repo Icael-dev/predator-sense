@@ -335,9 +335,9 @@ class SystemInfoPage(Gtk.ScrolledWindow):
             ("Keyboard RGB", *_rw_state(kb_dir, "apply"), str(kb_dir) if kb_dir else "No keyboard* sysfs"),
             ("Rear Lightbar", *_rw_state(lb_dir if lb_dir.exists() else None, "apply"), str(lb_dir) if lb_dir.exists() else "No lightbar0 sysfs"),
             ("Power Profiles", *_rw_state(pp_path if pp_path.exists() else None), "platform_profile (acer_wmi)"),
-            ("Fan Tachometers", ("RO", "cyan") if fans else ("MISSING", "red"), f"{len(fans)} sensor(s)" if fans else "No fan* hwmon"),
-            ("Fan PWM Control", ("RW", "green") if fan_ctrl.get("available") else ("RO", "amber"), str(fan_ctrl.get("backend") or "read-only")),
-            ("Battery Telemetry", ("RO", "cyan") if bat_dir else ("MISSING", "red"), str(bat_dir.name) if bat_dir else "No BAT*"),
+            ("Fan Tachometers", *(("RO", "cyan") if fans else ("MISSING", "red")), f"{len(fans)} sensor(s)" if fans else "No fan* hwmon"),
+            ("Fan PWM Control", *(("RW", "green") if fan_ctrl.get("available") else ("RO", "amber")), str(fan_ctrl.get("backend") or "read-only")),
+            ("Battery Telemetry", *(("RO", "cyan") if bat_dir else ("MISSING", "red")), str(bat_dir.name) if bat_dir else "No BAT*"),
             ("80% Charge Limit", *_rw_state(ps_root / "battery0" / "health_mode" if (ps_root / "battery0" / "health_mode").exists() else None), "battery0/health_mode"),
             ("Battery Calibration", *_rw_state(ps_root / "battery0" / "calibration_mode" if (ps_root / "battery0" / "calibration_mode").exists() else None), "battery0/calibration_mode"),
             ("LCD Overdrive", *_rw_state(gm_dir / "lcd_override" if (gm_dir / "lcd_override").exists() else None), "gaming0/lcd_override"),
@@ -347,7 +347,7 @@ class SystemInfoPage(Gtk.ScrolledWindow):
                 "green" if bs.get("state") == "ready" else "amber" if bs.get("state") == "permission_denied" else "red",
                 str(bs.get("device") or "04f2:0117 interface 02"),
             ),
-            ("GPU Telemetry", ("RO", "cyan") if gpus else ("MISSING", "red"), f"{len(gpus)} GPU(s)" if gpus else "No GPU detected"),
+            ("GPU Telemetry", *(("RO", "cyan") if gpus else ("MISSING", "red")), f"{len(gpus)} GPU(s)" if gpus else "No GPU detected"),
             ("Display Backlight", *_rw_state(bl_dir, "brightness"), str(bl_dir.name) if bl_dir else "No backlight sysfs"),
         ]
 
