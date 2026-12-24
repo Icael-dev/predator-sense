@@ -75,6 +75,9 @@ class PerformancePage(Gtk.Box):
         self._per_disk_w_hist: dict[str, deque[float]] = {}
         self._selected_disk: str | None = None
         self._disk_model_map: dict[str, str] = {}
+        self._disk_btns: dict[str, tuple[Gtk.Button, Gtk.Label]] = {}
+        self._disk_btn_order: list[str] = []
+        self._mem_filter: str = "both"
         self._temp_hist: deque[float] = deque(maxlen=60)
 
         # ---- Horizontal top selector bar (gives full width to charts & grids)
@@ -205,6 +208,20 @@ class PerformancePage(Gtk.Box):
         box.append(gauges_grid)
 
         card = make_card("ps-card-flat", spacing=6)
+        mem_flt_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        mem_flt_lbl = make_label("FILTER", "ps-kv-label")
+        mem_flt_lbl.set_hexpand(True)
+        mem_flt_row.append(mem_flt_lbl)
+        self._mem_filter_btns: dict[str, Gtk.Button] = {}
+        for mkey, mlabel in (("both", "RAM + Swap"), ("ram", "RAM"), ("swap", "Swap")):
+            mb = Gtk.Button(label=mlabel)
+            mb.add_css_class("ps-btn-chip")
+            if mkey == "both":
+                mb.add_css_class("active")
+            mb.connect("clicked", lambda _b, k=mkey: self._select_mem_filter(k))
+            mem_flt_row.append(mb)
+            self._mem_filter_btns[mkey] = mb
+        card.append(mem_flt_row)
         self.mem_chart = SparkChart(
             "Memory Usage",
             accent="#a78bfa",
@@ -463,10 +480,77 @@ class PerformancePage(Gtk.Box):
                 sub = f"USB · {format_bytes(m['used_bytes'])}"
             gauge.set_value(float(m["used_percent"]), sub)
 
+    def _select_mem_filter(self, key: str) -> None:
+        self._mem_filter = key
+        for k, b in self._mem_filter_btns.items():
+            (b.add_css_class if k == key else b.remove_css_class)("active")
+        self._update_mem_chart()
+
+    def _update_mem_chart(self) -> None:
+        if self._mem_filter == "ram":
+            self.mem_chart.title = "Memory Usage (RAM)"
+            self.mem_chart.primary_label = "RAM"
+            self.mem_chart.secondary_label = ""
+            self.mem_chart.set_data(self._mem_hist, secondary=None)
+        elif self._mem_filter == "swap":
+            self.mem_chart.title = "Memory Usage (Swap)"
+            self.mem_chart.primary_label = "Swap"
+            self.mem_chart.secondary_label = ""
+            self.mem_chart.accent = "#fb923c"
+            self.mem_chart.set_data(self._swap_hist, secondary=None)
+            return
+        else:
+            self.mem_chart.title = "Memory Usage"
+            self.mem_chart.primary_label = "RAM"
+            self.mem_chart.secondary_label = "Swap"
+            self.mem_chart.accent = "#a78bfa"
+            self.mem_chart.set_data(self._mem_hist, secondary=self._swap_hist)
+            return
+        self.mem_chart.accent = "#a78bfa"
+
     def _select_disk(self, name: str | None) -> None:
         self._selected_disk = name
         self._update_disk_io_chart()
         (self.all_disks_btn.add_css_class if name is None else self.all_disks_btn.remove_css_class)("active")
+        for dname, (btn, _rate_lbl) in self._disk_btns.items():
+            (btn.add_css_class if dname == name else btn.remove_css_class)("active")
+
+    def _sync_disk_buttons(self, disks: list[dict[str, Any]]) -> None:
+        names = [d["name"] for d in disks]
+        if names != self._disk_btn_order:
+            self._disk_btn_order = list(names)
+            self._disk_btns.clear()
+            _clear_box(self.disks_box)
+            if not disks:
+                self.disks_box.append(make_label("No block devices detected.", "ps-muted"))
+                return
+            for d in disks:
+                dname = d["name"]
+                row_btn = Gtk.Button()
+                row_btn.add_css_class("ps-btn-chip")
+                row_btn.set_halign(Gtk.Align.FILL)
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                lbl = make_label(f"{dname} · {d['model']}", "ps-kv-value")
+                lbl.set_hexpand(True)
+                lbl.set_xalign(0.0)
+                row.append(lbl)
+                if d.get("removable"):
+                    badge = "USB / EXT" if d.get("transport") == "usb" else "REMOVABLE"
+                    row.append(make_pill(badge, "amber"))
+                rate_lbl = make_label("", "ps-muted")
+                row.append(rate_lbl)
+                row_btn.set_child(row)
+                row_btn.connect("clicked", lambda _b, n=dname: self._select_disk(n))
+                self.disks_box.append(row_btn)
+                self._disk_btns[dname] = (row_btn, rate_lbl)
+        for d in disks:
+            dname = d["name"]
+            if dname in self._disk_btns:
+                btn, rate_lbl = self._disk_btns[dname]
+                (btn.add_css_class if dname == self._selected_disk else btn.remove_css_class)("active")
+                rate_lbl.set_text(
+                    f"R {_fmt_rate(d.get('read_bps'))}  ·  W {_fmt_rate(d.get('write_bps'))}  ·  {format_bytes(d.get('size_bytes'))}"
+                )
 
     def _update_disk_io_chart(self) -> None:
         if self._selected_disk is None:
@@ -546,7 +630,7 @@ class PerformancePage(Gtk.Box):
             self._row_subs["memory"].set_text(f"{mem_pct:.1f}%")
         else:
             self._row_subs["memory"].set_text("Unavailable")
-        self.mem_chart.set_data(self._mem_hist, secondary=self._swap_hist)
+        self._update_mem_chart()
 
         ram_sub = (
             f"{format_bytes(mem_d.get('used_bytes'))} / {format_bytes(mem_d.get('total_bytes'))}"
@@ -745,32 +829,7 @@ class PerformancePage(Gtk.Box):
         if self._selected_disk is not None and self._selected_disk not in live_names:
             self._selected_disk = None
         self._update_disk_io_chart()
-
-        _clear_box(self.disks_box)
-        if not disks:
-            self.disks_box.append(make_label("No block devices detected.", "ps-muted"))
-        for d in disks:
-            dname = d["name"]
-            row_btn = Gtk.Button()
-            row_btn.add_css_class("ps-btn-chip")
-            if dname == self._selected_disk:
-                row_btn.add_css_class("active")
-            row_btn.set_halign(Gtk.Align.FILL)
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            lbl = make_label(f"{dname} · {d['model']}", "ps-kv-value")
-            lbl.set_hexpand(True)
-            lbl.set_xalign(0.0)
-            row.append(lbl)
-            if d.get("removable"):
-                badge = "USB / EXT" if d.get("transport") == "usb" else "REMOVABLE"
-                row.append(make_pill(badge, "amber"))
-            row.append(make_label(
-                f"R {_fmt_rate(d.get('read_bps'))}  ·  W {_fmt_rate(d.get('write_bps'))}  ·  {format_bytes(d.get('size_bytes'))}",
-                "ps-muted",
-            ))
-            row_btn.set_child(row)
-            row_btn.connect("clicked", lambda _b, n=dname: self._select_disk(n))
-            self.disks_box.append(row_btn)
+        self._sync_disk_buttons(disks)
 
         _clear_box(self.mounts_box)
         if mounts:
