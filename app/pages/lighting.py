@@ -74,12 +74,38 @@ _SWATCH_COLORS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _pct_to_byte(pct: float) -> int:
+_BRIGHTNESS_GAMMA = 2.2
+
+
+def _pct_to_preview_byte(pct: float) -> int:
+    """Linear 0..100% -> 0..255 for on-screen Cairo previews."""
     return max(0, min(255, int(round(float(pct) * 255.0 / 100.0))))
 
 
+def _pct_to_byte(pct: float) -> int:
+    """Perceptual 0..100% -> gamma-corrected 0..255 for linear LED hardware.
+
+    SMD RGB LEDs on both the keyboard and rear lightbar respond linearly to
+    PWM duty cycle, so raw linear mapping crams almost all visible dimming into
+    the bottom 0..10%. Gamma 2.2 spreads perceived brightness evenly across
+    the full 0..100% slider range.
+    """
+    p = max(0.0, min(100.0, float(pct)))
+    if p <= 0.0:
+        return 0
+    if p >= 100.0:
+        return 255
+    return max(1, min(255, int(round(((p / 100.0) ** _BRIGHTNESS_GAMMA) * 255.0))))
+
+
 def _byte_to_pct(val: float) -> int:
-    return max(0, min(100, int(round(float(val) * 100.0 / 255.0))))
+    """Inverse perceptual mapping: hardware 0..255 -> slider 0..100%."""
+    v = max(0.0, min(255.0, float(val)))
+    if v <= 0.0:
+        return 0
+    if v >= 255.0:
+        return 100
+    return max(0, min(100, int(round(((v / 255.0) ** (1.0 / _BRIGHTNESS_GAMMA)) * 100.0))))
 
 
 def _rgba_to_hex(rgba: Gdk.RGBA) -> str:
@@ -1138,11 +1164,11 @@ class LightingPage(Gtk.ScrolledWindow):
             pass
 
     def _on_kb_brightness_changed(self, scale: Gtk.Scale) -> None:
-        val = _pct_to_byte(scale.get_value())
+        preview_val = _pct_to_preview_byte(scale.get_value())
         # Only update brightness on the previews so dragging the slider never
         # clobbers the active live mode/color/per-key frame with stale picker state.
-        self.kb_preview.set_state(kb_bright=val)
-        self.uni_kb_preview.set_state(kb_bright=val)
+        self.kb_preview.set_state(kb_bright=preview_val)
+        self.uni_kb_preview.set_state(kb_bright=preview_val)
         if self._syncing_kb_bright or self.client is None or self._destroyed:
             return
         if self._kb_bright_debounce_id:
@@ -1249,8 +1275,8 @@ class LightingPage(Gtk.ScrolledWindow):
     def _sync_preview(self) -> None:
         kb_col = parse_color(self.kb_color_entry.get_text()) or self._accent
         lb_col = parse_color(self.lb_color_entry.get_text()) or self._accent
-        kb_b = _pct_to_byte(self.kb_brightness.get_value())
-        lb_b = _pct_to_byte(self.lb_brightness.get_value())
+        kb_b = _pct_to_preview_byte(self.kb_brightness.get_value())
+        lb_b = _pct_to_preview_byte(self.lb_brightness.get_value())
         lb_s = max(1, min(10, int(round(self.lb_speed.get_value()))))
         lb_mode = self._selected_lb_mode or "static"
 
@@ -1319,7 +1345,11 @@ class LightingPage(Gtk.ScrolledWindow):
         if live_mode and self._preview_follow_live:
             live_col = parse_color(str(kb_live.get("color") or "")) or self._accent
             live_b = kb_live.get("brightness")
-            kb_b = int(live_b) if live_b is not None else _pct_to_byte(self.kb_brightness.get_value())
+            kb_b = (
+                _pct_to_preview_byte(_byte_to_pct(int(live_b)))
+                if live_b is not None
+                else _pct_to_preview_byte(self.kb_brightness.get_value())
+            )
             is_perkey = live_mode == "perkey"
             self.kb_preview.set_live_follow(is_perkey)
             self.uni_kb_preview.set_live_follow(is_perkey)
