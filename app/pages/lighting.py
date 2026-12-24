@@ -190,8 +190,11 @@ class LightingPage(Gtk.ScrolledWindow):
         self._tab_btns: dict[str, Gtk.Button] = {}
         self._anim_running = False
         self._syncing_kb_bright = False
+        self._timeout_debounce_id = 0
+        self._destroyed = False
         self._keymap = read_keymap()
         self._preview_follow_live = True
+        self.connect("destroy", self._on_destroy)
 
         raw_modes = (
             self.client.available_modes()
@@ -892,11 +895,17 @@ class LightingPage(Gtk.ScrolledWindow):
         return box
 
     # -------------------------------------------------------------- Handlers
+    def _on_destroy(self, _w) -> None:
+        self._destroyed = True
+        if self._timeout_debounce_id:
+            GLib.source_remove(self._timeout_debounce_id)
+            self._timeout_debounce_id = 0
+
     def _effective_timeout(self) -> int:
         return 0 if self.kb_never_off_switch.get_active() else int(self.kb_timeout.get_value())
 
     def _schedule_timeout_apply(self) -> None:
-        if self._syncing_timeout or self.client is None:
+        if self._syncing_timeout or self.client is None or self._destroyed:
             return
         if self._timeout_debounce_id:
             GLib.source_remove(self._timeout_debounce_id)
@@ -905,7 +914,7 @@ class LightingPage(Gtk.ScrolledWindow):
 
     def _apply_timeout_now(self) -> bool:
         self._timeout_debounce_id = 0
-        if self.client is None:
+        if self._destroyed or self.client is None:
             return False
         timeout = self._effective_timeout()
         label = "keyboard never off" if timeout == 0 else f"keyboard timeout {timeout}s"

@@ -250,9 +250,30 @@ class GameSyncPage(Gtk.ScrolledWindow):
         save_game_sync(self._cfg)
         self._log("Game Sync enabled." if enabled else "Game Sync disabled.")
         if not enabled:
+            prev_rule = self._active_rule
+            restore_prof = self._pre_game_profile
+            restore_fan = self._pre_game_fan_mode
             self._active_rule = None
             self._pre_game_profile = None
             self._pre_game_fan_mode = None
+            if prev_rule is not None and bool(prev_rule.get("restore_on_exit", True)) and self.client is not None:
+                if restore_prof:
+                    self._run_action(
+                        f"game-sync restore → {restore_prof}",
+                        lambda p=restore_prof: self.client.set_power_profile(p),
+                    )
+                if restore_fan in ("auto", "max") and self._fan_info.get("available"):
+                    info = dict(self._fan_info)
+                    self._run_action(
+                        f"game-sync restore fan → {restore_fan}",
+                        lambda m=restore_fan, i=info: set_fan_control_mode(m, i),
+                    )
+                self._log(
+                    f"Disabled during '{prev_rule.get('name') or prev_rule.get('process')}' "
+                    f"→ restored {POWER_LABELS.get(restore_prof, restore_prof) if restore_prof else 'state'}."
+                )
+            if prev_rule is not None:
+                self._rebuild_rules()
         self._refresh_summary(None)
 
     def _on_add_rule(self) -> None:

@@ -111,7 +111,8 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
         elif bs.get("state") == "permission_denied":
             set_pill(self.btn_status_pill, "PERMISSION", "amber")
             self.btn_status_label.set_text(
-                f"Found {bs.get('device')}, permission denied — run sudo make install."
+                f"Found {bs.get('device')}, permission denied — run sudo make module-install "
+                "(or enable predatorsense-perms.service)."
             )
         else:
             set_pill(self.btn_status_pill, "NOT FOUND", "muted")

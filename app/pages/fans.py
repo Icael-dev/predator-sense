@@ -385,6 +385,13 @@ class FansPage(Gtk.ScrolledWindow):
         save_fan_curve(self._curve)
         if sw.get_active() and self._fan_info.get("available"):
             self._manual_selected = False
+        elif not sw.get_active() and self._fan_info.get("available") and not self._manual_selected:
+            if self._on_run_action is not None:
+                info = dict(self._fan_info)
+                self._on_run_action(
+                    "fan mode auto",
+                    lambda i=info: set_fan_control_mode("auto", i),
+                )
 
     def _save_curve(self) -> None:
         self._curve = self._read_curve_from_ui()
