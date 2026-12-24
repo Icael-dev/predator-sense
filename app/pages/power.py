@@ -10,7 +10,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from app.data import POWER_LABELS, PredatorSenseClient
+from app.data import POWER_LABELS, PredatorSenseClient, parse_color, read_power_rgb_config
 from app.theme import PROFILE_ACCENTS, accent_hex_for
 from app.widgets import (
     AeroBladeFan,
@@ -232,6 +232,96 @@ class PowerPage(Gtk.ScrolledWindow):
             self.misc_rows[attr] = row
         bottom_grid.attach(misc_card, 1, 0, 1, 1)
         root.append(bottom_grid)
+
+        # ---- Auto Power-Profile RGB (CLI power-rgb parity)
+        prgb_card = make_card("ps-card-flat", spacing=10)
+        prgb_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        prgb_title = make_label("AUTO PROFILE → KEYBOARD RGB (POWER-RGB)", "ps-section-title")
+        prgb_title.set_hexpand(True)
+        prgb_cfg = read_power_rgb_config()
+        self.prgb_pill = make_pill("ON" if prgb_cfg.get("enabled") else "OFF", "green" if prgb_cfg.get("enabled") else "muted")
+        self.prgb_switch = Gtk.Switch()
+        self.prgb_switch.set_active(bool(prgb_cfg.get("enabled")))
+        self.prgb_switch.set_valign(Gtk.Align.CENTER)
+        self.prgb_switch.set_sensitive(self.client is not None)
+        self._syncing_prgb = False
+        self.prgb_switch.connect("notify::active", self._on_prgb_toggled)
+        prgb_hdr.append(prgb_title)
+        prgb_hdr.append(self.prgb_pill)
+        prgb_hdr.append(self.prgb_switch)
+        prgb_card.append(prgb_hdr)
+        prgb_card.append(make_label(
+            "Automatically change keyboard RGB color when switching power profiles.",
+            "ps-muted", wrap=True,
+        ))
+
+        self._prgb_entries: dict[str, Gtk.Entry] = {}
+        prgb_grid = Gtk.Grid(column_spacing=12, row_spacing=8)
+        prgb_grid.set_column_homogeneous(True)
+        mappings = prgb_cfg.get("mappings") or {}
+        for idx, (pkey, plabel) in enumerate((
+            ("low-power", "Eco"),
+            ("quiet", "Quiet"),
+            ("balanced", "Balanced"),
+            ("balanced-performance", "Performance"),
+            ("performance", "Turbo"),
+        )):
+            cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            lbl = make_label(plabel, "ps-kv-label")
+            lbl.set_size_request(86, -1)
+            entry = Gtk.Entry()
+            entry.set_placeholder_text("#RRGGBB")
+            entry.set_max_length(7)
+            entry.set_hexpand(True)
+            if pkey in mappings:
+                entry.set_text(str(mappings[pkey]))
+            set_b = Gtk.Button(label="Set")
+            set_b.add_css_class("ps-btn-chip")
+            set_b.set_sensitive(self.client is not None)
+            set_b.connect("clicked", lambda _b, k=pkey, e=entry: self._on_prgb_set(k, e))
+            clr_b = Gtk.Button(label="×")
+            clr_b.add_css_class("ps-btn-danger")
+            clr_b.set_sensitive(self.client is not None)
+            clr_b.connect("clicked", lambda _b, k=pkey, e=entry: self._on_prgb_unset(k, e))
+            cell.append(lbl)
+            cell.append(entry)
+            cell.append(set_b)
+            cell.append(clr_b)
+            prgb_grid.attach(cell, idx % 2, idx // 2, 1, 1)
+            self._prgb_entries[pkey] = entry
+        prgb_card.append(prgb_grid)
+        root.append(prgb_card)
+
+    def _on_prgb_toggled(self, sw: Gtk.Switch, _p) -> None:
+        if self._syncing_prgb or self.client is None:
+            return
+        on = bool(sw.get_active())
+        set_pill(self.prgb_pill, "ON" if on else "OFF", "green" if on else "muted")
+        self._run_action(
+            f"power-rgb {'enable' if on else 'disable'}",
+            self.client.power_rgb_enable if on else self.client.power_rgb_disable,
+        )
+
+    def _on_prgb_set(self, pkey: str, entry: Gtk.Entry) -> None:
+        if self.client is None:
+            return
+        col = parse_color(entry.get_text())
+        if not col:
+            return
+        entry.set_text(col)
+        self._run_action(
+            f"power-rgb {pkey} → {col}",
+            lambda k=pkey, c=col: self.client.power_rgb_set(k, c),
+        )
+
+    def _on_prgb_unset(self, pkey: str, entry: Gtk.Entry) -> None:
+        if self.client is None:
+            return
+        entry.set_text("")
+        self._run_action(
+            f"power-rgb unset {pkey}",
+            lambda k=pkey: self.client.power_rgb_unset(k),
+        )
 
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color

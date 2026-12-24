@@ -5,6 +5,7 @@ and real hardware controls backed by PredatorSenseClient."""
 from __future__ import annotations
 
 import json
+import subprocess
 from typing import Any, Callable
 
 import gi
@@ -392,6 +393,9 @@ class LightingPage(Gtk.ScrolledWindow):
         self._kb_bright_debounce_id = 0
         self._lb_bright_debounce_id = 0
         self._lb_speed_debounce_id = 0
+        self._lb_anim_proc: subprocess.Popen | None = None
+        self._lb_anim_name: str | None = None
+        self._lb_anim_btns: dict[str, Gtk.Button] = {}
         self._destroyed = False
         self._keymap = read_keymap()
         self._preview_follow_live = True
@@ -446,9 +450,15 @@ class LightingPage(Gtk.ScrolledWindow):
         )
         self.badge_lb = make_pill("○ LIGHTBAR", "muted")
         self.anim_status_pill = make_pill("○ ANIM IDLE", "muted")
+        self.stop_worker_btn = Gtk.Button(label="Stop Worker")
+        self.stop_worker_btn.add_css_class("ps-btn-danger")
+        self.stop_worker_btn.set_sensitive(self.client is not None)
+        self.stop_worker_btn.set_tooltip_text("Stop any running background animation or keepalive worker (predatorsense bg stop)")
+        self.stop_worker_btn.connect("clicked", self._on_stop_worker_clicked)
         badge_row.append(self.badge_kb)
         badge_row.append(self.badge_lb)
         badge_row.append(self.anim_status_pill)
+        badge_row.append(self.stop_worker_btn)
         self.status_banner.content.append(badge_row)
         root.append(self.status_banner)
 
@@ -598,12 +608,25 @@ class LightingPage(Gtk.ScrolledWindow):
         self.kb_gamma_switch.set_active(True)
         self.kb_gamma_switch.set_valign(Gtk.Align.CENTER)
         self.kb_gamma_switch.set_tooltip_text(
-            "Applies perceptual gamma 2.2 correction when sending colors to the keyboard LEDs "
+            "Applies perceptual gamma correction when sending colors to the keyboard & lightbar LEDs "
             "so dark reds, deep blues, and mixed shades look distinct instead of washing out."
         )
         gamma_row.append(gamma_lbl)
         gamma_row.append(self.kb_gamma_switch)
         side_ctrl.append(gamma_row)
+
+        self.kb_gamma_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1.0, 3.0, 0.1)
+        self.kb_gamma_scale.set_draw_value(True)
+        self.kb_gamma_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.kb_gamma_scale.set_digits(1)
+        self.kb_gamma_scale.set_value(_COLOR_GAMMA)
+        self.kb_gamma_scale.set_tooltip_text(
+            "Color gamma curve (1.0 = raw linear, 1.8 = balanced vivid, 2.2+ = deeper darks)."
+        )
+        self.kb_gamma_switch.connect(
+            "notify::active", lambda sw, _p: self.kb_gamma_scale.set_sensitive(sw.get_active())
+        )
+        side_ctrl.append(self.kb_gamma_scale)
 
         top_split.append(side_ctrl)
         prev_card.append(top_split)
@@ -1038,7 +1061,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self.lb_off_btn.add_css_class("ps-btn-danger")
         self.lb_off_btn.connect(
             "clicked",
-            lambda _b: self._run_action("lightbar off", self.client.lightbar_off) if self.client else None,
+            lambda _b: self._stop_lb_anim() or (self._run_action("lightbar off", self.client.lightbar_off) if self.client else None),
         )
         self.lb_state_label = make_label("State: waiting…", "ps-muted", wrap=True, xalign=0.5)
         self.lb_state_label.set_hexpand(True)
@@ -1050,6 +1073,46 @@ class LightingPage(Gtk.ScrolledWindow):
         actions.append(self.lb_apply_btn)
         ctrl_card.append(actions)
         box.append(ctrl_card)
+
+        # 4. Custom Python Lightbar Animations (CLI plugin parity)
+        lb_anim_card = make_card("ps-card-flat", spacing=10)
+        lb_anim_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lb_anim_title = make_label("CUSTOM LIGHTBAR ANIMATIONS (PYTHON)", "ps-section-title")
+        lb_anim_title.set_hexpand(True)
+        self.lb_anim_pill = make_pill("○ IDLE", "muted")
+        self.lb_anim_stop_btn = Gtk.Button(label="Stop")
+        self.lb_anim_stop_btn.add_css_class("ps-btn-danger")
+        self.lb_anim_stop_btn.set_sensitive(False)
+        self.lb_anim_stop_btn.connect("clicked", lambda _b: self._stop_lb_anim())
+        lb_anim_hdr.append(lb_anim_title)
+        lb_anim_hdr.append(self.lb_anim_pill)
+        lb_anim_hdr.append(self.lb_anim_stop_btn)
+        lb_anim_card.append(lb_anim_hdr)
+        lb_anim_card.append(make_label(
+            "Runs custom scripts from animations/lightbar/ (software HSV cycles & effects beyond firmware presets).",
+            "ps-muted", wrap=True,
+        ))
+
+        lb_anims = self.client.list_lightbar_animations() if self.client else {}
+        if not lb_anims:
+            lb_anim_card.append(make_label("No lightbar animation plugins found.", "ps-muted"))
+        else:
+            lba_flow = Gtk.FlowBox()
+            lba_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+            lba_flow.set_row_spacing(8)
+            lba_flow.set_column_spacing(8)
+            lba_flow.set_max_children_per_line(4)
+            lba_flow.set_homogeneous(True)
+            for name in sorted(lb_anims.keys()):
+                btn = Gtk.Button(label=f"▶  {name.replace('_', ' ').title()}")
+                btn.add_css_class("ps-btn-chip")
+                btn.set_sensitive(self.client is not None and self.client.lightbar_present())
+                btn.connect("clicked", lambda _b, n=name: self._start_lb_anim(n))
+                lba_flow.append(btn)
+                self._lb_anim_btns[name] = btn
+            lb_anim_card.append(lba_flow)
+        box.append(lb_anim_card)
+
         self._update_lb_color_sensitivity()
         return box
 
@@ -1121,11 +1184,31 @@ class LightingPage(Gtk.ScrolledWindow):
                 flow.append(sc)
             cat_card.append(flow)
         box.append(cat_card)
+
+        # ---- Saved Named Lighting Profiles (predatorsense profile save/load/delete)
+        prof_card = make_card("ps-card-flat", spacing=10)
+        prof_card.append(make_label("SAVED LIGHTING PROFILES", "ps-section-title"))
+        save_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.profile_name_entry = Gtk.Entry()
+        self.profile_name_entry.set_placeholder_text("Profile name (e.g. gaming, night, work)")
+        self.profile_name_entry.set_hexpand(True)
+        save_btn = Gtk.Button(label="Save Current")
+        save_btn.add_css_class("ps-btn-primary")
+        save_btn.set_sensitive(self.client is not None)
+        save_btn.connect("clicked", lambda _b: self._on_save_profile())
+        save_row.append(self.profile_name_entry)
+        save_row.append(save_btn)
+        prof_card.append(save_row)
+        self.profiles_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        prof_card.append(self.profiles_box)
+        box.append(prof_card)
+        self._rebuild_profiles()
         return box
 
     # -------------------------------------------------------------- Handlers
     def _on_destroy(self, _w) -> None:
         self._destroyed = True
+        self._stop_lb_anim()
         for attr in (
             "_timeout_debounce_id",
             "_kb_bright_debounce_id",
@@ -1136,6 +1219,98 @@ class LightingPage(Gtk.ScrolledWindow):
             if tid:
                 GLib.source_remove(tid)
                 setattr(self, attr, 0)
+
+    def _on_stop_worker_clicked(self, _btn: Gtk.Button) -> None:
+        self._stop_lb_anim()
+        if self.client is not None:
+            self._run_action("stop worker", self.client.bg_stop)
+
+    def _stop_lb_anim(self) -> None:
+        proc = self._lb_anim_proc
+        self._lb_anim_proc = None
+        self._lb_anim_name = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if hasattr(self, "lb_anim_pill"):
+            set_pill(self.lb_anim_pill, "○ IDLE", "muted")
+        if hasattr(self, "lb_anim_stop_btn"):
+            self.lb_anim_stop_btn.set_sensitive(False)
+        for b in self._lb_anim_btns.values():
+            b.remove_css_class("active")
+
+    def _start_lb_anim(self, name: str) -> None:
+        if self.client is None or not self.client.lightbar_present():
+            self._notify("Lightbar interface unavailable")
+            return
+        self._stop_lb_anim()
+        try:
+            self._lb_anim_proc = subprocess.Popen(
+                [self.client.cli_path, "lightbar", "anim", name],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self._lb_anim_name = name
+            set_pill(self.lb_anim_pill, f"● {name.replace('_', ' ').upper()}", "green")
+            self.lb_anim_stop_btn.set_sensitive(True)
+            for n, b in self._lb_anim_btns.items():
+                (b.add_css_class if n == name else b.remove_css_class)("active")
+            self._notify(f"Started lightbar animation '{name}'")
+        except OSError as exc:
+            self._notify(f"Failed to start '{name}': {exc}")
+
+    def _rebuild_profiles(self) -> None:
+        if not hasattr(self, "profiles_box"):
+            return
+        while (child := self.profiles_box.get_first_child()) is not None:
+            self.profiles_box.remove(child)
+        names = [n for n in (self.client.profile_list() if self.client else []) if n != "default"]
+        if not names:
+            self.profiles_box.append(make_label("No saved profiles yet.", "ps-muted"))
+            return
+        for name in names:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            lbl = make_label(name, "ps-kv-value")
+            lbl.set_hexpand(True)
+            load_btn = Gtk.Button(label="Load")
+            load_btn.add_css_class("ps-btn-chip")
+            load_btn.set_sensitive(self.client is not None)
+            load_btn.connect("clicked", lambda _b, n=name: self._run_action(f"load profile {n}", lambda p=n: self.client.profile_load(p)))
+            del_btn = Gtk.Button(label="Delete")
+            del_btn.add_css_class("ps-btn-danger")
+            del_btn.set_sensitive(self.client is not None)
+            del_btn.connect("clicked", lambda _b, n=name: self._on_delete_profile(n))
+            row.append(lbl)
+            row.append(load_btn)
+            row.append(del_btn)
+            self.profiles_box.append(row)
+
+    def _on_save_profile(self) -> None:
+        if self.client is None:
+            return
+        name = self.profile_name_entry.get_text().strip()
+        if not name:
+            self._notify("Enter a profile name first")
+            return
+        self.client.profile_save(name)
+        self.profile_name_entry.set_text("")
+        self._rebuild_profiles()
+        self._notify(f"Saved lighting profile '{name}'")
+
+    def _on_delete_profile(self, name: str) -> None:
+        if self.client is None:
+            return
+        self.client.profile_delete(name)
+        self._rebuild_profiles()
+        self._notify(f"Deleted lighting profile '{name}'")
 
     def _effective_timeout(self) -> int:
         return 0 if self.kb_never_off_switch.get_active() else int(self.kb_timeout.get_value())
@@ -1182,7 +1357,8 @@ class LightingPage(Gtk.ScrolledWindow):
 
     def _hw_color(self, hex_color: str) -> str:
         if hasattr(self, "kb_gamma_switch") and self.kb_gamma_switch.get_active():
-            return apply_led_gamma(hex_color, _COLOR_GAMMA)
+            gamma = float(self.kb_gamma_scale.get_value()) if hasattr(self, "kb_gamma_scale") else _COLOR_GAMMA
+            return apply_led_gamma(hex_color, gamma)
         return hex_color
 
     def _on_fill_all_keys(self) -> None:
@@ -1524,6 +1700,7 @@ class LightingPage(Gtk.ScrolledWindow):
         if self.client is None or not self.client.lightbar_present():
             self._notify("Lightbar interface unavailable")
             return
+        self._stop_lb_anim()
         mode = self._selected_lb_mode or "static"
         color = None
         if mode not in _LB_NO_COLOR_MODES:

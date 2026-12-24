@@ -13,7 +13,11 @@ from app.widgets import make_card, make_label, make_pill, set_pill
 
 
 class DiagnosticsPage(Gtk.ScrolledWindow):
-    def __init__(self, on_refresh: Callable[[], None]):
+    def __init__(
+        self,
+        on_refresh: Callable[[], None],
+        on_stop_worker: Callable[[], None] | None = None,
+    ):
         super().__init__()
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.add_css_class("ps-page")
@@ -69,7 +73,16 @@ class DiagnosticsPage(Gtk.ScrolledWindow):
 
         # ---- Background worker logs
         log_card = make_card("ps-card-flat", spacing=8)
-        log_card.append(make_label("BACKGROUND RGB WORKER LOG", "ps-section-title"))
+        log_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        log_title = make_label("BACKGROUND RGB WORKER LOG", "ps-section-title")
+        log_title.set_hexpand(True)
+        log_hdr.append(log_title)
+        if on_stop_worker is not None:
+            stop_btn = Gtk.Button(label="Stop Worker")
+            stop_btn.add_css_class("ps-btn-danger")
+            stop_btn.connect("clicked", lambda _b: on_stop_worker())
+            log_hdr.append(stop_btn)
+        log_card.append(log_hdr)
         self.log_view = Gtk.TextView()
         self.log_view.set_editable(False)
         self.log_view.set_monospace(True)

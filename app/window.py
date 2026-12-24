@@ -275,7 +275,13 @@ class PredatorSenseWindow(Adw.ApplicationWindow):
         self.page_battery = BatteryPage(self.client, self._run_action, self)
         self.page_gamesync = GameSyncPage(self.client, self._run_action)
         self.page_info = SystemInfoPage(self._poll_diagnostics)
-        self.page_diagnostics = DiagnosticsPage(self._poll_diagnostics)
+        self.page_diagnostics = DiagnosticsPage(
+            self._poll_diagnostics,
+            on_stop_worker=(
+                (lambda: self._run_action("stop worker", self.client.bg_stop))
+                if self.client else None
+            ),
+        )
 
         self.stack.add_named(self.page_dashboard, "dashboard")
         self.stack.add_named(self.page_performance, "performance")

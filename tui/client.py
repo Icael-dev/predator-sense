@@ -570,6 +570,42 @@ class PredatorSenseClient:
     def unified_apply(self, name: str) -> subprocess.CompletedProcess:
         return self._run("unified", "apply", name, timeout=20.0)
 
+    def bg_stop(self) -> subprocess.CompletedProcess:
+        return self._run("bg", "stop")
+
+    def power_rgb_set(self, profile: str, hex_color: str) -> subprocess.CompletedProcess:
+        return self._run("power-rgb", "set", profile, hex_color)
+
+    def power_rgb_unset(self, profile: str) -> subprocess.CompletedProcess:
+        return self._run("power-rgb", "unset", profile)
+
+    def power_rgb_enable(self) -> subprocess.CompletedProcess:
+        return self._run("power-rgb", "enable")
+
+    def power_rgb_disable(self) -> subprocess.CompletedProcess:
+        return self._run("power-rgb", "disable")
+
+    def list_lightbar_animations(self) -> dict[str, Path]:
+        """{name: path} for lightbar Python animations."""
+        out: dict[str, Path] = {}
+        search_roots = list(reversed(SHARE_DIRS))
+        checkout = _SHARE_DIR / "cli"
+        if checkout.is_dir():
+            search_roots.insert(0, checkout)
+        for root in search_roots:
+            d = root / "animations" / "lightbar"
+            if not d.is_dir():
+                continue
+            for f in sorted(d.glob("*.py")):
+                if not f.stem.startswith("_") and f.stem != "README":
+                    out[f.stem] = f
+        user = USER_CONFIG / "animations" / "lightbar"
+        if user.is_dir():
+            for f in sorted(user.glob("*.py")):
+                if not f.stem.startswith("_") and f.stem != "README":
+                    out[f.stem] = f
+        return out
+
     # ---- animations + designs catalogue (read filesystem, no CLI)
 
     def list_animations(self) -> dict[str, Path]:
