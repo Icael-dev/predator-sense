@@ -65,8 +65,8 @@ It is an independent community project developed and maintained by **@Icael-dev*
 
 ## Features
 
-### Desktop Application (`predatorsense-app`)
-Eight focused pages in a responsive dark Predator-themed interface with chamfered cards and live mode-driven accents (minimum & default floating size `1020×740`):
+### Desktop Application (`predatorsense`)
+Nine focused pages in a responsive dark Predator-themed interface with chamfered cards and live mode-driven accents (minimum & default floating size `1020×740`):
 
 - **Dashboard** — Quick overview of system status, active thermal/power profile, display backlight slider, and fast controls.
 - **Performance** — Full-width horizontal top tabs with real-time TMOG-style scrolling charts and circular gauges across:
@@ -152,12 +152,12 @@ See [`docs/INSTALL.md`](docs/INSTALL.md) for Secure Boot, permissions, `install.
 ## Usage
 
 ```bash
-predatorsense-app               # Launch the native GTK 4 desktop app
-predatorsense app               # Same as above via CLI
+predatorsense                   # Launch the native GTK 4 desktop app
+predatorsense --toggle          # Toggle window open/close (used by the PredatorSense key)
 predatorsense --help            # Full CLI command reference
 predatorsense --version         # Print version from VERSION
-predatorsense diagnostics       # Print system diagnostics report
-predatorsense doctor            # Run hardware/service readiness checks
+predatorsense --diagnostics     # Print system diagnostics report (or: predatorsense diagnostics)
+predatorsense --doctor          # Run hardware/service readiness checks (or: predatorsense doctor)
 ```
 
 ### Power Policy

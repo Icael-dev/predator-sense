@@ -332,7 +332,7 @@ def _build_gui_env(
 
 
 def _toggle_app(_node: Path) -> None:
-    app_bin = shutil.which("predatorsense-app")
+    app_bin = shutil.which("predatorsense") or shutil.which("predatorsense-app")
     if app_bin:
         cmd = [app_bin, "--toggle"]
     else:

@@ -3837,9 +3837,22 @@ def cmd_profile_delete(args: argparse.Namespace) -> None:
 # ------------------------------------------------------------------ main
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="predatorsense")
+    p = argparse.ArgumentParser(
+        prog="predatorsense",
+        description="Launch PredatorSense desktop app when run with no arguments, "
+                    "or use a flag/subcommand below.",
+    )
     p.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    p.add_argument("--toggle", action="store_true",
+                   help="toggle the desktop app window (used by the PredatorSense key)")
+    p.add_argument("--diagnostic", "--diagnostics", dest="flag_diagnostics",
+                   action="store_true",
+                   help="report detected hardware interfaces and system metrics")
+    p.add_argument("--doctor", dest="flag_doctor", action="store_true",
+                   help="check detected model, module, permissions and services")
+    p.add_argument("--json", dest="flag_json", action="store_true",
+                   help="with --diagnostics or --doctor, print machine-readable JSON")
+    sub = p.add_subparsers(dest="cmd", required=False)
 
     sub.add_parser("status", help="show device state").set_defaults(func=cmd_status)
 
@@ -4287,7 +4300,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    # Fast-path: no args or --toggle launches the native GTK 4 desktop app directly.
+    if not raw or raw == ["--toggle"]:
+        app_args = argparse.Namespace(app_args=["--toggle"] if raw == ["--toggle"] else [])
+        result = cmd_app(app_args)
+        return result if isinstance(result, int) else 0
+    args = build_parser().parse_args(raw)
+    if args.cmd is None:
+        if args.flag_diagnostics:
+            result = cmd_diagnostics(argparse.Namespace(json=bool(args.flag_json)))
+            return result if isinstance(result, int) else 0
+        if args.flag_doctor:
+            result = cmd_doctor(argparse.Namespace(json=bool(args.flag_json)))
+            return result if isinstance(result, int) else 0
+        result = cmd_app(argparse.Namespace(app_args=["--toggle"] if args.toggle else []))
+        return result if isinstance(result, int) else 0
     result = args.func(args)
     return result if isinstance(result, int) else 0
 
