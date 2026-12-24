@@ -141,10 +141,10 @@ def _make_wheel_color_picker(
     initial_hex: str,
     on_change: Callable[[str], None] | None = None,
     on_commit: Callable[[str], None] | None = None,
-    wheel_size: int = 196,
+    wheel_size: int = 280,
 ) -> tuple[Gtk.Box, Gtk.Entry, ColorWheel]:
     """Compact [solid color square] [#RRGGBB entry] row; clicking the square
-    opens a popover containing the interactive Venator-style HSV ColorWheel."""
+    opens a larger centered modal dialog with the interactive HSV ColorWheel."""
     row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     syncing = {"active": False}
 
@@ -160,52 +160,119 @@ def _make_wheel_color_picker(
     chip_btn.set_tooltip_text("Click to open the HSV color wheel")
     _apply_chip_css(chip_btn, initial_hex)
 
-    pop = Gtk.Popover()
-    pop.set_parent(chip_btn)
-    pop.set_has_arrow(True)
-    pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    pop_box.set_margin_top(12)
-    pop_box.set_margin_bottom(12)
-    pop_box.set_margin_start(12)
-    pop_box.set_margin_end(12)
+    # Holder kept synced for entry -> wheel updates even while dialog is closed.
+    wheel_ref: list[ColorWheel] = [ColorWheel(initial_hex=initial_hex, size=wheel_size)]
 
-    pop_hex_lbl = make_label(initial_hex.upper(), "ps-kv-value", xalign=0.5)
-
-    def _wheel_changed(hx: str) -> None:
+    def _set_all(hx: str, *, emit_change: bool = False) -> None:
         if syncing["active"]:
             return
         syncing["active"] = True
         try:
             entry.set_text(hx)
-            pop_hex_lbl.set_text(hx.upper())
             _apply_chip_css(chip_btn, hx)
+            wheel_ref[0].set_hex(hx)
         finally:
             syncing["active"] = False
-        if on_change is not None:
+        if emit_change and on_change is not None:
             on_change(hx)
 
-    def _wheel_committed(hx: str) -> None:
-        if on_commit is not None:
-            on_commit(hx)
+    def _open_dialog(_btn: Gtk.Button) -> None:
+        start_hex = parse_color(entry.get_text()) or initial_hex
+        root_win = chip_btn.get_root()
+        dlg = Gtk.Window(title="Choose Color", modal=True, resizable=False)
+        dlg.add_css_class("ps-page")
+        if isinstance(root_win, Gtk.Window):
+            dlg.set_transient_for(root_win)
 
-    wheel = ColorWheel(
-        initial_hex=initial_hex,
-        size=wheel_size,
-        on_change=_wheel_changed,
-        on_commit=_wheel_committed,
-    )
-    pop_box.append(wheel)
-    pop_box.append(make_label("Outer ring = 100% saturation", "ps-muted", xalign=0.5))
-    pop_box.append(pop_hex_lbl)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        box.set_margin_top(22)
+        box.set_margin_bottom(20)
+        box.set_margin_start(26)
+        box.set_margin_end(26)
 
-    done_btn = Gtk.Button(label="Done")
-    done_btn.add_css_class("ps-btn-primary")
-    done_btn.connect("clicked", lambda _b: pop.popdown())
-    pop_box.append(done_btn)
+        dlg_entry = Gtk.Entry()
+        dlg_entry.set_text(start_hex)
+        dlg_entry.set_max_length(7)
+        dlg_entry.set_hexpand(True)
 
-    pop.set_child(pop_box)
-    chip_btn.connect("clicked", lambda _b: pop.popup())
-    chip_btn.connect("destroy", lambda _w: pop.unparent())
+        preview_btn = Gtk.Button()
+        preview_btn.add_css_class("ps-color-chip")
+        preview_btn.set_sensitive(False)
+        _apply_chip_css(preview_btn, start_hex)
+
+        dlg_sync = {"active": False}
+
+        def _on_wheel_change(hx: str) -> None:
+            if dlg_sync["active"]:
+                return
+            dlg_sync["active"] = True
+            try:
+                dlg_entry.set_text(hx)
+                _apply_chip_css(preview_btn, hx)
+            finally:
+                dlg_sync["active"] = False
+            _set_all(hx, emit_change=True)
+
+        wheel = ColorWheel(
+            initial_hex=start_hex,
+            size=wheel_size,
+            on_change=_on_wheel_change,
+        )
+        wheel_ref[0] = wheel
+
+        def _on_dlg_entry(_e) -> None:
+            if dlg_sync["active"]:
+                return
+            norm = parse_color(dlg_entry.get_text())
+            if norm:
+                dlg_sync["active"] = True
+                try:
+                    wheel.set_hex(norm)
+                    _apply_chip_css(preview_btn, norm)
+                finally:
+                    dlg_sync["active"] = False
+                _set_all(norm, emit_change=True)
+
+        dlg_entry.connect("changed", _on_dlg_entry)
+
+        box.append(make_label("SELECT EXACT COLOR", "ps-eyebrow", xalign=0.5))
+        box.append(wheel)
+        box.append(make_label("Outer ring = 100% saturation · Click or drag the dot", "ps-muted", xalign=0.5))
+
+        hex_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        hex_row.append(preview_btn)
+        hex_row.append(dlg_entry)
+        box.append(hex_row)
+
+        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        btns.set_halign(Gtk.Align.END)
+        btns.set_margin_top(4)
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.add_css_class("ps-btn-chip")
+        select_btn = Gtk.Button(label="Select")
+        select_btn.add_css_class("ps-btn-primary")
+
+        def _cancel(_b) -> None:
+            _set_all(start_hex, emit_change=True)
+            dlg.close()
+
+        def _select(_b) -> None:
+            chosen = parse_color(dlg_entry.get_text()) or start_hex
+            _set_all(chosen, emit_change=True)
+            dlg.close()
+            if on_commit is not None:
+                on_commit(chosen)
+
+        cancel_btn.connect("clicked", _cancel)
+        select_btn.connect("clicked", _select)
+        btns.append(cancel_btn)
+        btns.append(select_btn)
+        box.append(btns)
+
+        dlg.set_child(box)
+        dlg.present()
+
+    chip_btn.connect("clicked", _open_dialog)
 
     def _on_entry(_w) -> None:
         if syncing["active"]:
@@ -214,8 +281,7 @@ def _make_wheel_color_picker(
         if norm:
             syncing["active"] = True
             try:
-                wheel.set_hex(norm)
-                pop_hex_lbl.set_text(norm.upper())
+                wheel_ref[0].set_hex(norm)
                 _apply_chip_css(chip_btn, norm)
             finally:
                 syncing["active"] = False
@@ -225,7 +291,7 @@ def _make_wheel_color_picker(
     entry.connect("changed", _on_entry)
     row.append(chip_btn)
     row.append(entry)
-    return row, entry, wheel
+    return row, entry, wheel_ref[0]
 
 
 def _make_color_picker(
@@ -833,7 +899,7 @@ class LightingPage(Gtk.ScrolledWindow):
         cust_color_row, self.custom_key_color_entry, self.custom_key_wheel = _make_wheel_color_picker(
             "#00e5ff",
             on_commit=lambda _c: self._on_apply_custom_keys() if self.client is not None else None,
-            wheel_size=196,
+            wheel_size=280,
         )
         ccol_box.append(cust_color_row)
         cgrid.attach(ccol_box, 1, 0, 1, 1)
