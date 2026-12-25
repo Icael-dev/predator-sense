@@ -339,6 +339,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self._anim_running = False
         self._syncing_kb_bright = False
         self._timeout_debounce_id = 0
+        self._lb_anim_proc: Any = None
         self._kb_bright_debounce_id = 0
         self._lb_bright_debounce_id = 0
         self._lb_speed_debounce_id = 0
@@ -1048,8 +1049,75 @@ class LightingPage(Gtk.ScrolledWindow):
         actions.append(self.lb_apply_btn)
         ctrl_card.append(actions)
         box.append(ctrl_card)
+
+        # ---- Custom Lightbar Animations (runs CLI foreground runner in background)
+        lb_anims = sorted(
+            n for n in (self.client.list_lightbar_animations() if self.client else {})
+            if n != "custom_template"
+        )
+        if lb_anims:
+            lba_card = make_card("ps-card-flat", spacing=10)
+            lba_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            lba_title = make_label("CUSTOM LIGHTBAR ANIMATIONS", "ps-section-title")
+            lba_title.set_hexpand(True)
+            self.lb_anim_pill = make_pill("○ IDLE", "muted")
+            lba_stop_btn = Gtk.Button(label="Stop")
+            lba_stop_btn.add_css_class("ps-btn-danger")
+            lba_stop_btn.connect("clicked", lambda _b: self._stop_lb_anim())
+            lba_hdr.append(lba_title)
+            lba_hdr.append(self.lb_anim_pill)
+            lba_hdr.append(lba_stop_btn)
+            lba_card.append(lba_hdr)
+
+            lba_flow = Gtk.FlowBox()
+            lba_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+            lba_flow.set_row_spacing(8)
+            lba_flow.set_column_spacing(8)
+            lba_flow.set_max_children_per_line(4)
+            lba_flow.set_homogeneous(True)
+            self._lb_anim_btns: dict[str, Gtk.Button] = {}
+            for name in lb_anims:
+                btn = Gtk.Button(label=name.replace("_", " ").title())
+                btn.add_css_class("ps-btn-chip")
+                btn.connect("clicked", lambda _b, n=name: self._launch_lb_anim(n))
+                lba_flow.append(btn)
+                self._lb_anim_btns[name] = btn
+            lba_card.append(lba_flow)
+            box.append(lba_card)
+
         self._update_lb_color_sensitivity()
         return box
+
+    def _stop_lb_anim(self) -> None:
+        proc = self._lb_anim_proc
+        self._lb_anim_proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        if hasattr(self, "lb_anim_pill"):
+            set_pill(self.lb_anim_pill, "○ IDLE", "muted")
+        for b in getattr(self, "_lb_anim_btns", {}).values():
+            b.remove_css_class("active")
+
+    def _launch_lb_anim(self, name: str) -> None:
+        import subprocess
+        self._stop_lb_anim()
+        try:
+            self._lb_anim_proc = subprocess.Popen(
+                ["predatorsense", "lightbar", "anim", name],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+            if hasattr(self, "lb_anim_pill"):
+                set_pill(self.lb_anim_pill, f"● {name.replace('_', ' ').upper()}", "green")
+            for n, b in getattr(self, "_lb_anim_btns", {}).items():
+                (b.add_css_class if n == name else b.remove_css_class)("active")
+        except OSError as exc:
+            self._toast(f"Lightbar anim failed: {exc}")
 
     # -------------------------------------------------------------- Tab 3: Unified Scenes
     def _build_unified_tab(self) -> Gtk.Box:
@@ -1448,10 +1516,12 @@ class LightingPage(Gtk.ScrolledWindow):
             return
         if self._kb_bright_debounce_id:
             GLib.source_remove(self._kb_bright_debounce_id)
-            self._kb_bright_debounce_id = 0
+            self._lb_anim_proc: Any = None
+        self._kb_bright_debounce_id = 0
         self._kb_bright_debounce_id = GLib.timeout_add(120, self._apply_kb_brightness_now)
 
     def _apply_kb_brightness_now(self) -> bool:
+        self._lb_anim_proc: Any = None
         self._kb_bright_debounce_id = 0
         if self._destroyed or self.client is None:
             return False
