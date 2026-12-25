@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime
+import json
 from collections import deque
+from pathlib import Path
 from typing import Any, Callable
 
 import gi
@@ -47,6 +49,7 @@ class GameSyncPage(Gtk.ScrolledWindow):
         self._active_rule: dict[str, Any] | None = None
         self._pre_game_profile: str | None = None
         self._pre_game_fan_mode: str | None = None
+        self._pre_game_rgb_snapshot: str | None = None
         self._choices_loaded: list[str] = []
         self._fan_info: dict[str, Any] = {"available": False, "mode": "readonly"}
         self._log_lines: deque[str] = deque(maxlen=25)
@@ -244,6 +247,39 @@ class GameSyncPage(Gtk.ScrolledWindow):
         self.entry_proc.set_text(proc)
         self.entry_name.set_text(label)
 
+    @staticmethod
+    def _rgb_profile_path() -> Path:
+        return Path.home() / ".config" / "predatorsense" / "profiles" / "default.json"
+
+    def _snapshot_rgb(self) -> str | None:
+        try:
+            p = self._rgb_profile_path()
+            if not p.is_symlink() and p.is_file():
+                raw = p.read_text(encoding="utf-8")
+                json.loads(raw)
+                return raw
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def _restore_rgb(self, snapshot: str | None) -> None:
+        if not snapshot or self.client is None:
+            return
+        try:
+            p = self._rgb_profile_path()
+            if p.is_symlink():
+                return
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(snapshot, encoding="utf-8")
+            tmp.replace(p)
+        except OSError:
+            return
+        self._run_action(
+            "game-sync restore → RGB",
+            lambda: self.client.profile_load("default"),
+        )
+
     def _on_master_toggled(self, sw: Gtk.Switch, _p) -> None:
         enabled = bool(sw.get_active())
         self._cfg["enabled"] = enabled
@@ -253,9 +289,11 @@ class GameSyncPage(Gtk.ScrolledWindow):
             prev_rule = self._active_rule
             restore_prof = self._pre_game_profile
             restore_fan = self._pre_game_fan_mode
+            restore_rgb = self._pre_game_rgb_snapshot
             self._active_rule = None
             self._pre_game_profile = None
             self._pre_game_fan_mode = None
+            self._pre_game_rgb_snapshot = None
             if prev_rule is not None and bool(prev_rule.get("restore_on_exit", True)) and self.client is not None:
                 if restore_prof:
                     self._run_action(
@@ -268,6 +306,8 @@ class GameSyncPage(Gtk.ScrolledWindow):
                         f"game-sync restore fan → {restore_fan}",
                         lambda m=restore_fan, i=info: set_fan_control_mode(m, i),
                     )
+                if restore_rgb and prev_rule.get("scene"):
+                    self._restore_rgb(restore_rgb)
                 self._log(
                     f"Disabled during '{prev_rule.get('name') or prev_rule.get('process')}' "
                     f"→ restored {POWER_LABELS.get(restore_prof, restore_prof) if restore_prof else 'state'}."
@@ -445,6 +485,7 @@ class GameSyncPage(Gtk.ScrolledWindow):
                 if self._active_rule is None:
                     self._pre_game_profile = current_profile
                     self._pre_game_fan_mode = self._fan_info.get("mode") if self._fan_info.get("available") else None
+                    self._pre_game_rgb_snapshot = self._snapshot_rgb()
                 self._active_rule = matched
                 self._apply_rule_actions(matched, reason="matched")
                 self._rebuild_rules()
@@ -455,9 +496,11 @@ class GameSyncPage(Gtk.ScrolledWindow):
                 should_restore = bool(prev_rule.get("restore_on_exit", True))
                 restore_prof = self._pre_game_profile
                 restore_fan = self._pre_game_fan_mode
+                restore_rgb = self._pre_game_rgb_snapshot
                 self._active_rule = None
                 self._pre_game_profile = None
                 self._pre_game_fan_mode = None
+                self._pre_game_rgb_snapshot = None
                 if should_restore and self.client is not None:
                     if restore_prof:
                         self._run_action(
@@ -470,6 +513,8 @@ class GameSyncPage(Gtk.ScrolledWindow):
                             f"game-sync restore fan → {restore_fan}",
                             lambda m=restore_fan, i=info: set_fan_control_mode(m, i),
                         )
+                    if restore_rgb and prev_rule.get("scene"):
+                        self._restore_rgb(restore_rgb)
                     self._log(
                         f"Exited '{prev_rule.get('name') or prev_rule.get('process')}' "
                         f"→ restored {POWER_LABELS.get(restore_prof, restore_prof) if restore_prof else 'state'}."
