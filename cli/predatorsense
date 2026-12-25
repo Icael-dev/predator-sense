@@ -1257,9 +1257,9 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
     # Brightness the per-frame apply sends. The MCU ignores its own Fn
     # brightness keys in per-key mode, so we implement them: cur_bright
     # starts from the requested value (or the live sysfs value) and the
-    # event loop below nudges it on KBDILLUMUP/DOWN in 25% perceptual steps
-    # (4 presses: 0, 25, 50, 75, 100%, matching the PH18-71 firmware cadence).
-    BRIGHT_STEP_PCT = 25.0
+    # event loop below nudges it on KBDILLUMUP/DOWN in 5% perceptual steps
+    # (20 smooth levels: per-key mode ignores the EC firmware's 4-step cadence).
+    BRIGHT_STEP_PCT = 5.0
     if brightness is not None:
         cur_bright = brightness
     else:
@@ -1456,7 +1456,9 @@ def _loop_keepalive(timeout: int = 0) -> None:
                     cur_b = int(read_text_attr(dev, "brightness") or "200")
                 except ValueError:
                     cur_b = 200
-                new_b = _step_brightness_perceptual(cur_b, bright_delta, step_pct=25.0)
+                mode = (read_text_attr(dev, "mode") or "").strip().lower()
+                step_pct = 5.0 if mode == "perkey" else 25.0
+                new_b = _step_brightness_perceptual(cur_b, bright_delta, step_pct=step_pct)
                 try:
                     write_text_attr(dev, "brightness", str(new_b))
                     write_text_attr(dev, "apply", "1")

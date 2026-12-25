@@ -422,10 +422,17 @@ def _step_keyboard_brightness(delta: int) -> None:
         cur = int((kb / "brightness").read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         cur = 200
-    nxt = _step_brightness_perceptual(cur, delta, step_pct=25.0, gamma=1.7)
+    try:
+        mode = (kb / "mode").read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        mode = "static"
+    # Per-key mode ignores the EC firmware's 4-step Fn cadence (animations,
+    # per-key designs, Custom Keys), so we can use fine 5% steps (20 presses).
+    # Standard EC modes stay locked to the firmware's 4 steps (25%).
+    step_pct = 5.0 if mode == "perkey" else 25.0
+    nxt = _step_brightness_perceptual(cur, delta, step_pct=step_pct, gamma=1.7)
     try:
         (kb / "brightness").write_text(str(nxt), encoding="utf-8")
-        mode = (kb / "mode").read_text(encoding="utf-8").strip().lower()
         if mode != "off":
             (kb / "apply").write_text("1", encoding="utf-8")
         _update_default_brightness(nxt)

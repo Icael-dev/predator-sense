@@ -1014,7 +1014,28 @@ class KeyboardPreview(Gtk.DrawingArea):
         base_int = 0.0 if (self._kb_mode == "off" or self._kb_bright <= 0) else (self._kb_bright / 255.0)
         mode = self._kb_mode.lower()
         is_rainbow = mode == "rainbow"
-        is_breath = mode in ("breathing", "breath", "pulse")
+        is_breath = mode in ("breathing", "breath")
+
+        # Precompute deterministic simulated key-press pulses for `pulse`
+        # (hardware EFF_PULSE = low-brightness baseline; key press flares bright).
+        pulse_spots = (
+            (0.20, 0.42), (0.46, 0.56), (0.72, 0.36),
+            (0.32, 0.70), (0.60, 0.68), (0.84, 0.52),
+        )
+        pulses: list[tuple[float, float, float]] = []
+        if mode == "pulse":
+            t_norm = self._phase / (2.0 * math.pi)
+            for k in range(3):
+                raw = t_norm * 2.4 + k * 0.37
+                age = raw % 1.0
+                idx = int(raw)
+                px, py = pulse_spots[(idx * 3 + k) % len(pulse_spots)]
+                # Fast bright attack, smooth exponential fade back to baseline
+                if age < 0.08:
+                    energy = age / 0.08
+                else:
+                    energy = math.exp(-(age - 0.08) * 4.2)
+                pulses.append((px, py, max(0.0, min(1.0, energy))))
 
         # Precompute neon uniform hue so every key shares the exact same color.
         neon_r = 0.5 + 0.5 * math.sin(self._phase * 0.55)
@@ -1041,9 +1062,26 @@ class KeyboardPreview(Gtk.DrawingArea):
         meteor_x = -0.15 + meteor_t * 1.35
         meteor_y = 0.18 + meteor_t * 0.64
 
-        # Precompute aura drifting sticky halo center.
-        aura_x = 0.50 + 0.28 * math.sin(self._phase * 0.45)
-        aura_y = 0.50 + 0.20 * math.sin(self._phase * 0.30 + 1.1)
+        # Precompute aura sticky keypress halos (hardware EFF_AURA = reactive
+        # area around a keypress, held steady then smoothly fading out).
+        aura_spots = (
+            (0.24, 0.46), (0.64, 0.50), (0.42, 0.66), (0.78, 0.42), (0.36, 0.34),
+        )
+        auras: list[tuple[float, float, float]] = []
+        if mode == "aura":
+            t_norm = self._phase / (2.0 * math.pi)
+            for k in range(2):
+                raw = t_norm * 1.15 + k * 0.5
+                age = raw % 1.0
+                idx = int(raw)
+                ax, ay = aura_spots[(idx * 2 + k) % len(aura_spots)]
+                if age < 0.12:
+                    strength = age / 0.12          # soft bloom in
+                elif age < 0.52:
+                    strength = 1.0                 # sticky hold while pressed
+                else:
+                    strength = max(0.0, (1.0 - (age - 0.52) / 0.48) ** 1.5)
+                auras.append((ax, ay, strength))
 
         cr.select_font_face("Sans", 0, 0)
         cx_u = _PREDATOR_LAYOUT_W * 0.5
@@ -1107,13 +1145,16 @@ class KeyboardPreview(Gtk.DrawingArea):
                 cb_c = min(1.0, kb + 0.35 * energy)
                 intensity = base_int * (0.08 + 0.92 * min(1.0, energy))
             elif mode == "aura":
-                # Sticky glowing radial area around a held key cluster.
-                d = math.hypot(nx - aura_x, (ny - aura_y) * 0.55)
-                pool = max(0.0, 1.0 - d / 0.30)
-                pulse_a = 0.85 + 0.15 * math.sin(self._phase * 1.4)
-                glow = (pool ** 1.7) * pulse_a
-                cr_c, cg_c, cb_c = kr, kg, kb
-                intensity = base_int * (0.10 + 0.90 * glow)
+                # Sticky glowing radial aura around simulated held keypresses.
+                glow = 0.0
+                for ax, ay, strength in auras:
+                    d = math.hypot(nx - ax, (ny - ay) * 0.55)
+                    pool = max(0.0, 1.0 - d / 0.26) ** 1.55
+                    glow = max(glow, pool * strength)
+                cr_c = min(1.0, kr + 0.18 * glow)
+                cg_c = min(1.0, kg + 0.18 * glow)
+                cb_c = min(1.0, kb + 0.18 * glow)
+                intensity = base_int * (0.08 + 0.92 * min(1.0, glow))
             elif mode == "snake":
                 # Single-color traveling wave row-by-row (serpentine order).
                 row_idx = int(min(5, max(0, ku_y)))
@@ -1137,6 +1178,17 @@ class KeyboardPreview(Gtk.DrawingArea):
                 twinkle = 0.5 + 0.5 * math.sin(self._phase * 2.5 + nx * 37.0 + ny * 53.0)
                 cr_c, cg_c, cb_c = kr, kg, kb
                 intensity = base_int * (0.10 + 0.90 * (twinkle ** 4))
+            elif mode == "pulse":
+                # Low-brightness baseline; simulated keypresses flare bright then fade.
+                flare = 0.0
+                for px, py, energy in pulses:
+                    d = math.hypot(nx - px, (ny - py) * 0.55)
+                    key_hit = max(0.0, 1.0 - d / 0.13) ** 2.2
+                    flare = max(flare, key_hit * energy)
+                cr_c = min(1.0, kr + 0.30 * flare)
+                cg_c = min(1.0, kg + 0.30 * flare)
+                cb_c = min(1.0, kb + 0.30 * flare)
+                intensity = base_int * (0.18 + 0.82 * flare)
             elif is_breath:
                 wave = 0.22 + 0.78 * (0.5 + 0.5 * math.sin(self._phase * 1.3))
                 cr_c, cg_c, cb_c = kr, kg, kb
