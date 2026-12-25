@@ -375,8 +375,8 @@ def _toggle_app(_node: Path) -> None:
         sys.stderr.write(f"predatorsense-buttond: failed to launch app: {exc}\n")
 
 
-def _step_brightness_perceptual(cur_byte: int, delta: int, step_pct: float = 5.0, gamma: float = 1.7) -> int:
-    """Step hardware brightness (0..255) on a clean perceptual % grid (0, 5, 10, ..., 100)."""
+def _step_brightness_perceptual(cur_byte: int, delta: int, step_pct: float = 25.0, gamma: float = 1.7) -> int:
+    """Step hardware brightness (0..255) on the firmware's 4-step % grid (0, 25, 50, 75, 100)."""
     cur = max(0, min(255, int(cur_byte)))
     if not delta:
         return cur
@@ -422,7 +422,7 @@ def _step_keyboard_brightness(delta: int) -> None:
         cur = int((kb / "brightness").read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         cur = 200
-    nxt = _step_brightness_perceptual(cur, delta, step_pct=5.0, gamma=1.7)
+    nxt = _step_brightness_perceptual(cur, delta, step_pct=25.0, gamma=1.7)
     try:
         (kb / "brightness").write_text(str(nxt), encoding="utf-8")
         mode = (kb / "mode").read_text(encoding="utf-8").strip().lower()
