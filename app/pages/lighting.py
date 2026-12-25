@@ -996,7 +996,7 @@ class LightingPage(Gtk.ScrolledWindow):
             self.lb_speed.set_value(5)
         self.lb_speed.connect("value-changed", self._on_lb_speed_changed)
 
-        self.lba_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 20.0, 0.05)
+        self.lba_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 25.0, 0.05)
         self.lba_speed.set_draw_value(True)
         self.lba_speed.set_digits(2)
         self.lba_speed.set_format_value_func(lambda _s, v: f"{v:.2f}×")
