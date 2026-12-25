@@ -36,4 +36,5 @@ ACTION=="add|change", SUBSYSTEM=="predatorsense", \
 # different parent devices in a single udev rule).
 ACTION=="add|change", SUBSYSTEM=="hidraw", ENV{ID_VENDOR_ID}=="04f2", \
     ENV{ID_MODEL_ID}=="0117", ENV{ID_USB_INTERFACE_NUM}=="02", \
-    GROUP="predatorsense", MODE="0440"
+    GROUP="predatorsense", MODE="0440", \
+    TAG+="systemd", ENV{SYSTEMD_WANTS}+="predatorsense-perms.service"

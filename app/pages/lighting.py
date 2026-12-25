@@ -1205,6 +1205,12 @@ class LightingPage(Gtk.ScrolledWindow):
         proc = self._lb_anim_proc
         self._lb_anim_proc = None
         self._active_lb_anim = None
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "lb_anim_active"
+            if not p.is_symlink() and p.exists():
+                p.unlink()
+        except OSError:
+            pass
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
@@ -1229,6 +1235,12 @@ class LightingPage(Gtk.ScrolledWindow):
                 close_fds=True,
             )
             self._active_lb_anim = name
+            try:
+                p = Path.home() / ".cache" / "predatorsense" / "lb_anim_active"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(name, encoding="utf-8")
+            except OSError:
+                pass
             if hasattr(self, "lb_anim_pill"):
                 set_pill(self.lb_anim_pill, f"● {name.replace('_', ' ').upper()}", "green")
             for n, b in getattr(self, "_lb_anim_btns", {}).items():

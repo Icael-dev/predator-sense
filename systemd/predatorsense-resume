@@ -7,6 +7,13 @@
 ACTION="$1"
 SLEEP_TYPE="$2"
 
+# On sleep entry, stop any foreground custom lightbar runner cleanly so the
+# WMBH handle is not left stale during suspend/hibernate.
+if [ "$ACTION" = "pre" ]; then
+    pkill -f "predatorsense lightbar anim " >/dev/null 2>&1 || true
+    exit 0
+fi
+
 [ "$ACTION" = "post" ] || exit 0
 
 case "$SLEEP_TYPE" in
@@ -23,8 +30,11 @@ esac
         systemctl start --no-block predatorsense-perms.service >/dev/null 2>&1 || true
     fi
 
-    # Restore each active user session's RGB profile / animation and re-open
-    # hidraw in predatorsense-buttond cleanly.
+    # Locate the installed predatorsense binary.
+    PS_BIN="$(command -v predatorsense 2>/dev/null || echo /usr/bin/predatorsense)"
+
+    # Restore each active user session's RGB profile / animation, custom
+    # lightbar animation, power policy, and re-open hidraw cleanly.
     for runtime_dir in /run/user/*; do
         [ -d "$runtime_dir" ] || continue
         uid="${runtime_dir##*/}"
@@ -36,6 +46,7 @@ esac
 
         user="$(id -nu "$uid" 2>/dev/null || true)"
         [ -n "$user" ] || continue
+        user_home="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)"
 
         runuser -u "$user" -- env \
             XDG_RUNTIME_DIR="$runtime_dir" \
@@ -51,6 +62,23 @@ esac
             XDG_RUNTIME_DIR="$runtime_dir" \
             DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus" \
             systemctl --user try-restart --no-block predatorsense-powerwatch.service >/dev/null 2>&1 || true
+
+        # Re-apply power-policy / battery limit state if configured (best-effort).
+        if [ -x "$PS_BIN" ]; then
+            runuser -u "$user" -- "$PS_BIN" power-policy apply >/dev/null 2>&1 || true
+        fi
+
+        # Resume active custom rear lightbar animation if one was running.
+        lb_file="$user_home/.cache/predatorsense/lb_anim_active"
+        if [ -n "$user_home" ] && [ -f "$lb_file" ] && [ ! -L "$lb_file" ] && [ -x "$PS_BIN" ]; then
+            lb_name="$(tr -d '[:space:]' < "$lb_file" 2>/dev/null || true)"
+            case "$lb_name" in
+                ''|*..*|*/*|*[![:alnum:]_.-]*) ;;
+                *)
+                    runuser -u "$user" -- "$PS_BIN" lightbar anim "$lb_name" >/dev/null 2>&1 &
+                    ;;
+            esac
+        fi
     done
 ) >/dev/null 2>&1 &
 
