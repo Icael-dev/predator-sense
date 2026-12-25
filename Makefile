@@ -35,6 +35,7 @@ UDEV_RULE        := udev/70-predatorsense.rules
 SYSTEMD_UNIT     := systemd/predatorsense-restore.service
 SYSTEMD_WATCH_UNIT := systemd/predatorsense-powerwatch.service
 SYSTEMD_BUTTON_UNIT := systemd/predatorsense-button.service
+SYSTEMD_GAMESYNC_UNIT := systemd/predatorsense-gamesync.service
 SYSTEMD_PERMS_UNIT := systemd/predatorsense-perms.service
 SYSTEMD_SLEEP_HOOK := systemd/predatorsense-resume
 MODULES_LOAD_CONF := modules-load.d/predatorsense.conf
@@ -113,6 +114,9 @@ install:
 	@printf '$(G)==>$(N) Installing systemd unit to $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_BUTTON_UNIT))\n'
 	@sed 's|@PREDATORSENSE_BIN@|$(BINDIR)|g' $(SYSTEMD_BUTTON_UNIT) \
 	    | install -Dm644 /dev/stdin $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_BUTTON_UNIT))
+	@printf '$(G)==>$(N) Installing systemd unit to $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_GAMESYNC_UNIT))\n'
+	@sed 's|@PREDATORSENSE_SHARE@|$(SHAREDIR)|g' $(SYSTEMD_GAMESYNC_UNIT) \
+	    | install -Dm644 /dev/stdin $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_GAMESYNC_UNIT))
 	@printf '$(G)==>$(N) Installing systemd perms unit to $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/$(notdir $(SYSTEMD_PERMS_UNIT))\n'
 	@install -Dm644 $(SYSTEMD_PERMS_UNIT) $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/$(notdir $(SYSTEMD_PERMS_UNIT))
 	@printf '$(G)==>$(N) Installing systemd-sleep resume hook to $(DESTDIR)$(SYSTEMD_SLEEP_DIR)/$(notdir $(SYSTEMD_SLEEP_HOOK))\n'
@@ -258,6 +262,7 @@ uninstall:
 	@printf '$(G)==>$(N) Removing $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_WATCH_UNIT))\n'
 	@rm -f  $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_WATCH_UNIT))
 	@rm -f  $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_BUTTON_UNIT))
+	@rm -f  $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_GAMESYNC_UNIT))
 	@if [ -z "$(DESTDIR)" ] && command -v systemctl >/dev/null 2>&1; then \
 	    systemctl disable --now predatorsense-perms.service 2>/dev/null || true; \
 	fi

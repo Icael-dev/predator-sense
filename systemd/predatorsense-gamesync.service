@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Run PredatorSense Game Sync rules in the background even when the GTK 4
+# desktop window is closed. Enable per-user with:
+#
+#     systemctl --user enable --now predatorsense-gamesync.service
+
+[Unit]
+Description=PredatorSense Game Sync background rule watcher
+After=graphical-session-pre.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 @PREDATORSENSE_SHARE@/app/gamesyncd.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

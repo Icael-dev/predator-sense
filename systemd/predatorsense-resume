@@ -63,6 +63,11 @@ esac
             DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus" \
             systemctl --user try-restart --no-block predatorsense-powerwatch.service >/dev/null 2>&1 || true
 
+        runuser -u "$user" -- env \
+            XDG_RUNTIME_DIR="$runtime_dir" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus" \
+            systemctl --user try-restart --no-block predatorsense-gamesync.service >/dev/null 2>&1 || true
+
         # Re-apply power-policy / battery limit state if configured (best-effort).
         if [ -x "$PS_BIN" ]; then
             runuser -u "$user" -- "$PS_BIN" power-policy apply >/dev/null 2>&1 || true
