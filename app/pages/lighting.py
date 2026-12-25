@@ -340,6 +340,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self._syncing_kb_bright = False
         self._timeout_debounce_id = 0
         self._lb_anim_proc: Any = None
+        self._active_lb_anim: str | None = None
         self._kb_bright_debounce_id = 0
         self._lb_bright_debounce_id = 0
         self._lb_speed_debounce_id = 0
@@ -1162,6 +1163,7 @@ class LightingPage(Gtk.ScrolledWindow):
                 p.write_text(norm, encoding="utf-8")
             except OSError:
                 pass
+            self._sync_preview()
 
     def _on_lba_speed_changed(self, scale: Gtk.Scale) -> None:
         try:
@@ -1170,6 +1172,7 @@ class LightingPage(Gtk.ScrolledWindow):
             p.write_text(f"{float(scale.get_value()):.2f}", encoding="utf-8")
         except OSError:
             pass
+        self._sync_preview()
 
     def _on_lb_subtab(self, _btn: Gtk.Button, key: str) -> None:
         self.lb_cat_stack.set_visible_child_name(key)
@@ -1181,6 +1184,7 @@ class LightingPage(Gtk.ScrolledWindow):
     def _stop_lb_anim(self) -> None:
         proc = self._lb_anim_proc
         self._lb_anim_proc = None
+        self._active_lb_anim = None
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
@@ -1190,6 +1194,7 @@ class LightingPage(Gtk.ScrolledWindow):
             set_pill(self.lb_anim_pill, "○ IDLE", "muted")
         for b in getattr(self, "_lb_anim_btns", {}).values():
             b.remove_css_class("active")
+        self._sync_preview()
 
     def _launch_lb_anim(self, name: str) -> None:
         import subprocess
@@ -1202,10 +1207,12 @@ class LightingPage(Gtk.ScrolledWindow):
                 start_new_session=True,
                 close_fds=True,
             )
+            self._active_lb_anim = name
             if hasattr(self, "lb_anim_pill"):
                 set_pill(self.lb_anim_pill, f"● {name.replace('_', ' ').upper()}", "green")
             for n, b in getattr(self, "_lb_anim_btns", {}).items():
                 (b.add_css_class if n == name else b.remove_css_class)("active")
+            self._sync_preview()
         except OSError as exc:
             self._toast(f"Lightbar anim failed: {exc}")
 
@@ -1607,11 +1614,13 @@ class LightingPage(Gtk.ScrolledWindow):
         if self._kb_bright_debounce_id:
             GLib.source_remove(self._kb_bright_debounce_id)
             self._lb_anim_proc: Any = None
+        self._active_lb_anim: str | None = None
         self._kb_bright_debounce_id = 0
         self._kb_bright_debounce_id = GLib.timeout_add(120, self._apply_kb_brightness_now)
 
     def _apply_kb_brightness_now(self) -> bool:
         self._lb_anim_proc: Any = None
+        self._active_lb_anim: str | None = None
         self._kb_bright_debounce_id = 0
         if self._destroyed or self.client is None:
             return False
@@ -1752,11 +1761,18 @@ class LightingPage(Gtk.ScrolledWindow):
 
     def _sync_preview(self) -> None:
         kb_col = parse_color(self.kb_color_entry.get_text()) or self._accent
-        lb_col = parse_color(self.lb_color_entry.get_text()) or self._accent
         kb_b = _pct_to_preview_byte(self.kb_brightness.get_value())
         lb_b = _pct_to_preview_byte(self.lb_brightness.get_value())
-        lb_s = max(1, min(10, int(round(self.lb_speed.get_value()))))
-        lb_mode = self._selected_lb_mode or "static"
+        if self._active_lb_anim:
+            lb_mode = self._active_lb_anim
+            raw_lba_c = self.lba_color_entry.get_text() if hasattr(self, "lba_color_entry") else ""
+            lb_col = parse_color(raw_lba_c) or parse_color(self.lb_color_entry.get_text()) or self._accent
+            raw_spd = float(self.lba_speed.get_value()) if hasattr(self, "lba_speed") else 1.0
+            lb_s = max(1, min(10, int(round(1.0 + (raw_spd - 0.25) * (9.0 / 24.75)))))
+        else:
+            lb_col = parse_color(self.lb_color_entry.get_text()) or self._accent
+            lb_s = max(1, min(10, int(round(self.lb_speed.get_value()))))
+            lb_mode = self._selected_lb_mode or "static"
 
         self.kb_preview.set_state(kb_mode=self._selected_kb_mode, kb_color=kb_col, kb_bright=kb_b)
         self.lb_preview.set_state(mode=lb_mode, color=lb_col, brightness=lb_b, speed=lb_s)

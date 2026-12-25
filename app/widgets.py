@@ -1325,7 +1325,7 @@ class LightbarPreview(Gtk.DrawingArea):
         cy = y0 + ch / 2.0
         bar_h = min(18.0, ch * 0.28)
         mode = self._mode.lower()
-        base_int = 0.0 if mode == "off" else max(0.08, self._bright / 255.0)
+        base_int = 0.0 if (mode == "off" or self._bright <= 0) else (self._bright / 255.0)
         rr, gg, bb, _ = hex_to_rgba(self._color)
         segs = 28
         seg_w = (bar_r - bar_l) / segs
@@ -1348,10 +1348,112 @@ class LightbarPreview(Gtk.DrawingArea):
         st = (self._phase / (2.0 * math.pi)) % 1.0
         strobe_on = 1.0 if (st < 0.18 or 0.30 <= st < 0.44) else 0.06
 
+        # Helper to sample a multi-stop RGB gradient (0..1)
+        def _grad(f: float, stops: tuple[tuple[float, tuple[float, float, float]], ...]) -> tuple[float, float, float]:
+            u = f % 1.0
+            for j in range(len(stops) - 1):
+                p0, c0 = stops[j]
+                p1, c1 = stops[j + 1]
+                if p0 <= u <= p1:
+                    k = (u - p0) / max(1e-9, p1 - p0)
+                    return (
+                        c0[0] + (c1[0] - c0[0]) * k,
+                        c0[1] + (c1[1] - c0[1]) * k,
+                        c0[2] + (c1[2] - c0[2]) * k,
+                    )
+            return stops[0][1]
+
+        # Precompute whole-strip custom animation color/luminance when active
+        custom_col: tuple[float, float, float] | None = None
+        custom_lum: float = base_int
+        ph_norm = (self._phase / (2.0 * math.pi)) % 1.0
+        if mode == "police_strobe":
+            if st < 0.18 or 0.24 <= st < 0.40:
+                custom_col, custom_lum = (1.0, 0.0, 0.13), base_int
+            elif 0.50 <= st < 0.68 or 0.74 <= st < 0.90:
+                custom_col, custom_lum = (0.0, 0.40, 1.0), base_int
+            else:
+                custom_col, custom_lum = (0.0, 0.0, 0.0), 0.0
+        elif mode == "rgb_blackout":
+            pal = ((1.0, 0.0, 0.19), (0.0, 1.0, 0.40), (0.0, 0.53, 1.0), (0.0, 0.90, 1.0), (1.0, 0.0, 0.83), (1.0, 0.80, 0.0))
+            pos = (self._phase * 0.65) % len(pal)
+            sub = pos % 1.0
+            custom_col = pal[int(pos)] if sub < 0.62 else (0.0, 0.0, 0.0)
+            custom_lum = base_int if sub < 0.62 else 0.0
+        elif mode == "club_strobe":
+            pal = ((1.0, 0.0, 0.67), (0.0, 0.94, 1.0), (0.66, 1.0, 0.0), (1.0, 0.60, 0.0), (0.55, 0.32, 1.0), (1.0, 0.12, 0.26))
+            pos = (self._phase * 0.75) % len(pal)
+            sub = pos % 1.0
+            on = sub < 0.16 or 0.28 <= sub < 0.44
+            custom_col = pal[int(pos)] if on else (0.0, 0.0, 0.0)
+            custom_lum = base_int if on else 0.0
+        elif mode == "neon_flash":
+            pal = ((0.0, 0.90, 1.0), (1.0, 0.0, 0.67), (0.49, 1.0, 0.0), (1.0, 0.67, 0.0), (0.55, 0.32, 1.0), (1.0, 0.12, 0.26))
+            pos = (self._phase * 0.55) % len(pal)
+            custom_col = pal[int(pos)]
+            custom_lum = base_int if (pos % 1.0) < 0.65 else base_int * 0.24
+        elif mode == "cyberpunk_pulse":
+            custom_col = _grad(ph_norm, ((0.0, (0.0, 0.92, 1.0)), (0.35, (0.47, 0.16, 1.0)), (0.70, (1.0, 0.0, 0.69)), (1.0, (0.0, 0.92, 1.0))))
+            custom_lum = base_int * (0.47 + 0.53 * (0.5 + 0.5 * math.sin(self._phase * 1.4)))
+        elif mode == "sunset_cycle":
+            custom_col = _grad(ph_norm, ((0.0, (1.0, 0.43, 0.0)), (0.32, (1.0, 0.18, 0.41)), (0.66, (0.57, 0.14, 0.82)), (1.0, (1.0, 0.43, 0.0))))
+        elif mode == "aurora_bar":
+            custom_col = _grad(ph_norm, ((0.0, (0.05, 0.71, 0.47)), (0.34, (0.0, 0.82, 1.0)), (0.68, (0.57, 0.18, 0.94)), (1.0, (0.05, 0.71, 0.47))))
+        elif mode == "lava_bar":
+            custom_col = _grad(ph_norm, ((0.0, (0.47, 0.04, 0.01)), (0.45, (1.0, 0.25, 0.0)), (0.75, (1.0, 0.69, 0.08)), (1.0, (0.47, 0.04, 0.01))))
+            custom_lum = base_int * (0.40 + 0.60 * (0.5 + 0.5 * math.sin(self._phase * 1.2)))
+        elif mode == "ocean_bar":
+            u = 0.5 + 0.5 * math.sin(self._phase * 0.9)
+            custom_col = (0.08 * u, 0.18 + 0.76 * u, 0.61 + 0.39 * u)
+            custom_lum = base_int * (0.45 + 0.55 * (0.5 + 0.5 * math.cos(self._phase * 0.7)))
+        elif mode == "fire_bar":
+            f = 0.5 + 0.5 * math.sin(self._phase * 5.2 + math.sin(self._phase * 9.7))
+            custom_col = (1.0, 0.86, 0.27) if f > 0.78 else ((1.0, 0.40, 0.0) if f > 0.48 else (0.80, 0.09, 0.0))
+            custom_lum = base_int * (0.18 + 0.82 * f)
+        elif mode == "toxic_bar":
+            if st > 0.84:
+                custom_col, custom_lum = (0.0, 0.0, 0.0), 0.0
+            else:
+                u = 0.5 + 0.5 * math.sin((st / 0.84) * 2.0 * math.pi)
+                custom_col = (0.08 + 0.53 * u, 0.78 + 0.22 * u, 0.07 * u)
+                custom_lum = base_int * (0.31 + 0.69 * u)
+        elif mode == "gold_pulse":
+            u = 0.5 - 0.5 * math.cos(self._phase)
+            custom_col = (1.0, 0.51 + 0.37 * u, 0.19 * u)
+            custom_lum = base_int * (0.18 + 0.82 * u)
+        elif mode == "ice_bar":
+            u = 0.5 + 0.5 * math.sin(self._phase * 0.85)
+            custom_col = (0.06 + 0.76 * u, 0.47 + 0.53 * u, 1.0)
+            custom_lum = base_int * (0.35 + 0.65 * u)
+        elif mode == "heartbeat_bar":
+            b1 = math.exp(-((st - 0.14) / 0.055) ** 2)
+            b2 = 0.72 * math.exp(-((st - 0.30) / 0.065) ** 2)
+            custom_col = (rr, gg, bb)
+            custom_lum = base_int * (0.11 + 0.89 * min(1.0, max(b1, b2)))
+        elif mode == "rainbow_cycle":
+            custom_col = (neon_r, neon_g, neon_b)
+        elif mode == "breathing_rotate":
+            custom_col = (neon_r, neon_g, neon_b)
+            custom_lum = base_int * (0.18 + 0.82 * (0.5 + 0.5 * math.sin(self._phase * 1.4)))
+        elif mode == "breathing_bar":
+            wave = 0.5 - 0.5 * math.cos(self._phase)
+            custom_col = (rr, gg, bb)
+            custom_lum = base_int * (0.06 + 0.94 * (wave ** 1.35))
+        elif mode == "strobe_bar":
+            custom_col = (rr, gg, bb) if strobe_on > 0.5 else (0.0, 0.0, 0.0)
+            custom_lum = base_int if strobe_on > 0.5 else 0.0
+        elif mode == "wave_bar":
+            crest = (0.5 + 0.5 * math.sin(self._phase * 1.3)) ** 1.8
+            custom_col = (rr, gg, bb)
+            custom_lum = base_int * (0.11 + 0.89 * crest)
+
         for i in range(segs):
             t = i / max(1, segs - 1)
             sx = bar_l + i * seg_w
-            if mode == "rainbow":
+            if custom_col is not None:
+                cr_c, cg_c, cb_c = custom_col
+                lum = custom_lum
+            elif mode == "rainbow":
                 ph = t * 2.0 * math.pi - self._phase
                 cr_c = 0.5 + 0.5 * math.sin(ph)
                 cg_c = 0.5 + 0.5 * math.sin(ph + 2.094)
