@@ -1219,7 +1219,8 @@ def _step_brightness_perceptual(cur_byte: int, delta: int,
     if not delta:
         return cur
     pct = 0.0 if cur <= 0 else (100.0 if cur >= 255 else ((cur / 255.0) ** (1.0 / gamma)) * 100.0)
-    new_pct = max(0.0, min(100.0, pct + float(delta) * float(step_pct)))
+    snapped = round(pct / float(step_pct)) * float(step_pct)
+    new_pct = max(0.0, min(100.0, snapped + float(delta) * float(step_pct)))
     if new_pct <= 0.0:
         return 0
     if new_pct >= 100.0:

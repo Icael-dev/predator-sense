@@ -376,12 +376,13 @@ def _toggle_app(_node: Path) -> None:
 
 
 def _step_brightness_perceptual(cur_byte: int, delta: int, step_pct: float = 5.0, gamma: float = 1.7) -> int:
-    """Step hardware brightness (0..255) by perceptual percentage increments."""
+    """Step hardware brightness (0..255) on a clean perceptual % grid (0, 5, 10, ..., 100)."""
     cur = max(0, min(255, int(cur_byte)))
     if not delta:
         return cur
     pct = 0.0 if cur <= 0 else (100.0 if cur >= 255 else ((cur / 255.0) ** (1.0 / gamma)) * 100.0)
-    new_pct = max(0.0, min(100.0, pct + float(delta) * float(step_pct)))
+    snapped = round(pct / float(step_pct)) * float(step_pct)
+    new_pct = max(0.0, min(100.0, snapped + float(delta) * float(step_pct)))
     if new_pct <= 0.0:
         return 0
     if new_pct >= 100.0:
