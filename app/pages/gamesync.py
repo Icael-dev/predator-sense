@@ -56,6 +56,12 @@ class GameSyncPage(Gtk.ScrolledWindow):
         self._scene_names: list[str] = sorted(
             self.client.list_unified_themes().keys()
         ) if self.client is not None else []
+        self._anim_names: list[str] = sorted(
+            self.client.list_animations().keys()
+        ) if self.client is not None else []
+        self._design_names: list[str] = sorted(
+            self.client.list_designs().keys()
+        ) if self.client is not None else []
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         root.set_margin_top(18)
@@ -125,11 +131,15 @@ class GameSyncPage(Gtk.ScrolledWindow):
         pr_box.append(self.combo_profile)
 
         sc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        sc_box.append(make_label("UNIFIED RGB SCENE", "ps-kv-label"))
+        sc_box.append(make_label("RGB SCENE / ANIM / DESIGN", "ps-kv-label"))
         self.combo_scene = Gtk.ComboBoxText()
-        self.combo_scene.append("", "(no scene)")
+        self.combo_scene.append("", "(keep current)")
         for sname in self._scene_names:
-            self.combo_scene.append(sname, sname)
+            self.combo_scene.append(f"scene:{sname}", f"Scene · {sname}")
+        for aname in self._anim_names:
+            self.combo_scene.append(f"anim:{aname}", f"Anim · {aname}")
+        for dname in self._design_names:
+            self.combo_scene.append(f"design:{dname}", f"Design · {dname}")
         self.combo_scene.set_active(0)
         sc_box.append(self.combo_scene)
 
@@ -371,11 +381,27 @@ class GameSyncPage(Gtk.ScrolledWindow):
                 lambda p=prof: self.client.set_power_profile(p),
             )
         if scene:
-            parts.append(f"scene:{scene}")
-            self._run_action(
-                f"game-sync scene → {scene}",
-                lambda s=scene: self.client.unified_apply(s),
-            )
+            if scene.startswith("anim:"):
+                aname = scene.split(":", 1)[1]
+                parts.append(f"anim:{aname}")
+                self._run_action(
+                    f"game-sync anim → {aname}",
+                    lambda a=aname: self.client.rgb_animate(a),
+                )
+            elif scene.startswith("design:"):
+                dname = scene.split(":", 1)[1]
+                parts.append(f"design:{dname}")
+                self._run_action(
+                    f"game-sync design → {dname}",
+                    lambda d=dname: self.client.rgb_design(d),
+                )
+            else:
+                sname = scene.split(":", 1)[1] if scene.startswith("scene:") else scene
+                parts.append(f"scene:{sname}")
+                self._run_action(
+                    f"game-sync scene → {sname}",
+                    lambda s=sname: self.client.unified_apply(s),
+                )
         if fan_mode in ("auto", "max") and self._fan_info.get("available"):
             parts.append(f"fan:{fan_mode}")
             info = dict(self._fan_info)
@@ -420,7 +446,9 @@ class GameSyncPage(Gtk.ScrolledWindow):
             if rule.get("profile"):
                 pills.append(make_pill(f"Profile: {POWER_LABELS.get(rule['profile'], rule['profile'])}", "cyan"))
             if rule.get("scene"):
-                pills.append(make_pill(f"Scene: {rule['scene']}", "amber"))
+                sc = str(rule["scene"])
+                lbl = sc.replace(":", ": ", 1).capitalize() if ":" in sc else f"Scene: {sc}"
+                pills.append(make_pill(lbl, "amber"))
             if rule.get("fan_mode"):
                 pills.append(make_pill(f"Fan: {rule['fan_mode'].upper()}", "green"))
             if rule.get("restore_on_exit", True):
