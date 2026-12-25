@@ -612,6 +612,7 @@ class LightingPage(Gtk.ScrolledWindow):
         mode_card.append(div)
 
         self.kb_cat_stack = Gtk.Stack()
+        self.kb_cat_stack.set_vhomogeneous(False)
         self.kb_cat_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.kb_cat_stack.set_transition_duration(100)
         mode_card.append(self.kb_cat_stack)
@@ -801,9 +802,10 @@ class LightingPage(Gtk.ScrolledWindow):
         if anims:
             anim_scroll = Gtk.ScrolledWindow()
             anim_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            anim_scroll.set_vexpand(True)
             anim_scroll.set_propagate_natural_height(True)
-            anim_scroll.set_min_content_height(120)
-            anim_scroll.set_max_content_height(168)
+            anim_scroll.set_min_content_height(220)
+            anim_scroll.set_max_content_height(340)
             anim_scroll.set_child(aflow)
             anim_view.append(anim_scroll)
         self.anim_err_label = make_label("", "ps-muted", wrap=True)
