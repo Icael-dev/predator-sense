@@ -1,15 +1,32 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Vortex Drift: multicolor circular wheel whose center wanders smoothly around the keyboard."""
+"""Vortex Drift: multicolor circular wheel whose center glides smoothly between random targets."""
 
 import colorsys
 import math
+import random
 
 NAME = "vortex_drift"
-DESCRIPTION = "Multicolor wheel with a wandering center moving in all directions"
+DESCRIPTION = "Multicolor wheel gliding smoothly to random points across the keyboard"
 FPS = 30
 
 SPIN_SPEED = 0.34       # full rotations per second
 SWIRL = 0.55            # spiral twist around the wandering center
+MOVE_SPEED = 0.42       # normalized board units per second
+
+_last_t = None
+_sx, _sy = 0.50, 0.50   # current segment start
+_tx, _ty = 0.50, 0.50   # current segment target
+_prog = 1.0             # 0..1 progress along segment
+_dur = 1.0              # seconds for current segment
+
+
+def _pick_target(cx, cy):
+    for _ in range(12):
+        nx = random.uniform(0.08, 0.92)
+        ny = random.uniform(0.10, 0.90)
+        if math.hypot(nx - cx, ny - cy) >= 0.32:
+            return nx, ny
+    return random.uniform(0.08, 0.92), random.uniform(0.10, 0.90)
 
 
 def _cell_xy(num_cells, keymap):
@@ -43,9 +60,26 @@ def _cell_xy(num_cells, keymap):
 
 
 def render(t, num_cells, keymap):
-    # Incommensurate frequencies create smooth, non-repeating wandering in all directions.
-    cx = 0.50 + 0.26 * math.sin(t * 0.73) + 0.14 * math.sin(t * 1.91 + 0.8)
-    cy = 0.50 + 0.24 * math.cos(t * 0.61 + 1.3) + 0.12 * math.sin(t * 1.47 + 2.4)
+    global _last_t, _sx, _sy, _tx, _ty, _prog, _dur
+    if _last_t is None or t < _last_t:
+        dt = 1.0 / FPS
+    else:
+        dt = min(0.5, max(0.0, t - _last_t))
+    _last_t = t
+
+    _prog += dt / max(0.1, _dur)
+    if _prog >= 1.0:
+        _sx, _sy = _tx, _ty
+        _tx, _ty = _pick_target(_sx, _sy)
+        dist = math.hypot(_tx - _sx, _ty - _sy)
+        _dur = max(0.45, dist / MOVE_SPEED)
+        _prog = 0.0
+
+    # Smoothstep ease-in-out for natural gliding motion
+    u = _prog * _prog * (3.0 - 2.0 * _prog)
+    cx = _sx + (_tx - _sx) * u
+    cy = _sy + (_ty - _sy) * u
+
     buf = bytearray(num_cells * 3)
     for i, (nx, ny) in enumerate(_cell_xy(num_cells, keymap)):
         vx = nx - cx
