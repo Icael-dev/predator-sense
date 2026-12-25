@@ -39,7 +39,7 @@ an untested laptop.
 - **Rear lightbar `wave` mode (`0x04`)** is **monochrome** on tested hardware and
   uses the selected RGB color.
 - **Built-in EC keyboard effects** do not expose a hardware speed register.
-  Live animation speed control (`0.25×–3.0×`) applies to per-key Python
+  Live animation speed control (`0.25×–5.0×`) applies to per-key Python
   animations only.
 - **Hardware `Fn + F11` / `Fn + F12` brightness keys** do not adjust brightness
   while a live per-key Python animation is actively streaming frames; use the
