@@ -3639,19 +3639,54 @@ def cmd_lightbar_anim(args: argparse.Namespace) -> None:
     _signal.signal(_signal.SIGTERM, _sigterm)
 
     print(f"running lightbar animation '{path.stem}' at {fps} FPS — Ctrl-C to stop")
+    lb_speed_file = RUNTIME_DIR / "lb_anim_speed"
+    lb_bright_file = RUNTIME_DIR / "lb_anim_bright"
+
+    def _read_lb_speed() -> float:
+        try:
+            if not lb_speed_file.is_symlink() and lb_speed_file.is_file():
+                return clamp_anim_speed(lb_speed_file.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            pass
+        return 1.0
+
+    def _read_lb_bright() -> int:
+        try:
+            if not lb_bright_file.is_symlink() and lb_bright_file.is_file():
+                return max(0, min(255, int(lb_bright_file.read_text(encoding="utf-8").strip())))
+        except (OSError, ValueError):
+            pass
+        return 255
+
     start = time.time()
+    last_tick = start
+    last_sync = start
+    elapsed = 0.0
+    cur_speed = _read_lb_speed()
+    cur_bright = _read_lb_bright()
     deadline = (start + args.timeout) if args.timeout > 0 else None
     while not stop["v"]:
-        t = time.time() - start
-        if deadline and time.time() >= deadline:
+        now = time.time()
+        if deadline and now >= deadline:
             break
+        if (now - last_sync) >= 0.25:
+            last_sync = now
+            cur_speed = _read_lb_speed()
+            cur_bright = _read_lb_bright()
+        elapsed += max(0.0, now - last_tick) * cur_speed
+        last_tick = now
         try:
-            state = mod.step(t)
+            state = mod.step(elapsed)
         except Exception as e:
             sys.stderr.write(f"animation step failed: {e}\n")
             break
         if isinstance(state, dict):
-            _apply_lb_step(state)
+            s = dict(state)
+            if "brightness" in s:
+                s["brightness"] = max(0, min(255, int(round(int(s["brightness"]) * (cur_bright / 255.0)))))
+            else:
+                s["brightness"] = cur_bright
+            _apply_lb_step(s)
         time.sleep(period)
 
     # Turn the bar off cleanly when the animation ends. The user can

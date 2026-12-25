@@ -1086,6 +1086,31 @@ class LightingPage(Gtk.ScrolledWindow):
         lba_hdr.append(lba_stop_btn)
         lb_anim_view.append(lba_hdr)
 
+        # Live brightness & speed controls for custom lightbar animations
+        lba_sliders = Gtk.Grid(column_spacing=20, row_spacing=10)
+        lba_sliders.set_column_homogeneous(True)
+        self.lba_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        self.lba_brightness.set_draw_value(True)
+        self.lba_brightness.set_digits(0)
+        self.lba_brightness.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
+        self.lba_brightness.set_value(self.lb_brightness.get_value())
+        self.lba_brightness.connect("value-changed", self._on_lba_brightness_changed)
+
+        self.lba_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 5.0, 0.05)
+        self.lba_speed.set_draw_value(True)
+        self.lba_speed.set_digits(2)
+        self.lba_speed.set_format_value_func(lambda _s, v: f"{v:.2f}×")
+        self.lba_speed.set_value(1.0)
+        self.lba_speed.connect("value-changed", self._on_lba_speed_changed)
+
+        lba_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        lba_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._control_row(lba_left, "Brightness", self.lba_brightness)
+        self._control_row(lba_right, "Speed", self.lba_speed)
+        lba_sliders.attach(lba_left, 0, 0, 1, 1)
+        lba_sliders.attach(lba_right, 1, 0, 1, 1)
+        lb_anim_view.append(lba_sliders)
+
         lb_anims = sorted(
             n for n in (self.client.list_lightbar_animations() if self.client else {})
             if n != "custom_template"
@@ -1098,7 +1123,7 @@ class LightingPage(Gtk.ScrolledWindow):
             lba_flow.set_selection_mode(Gtk.SelectionMode.NONE)
             lba_flow.set_row_spacing(8)
             lba_flow.set_column_spacing(8)
-            lba_flow.set_max_children_per_line(4)
+            lba_flow.set_max_children_per_line(5)
             lba_flow.set_homogeneous(True)
             for name in lb_anims:
                 btn = Gtk.Button(label=name.replace("_", " ").title())
@@ -1112,6 +1137,23 @@ class LightingPage(Gtk.ScrolledWindow):
         box.append(ctrl_card)
         self._update_lb_color_sensitivity()
         return box
+
+    def _on_lba_brightness_changed(self, scale: Gtk.Scale) -> None:
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "lb_anim_bright"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            val = _pct_to_byte(scale.get_value())
+            p.write_text(str(val), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _on_lba_speed_changed(self, scale: Gtk.Scale) -> None:
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "lb_anim_speed"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"{float(scale.get_value()):.2f}", encoding="utf-8")
+        except OSError:
+            pass
 
     def _on_lb_subtab(self, _btn: Gtk.Button, key: str) -> None:
         self.lb_cat_stack.set_visible_child_name(key)
