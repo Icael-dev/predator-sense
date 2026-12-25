@@ -29,9 +29,13 @@ PREDATOR_VID = "04f2"
 PREDATOR_PID = "0117"
 PREDATOR_INTERFACE = "02"
 PRESS_REPORT = bytes.fromhex("04 81 ff")
+BRIGHT_DOWN_REPORT = bytes.fromhex("04 7d ff")   # Fn + F11 (confirmed on PH18-71)
+BRIGHT_UP_REPORT = bytes.fromhex("04 7c ff")     # Fn + F12 (confirmed on PH18-71)
 RELEASE_REPORT = bytes.fromhex("04 00 00")
 _HID_READ_SIZE = 64
 _SAFE_HIDRAW_RE = re.compile(r"^hidraw\d+$")
+_SYSFS_PS_ROOT = Path("/sys/class/predatorsense")
+_DEFAULT_PROFILE_PATH = Path.home() / ".config" / "predatorsense" / "profiles" / "default.json"
 
 
 def _read_text(path: Path) -> str | None:
@@ -145,6 +149,10 @@ class PredatorButtonStateMachine:
             self._pressed = True
             self._last_press_ts = now
             return "pressed"
+        if raw == BRIGHT_DOWN_REPORT:
+            return "bright_down"
+        if raw == BRIGHT_UP_REPORT:
+            return "bright_up"
         if raw == RELEASE_REPORT:
             if not self._pressed:
                 return None
@@ -160,6 +168,7 @@ class PredatorButtonMonitor:
         self,
         on_press: Callable[[Path], None],
         *,
+        on_brightness: Callable[[int], None] | None = None,
         debounce_seconds: float = 0.25,
         poll_timeout: float = 0.3,
         reconnect_initial: float = 1.0,
@@ -171,6 +180,7 @@ class PredatorButtonMonitor:
         poll_fn: Callable[[int, float], bool] | None = None,
     ):
         self._on_press = on_press
+        self._on_brightness = on_brightness
         self._sm = PredatorButtonStateMachine(debounce_seconds=debounce_seconds)
         self._poll_timeout = max(0.05, float(poll_timeout))
         self._reconnect_initial = max(0.1, float(reconnect_initial))
@@ -267,11 +277,17 @@ class PredatorButtonMonitor:
                 return
             if not data:
                 return
-            if self._sm.feed(data) == "pressed":
+            ev = self._sm.feed(data)
+            if ev == "pressed":
                 try:
                     self._on_press(node)
                 except Exception as exc:
                     sys.stderr.write(f"predatorsense-buttond: callback error: {exc}\n")
+            elif ev in ("bright_down", "bright_up") and self._on_brightness is not None:
+                try:
+                    self._on_brightness(-1 if ev == "bright_down" else 1)
+                except Exception as exc:
+                    sys.stderr.write(f"predatorsense-buttond: brightness callback error: {exc}\n")
 
 
 _GUI_ENV_KEYS = (
@@ -359,8 +375,65 @@ def _toggle_app(_node: Path) -> None:
         sys.stderr.write(f"predatorsense-buttond: failed to launch app: {exc}\n")
 
 
+def _step_brightness_perceptual(cur_byte: int, delta: int, step_pct: float = 5.0, gamma: float = 1.7) -> int:
+    """Step hardware brightness (0..255) by perceptual percentage increments."""
+    cur = max(0, min(255, int(cur_byte)))
+    if not delta:
+        return cur
+    pct = 0.0 if cur <= 0 else (100.0 if cur >= 255 else ((cur / 255.0) ** (1.0 / gamma)) * 100.0)
+    new_pct = max(0.0, min(100.0, pct + float(delta) * float(step_pct)))
+    if new_pct <= 0.0:
+        return 0
+    if new_pct >= 100.0:
+        return 255
+    nxt = max(1, min(255, int(round(((new_pct / 100.0) ** gamma) * 255.0))))
+    if nxt == cur:
+        nxt = max(0, min(255, cur + (1 if delta > 0 else -1)))
+    return nxt
+
+
+def _update_default_brightness(brightness: int) -> None:
+    """Update only brightness in default.json so keepalive preserves Fn changes."""
+    import json
+
+    p = _DEFAULT_PROFILE_PATH
+    if p.is_symlink() or not p.is_file():
+        return
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data["brightness"] = str(int(brightness))
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+            os.replace(tmp, p)
+    except (OSError, json.JSONDecodeError):
+        pass
+
+
+def _step_keyboard_brightness(delta: int) -> None:
+    """Sync Fn+F11 (04 7d ff) / Fn+F12 (04 7c ff) to sysfs + default.json."""
+    if not _SYSFS_PS_ROOT.is_dir():
+        return
+    kb = next(iter(sorted(p for p in _SYSFS_PS_ROOT.glob("keyboard*") if p.is_dir())), None)
+    if kb is None:
+        return
+    try:
+        cur = int((kb / "brightness").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        cur = 200
+    nxt = _step_brightness_perceptual(cur, delta, step_pct=5.0, gamma=1.7)
+    try:
+        (kb / "brightness").write_text(str(nxt), encoding="utf-8")
+        mode = (kb / "mode").read_text(encoding="utf-8").strip().lower()
+        if mode != "off":
+            (kb / "apply").write_text("1", encoding="utf-8")
+        _update_default_brightness(nxt)
+    except OSError as exc:
+        sys.stderr.write(f"predatorsense-buttond: failed to update brightness: {exc}\n")
+
+
 def main() -> int:
-    monitor = PredatorButtonMonitor(on_press=_toggle_app)
+    monitor = PredatorButtonMonitor(on_press=_toggle_app, on_brightness=_step_keyboard_brightness)
 
     def _handle_sig(_sig, _frame) -> None:
         monitor.stop()
