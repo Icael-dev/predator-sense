@@ -882,6 +882,27 @@ class LightingPage(Gtk.ScrolledWindow):
         fill_btn.set_sensitive(self.client is not None)
         fill_btn.connect("clicked", lambda _b: self._on_fill_all_keys())
         cactions.append(fill_btn)
+
+        pin_lbl = make_label("Pin over anim", "ps-muted")
+        cactions.append(pin_lbl)
+        self.custom_overlay_switch = Gtk.Switch()
+        self.custom_overlay_switch.set_valign(Gtk.Align.CENTER)
+        self.custom_overlay_switch.set_active(True)
+        self.custom_overlay_switch.set_tooltip_text(
+            "When enabled, applied keys stay pinned on top of running per-key animations."
+        )
+        cactions.append(self.custom_overlay_switch)
+
+        self.custom_overlay_pill = make_pill("○ 0 PINNED", "muted")
+        cactions.append(self.custom_overlay_pill)
+
+        clear_pins_btn = Gtk.Button(label="Clear Pins")
+        clear_pins_btn.add_css_class("ps-btn-chip")
+        clear_pins_btn.set_sensitive(self.client is not None)
+        clear_pins_btn.connect("clicked", lambda _b: self._on_clear_pins())
+        cactions.append(clear_pins_btn)
+        self._refresh_overlay_pill()
+
         cspacer = Gtk.Box()
         cspacer.set_hexpand(True)
         cactions.append(cspacer)
@@ -1237,6 +1258,29 @@ class LightingPage(Gtk.ScrolledWindow):
             lambda c=hw_color: self.client.rgb_fill(c, brightness=bright, timeout=timeout),
         )
 
+    def _refresh_overlay_pill(self) -> None:
+        if not hasattr(self, "custom_overlay_pill"):
+            return
+        count = 0
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "key_overlay.json"
+            if not p.is_symlink() and p.is_file():
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    count = len(data)
+        except (OSError, ValueError):
+            count = 0
+        if count > 0:
+            set_pill(self.custom_overlay_pill, f"● {count} PINNED", "green")
+        else:
+            set_pill(self.custom_overlay_pill, "○ 0 PINNED", "muted")
+
+    def _on_clear_pins(self) -> None:
+        if self.client is None:
+            return
+        self._run_action("clear pinned keys", lambda: self.client.clear_key_overlay())
+        GLib.timeout_add(300, lambda: (self._refresh_overlay_pill(), False)[1])
+
     def _on_apply_custom_keys(self) -> None:
         if self.client is None:
             return
@@ -1252,11 +1296,17 @@ class LightingPage(Gtk.ScrolledWindow):
         hw_color = self._hw_color(color)
         bright = _pct_to_byte(self.kb_brightness.get_value())
         timeout = self._effective_timeout()
+        overlay = bool(getattr(self, "custom_overlay_switch", None) and self.custom_overlay_switch.get_active())
         self._set_active_design(None)
+        label = f"pin {len(keys)} key(s) {color}" if overlay else f"paint {len(keys)} key(s) {color}"
         self._run_action(
-            f"paint {len(keys)} key(s) {color}",
-            lambda c=hw_color: self.client.rgb_keys(keys, c, brightness=bright, timeout=timeout),
+            label,
+            lambda c=hw_color: self.client.rgb_keys(
+                keys, c, brightness=bright, timeout=timeout, overlay=overlay,
+            ),
         )
+        if overlay:
+            GLib.timeout_add(350, lambda: (self._refresh_overlay_pill(), False)[1])
 
     def _update_color_sensitivity(self) -> None:
         uses_color = self._selected_kb_mode.lower() not in _MULTICOLOR_EFFECTS

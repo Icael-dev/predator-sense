@@ -231,6 +231,7 @@ BG_PID_FILE = RUNTIME_DIR / "background.pid"
 BG_LOCK_FILE = RUNTIME_DIR / "background.lock"
 BG_LOG_FILE = RUNTIME_DIR / "background.log"
 ANIM_SPEED_FILE = RUNTIME_DIR / "anim_speed"
+KEY_OVERLAY_FILE = RUNTIME_DIR / "key_overlay.json"
 ANIM_COLOR_FILE = RUNTIME_DIR / "anim_color"
 ANIM_SPEED_MIN = 0.25
 ANIM_SPEED_MAX = 5.0
@@ -1231,6 +1232,49 @@ def _step_brightness_perceptual(cur_byte: int, delta: int,
     return nxt
 
 
+def read_key_overlay(path: Path = KEY_OVERLAY_FILE) -> dict[int, tuple[int, int, int]]:
+    """Read pinned Custom Keys overlay: {cell_idx: (r, g, b)}."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return {}
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[int, tuple[int, int, int]] = {}
+        for k, v in raw.items():
+            idx = int(k)
+            if isinstance(v, (list, tuple)) and len(v) == 3:
+                out[idx] = (
+                    max(0, min(255, int(v[0]))),
+                    max(0, min(255, int(v[1]))),
+                    max(0, min(255, int(v[2]))),
+                )
+        return out
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {}
+
+
+def write_key_overlay(overlay: dict[int, tuple[int, int, int]],
+                      path: Path = KEY_OVERLAY_FILE) -> None:
+    """Atomically persist pinned Custom Keys overlay."""
+    if path.is_symlink():
+        die(f"refusing to write through symlink: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {str(int(k)): [int(v[0]), int(v[1]), int(v[2])] for k, v in sorted(overlay.items())}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def clear_key_overlay(path: Path = KEY_OVERLAY_FILE) -> None:
+    """Remove persisted Custom Keys overlay if present."""
+    try:
+        if not path.is_symlink() and path.exists():
+            path.unlink()
+    except OSError:
+        pass
+
+
 def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
                     speed: float | None = None, color: str | None = None) -> None:
     """Render the animation in a background loop.
@@ -1288,6 +1332,8 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
     last_activity    = time.monotonic()
     last_bright_sync = time.monotonic()
     last_speed_sync  = time.monotonic()
+    last_overlay_sync = time.monotonic()
+    cur_overlay      = read_key_overlay()
     last_color_sync  = time.monotonic()
     cur_speed        = clamp_anim_speed(speed) if speed is not None else read_anim_speed()
     supports_color   = bool(getattr(mod, "SUPPORTS_COLOR", False) and callable(getattr(mod, "set_color", None)))
@@ -1377,8 +1423,18 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
                 time.sleep(0.5)
                 last_tick = time.monotonic()
                 continue
+            if cur_overlay:
+                out_buf = bytearray(frame)
+                for c_idx, (or_, og_, ob_) in cur_overlay.items():
+                    if 0 <= c_idx < num_cells:
+                        out_buf[c_idx * 3 + 0] = or_
+                        out_buf[c_idx * 3 + 1] = og_
+                        out_buf[c_idx * 3 + 2] = ob_
+                frame_bytes = bytes(out_buf)
+            else:
+                frame_bytes = bytes(frame)
             try:
-                write_bin_attr(dev, "frame", bytes(frame))
+                write_bin_attr(dev, "frame", frame_bytes)
                 commit(dev)
             except SystemExit as e:
                 # write_bin_attr / commit die() on EACCES / transient USB HID error.
@@ -1391,6 +1447,9 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
             if (now - last_speed_sync) >= 0.25:
                 last_speed_sync = now
                 cur_speed = read_anim_speed()
+            if (now - last_overlay_sync) >= 0.25:
+                last_overlay_sync = now
+                cur_overlay = read_key_overlay()
             if supports_color and (now - last_color_sync) >= 0.25:
                 last_color_sync = now
                 new_rgb = read_anim_color()
@@ -1877,6 +1936,12 @@ def cmd_rgb_key(args: argparse.Namespace) -> None:
 
 
 def cmd_rgb_keys(args: argparse.Namespace) -> None:
+    if getattr(args, "clear_overlay", False):
+        clear_key_overlay()
+        print("custom key overlay cleared")
+        return
+    if not args.names or not args.color:
+        die("usage: predatorsense rgb keys <W,A,S,D> <#RRGGBB> [--overlay] | --clear-overlay")
     names = [n.strip() for n in args.names.split(",") if n.strip()]
     if not names:
         die("no key names given")
@@ -1884,6 +1949,24 @@ def cmd_rgb_keys(args: argparse.Namespace) -> None:
     dev = find_device()
     km = load_keymap(dev=dev)
     cells = resolve_key_names(names, km)
+    if getattr(args, "overlay", False):
+        overlay = read_key_overlay()
+        for c in cells:
+            overlay[int(c)] = (r, g, b)
+        write_key_overlay(overlay)
+        if args.brightness is not None:
+            write_text_attr(dev, "brightness", str(args.brightness))
+            _update_default_brightness(args.brightness)
+        st = _read_bg_status()
+        cmdline = str(st.get("cmdline") or "")
+        if st.get("running") and "--anim" in cmdline:
+            print(f"pinned {len(cells)} key(s) over running animation ({len(overlay)} total)")
+            return
+        # No live animation running: also apply immediately to hardware.
+        apply_cell_edits(dev, [(c, r, g, b) for c in cells])
+        save_default(dev, timeout=args.timeout)
+        start_keepalive(args.timeout)
+        return
     stop_background()
     if args.brightness is not None:
         write_text_attr(dev, "brightness", str(args.brightness))
@@ -3958,9 +4041,13 @@ def build_parser() -> argparse.ArgumentParser:
     rk.set_defaults(func=cmd_rgb_key)
 
     rks = rgb.add_parser("keys", help="paint several named keys at once")
-    rks.add_argument("names", help="comma-separated key names, e.g. 'W,A,S,D'")
-    rks.add_argument("color", help="#RRGGBB")
+    rks.add_argument("names", nargs="?", help="comma-separated key names, e.g. 'W,A,S,D'")
+    rks.add_argument("color", nargs="?", help="#RRGGBB")
     rks.add_argument("--brightness", type=parse_brightness)
+    rks.add_argument("--overlay", action="store_true",
+                     help="pin keys over running per-key animation without stopping it")
+    rks.add_argument("--clear-overlay", action="store_true",
+                     help="clear all pinned animation overlay keys")
     _add_timeout_arg(rks)
     rks.set_defaults(func=cmd_rgb_keys)
 

@@ -242,13 +242,19 @@ class PredatorSenseClient:
         return self._run(*args)
 
     def rgb_keys(self, key_names: Iterable[str], hex_color: str, *,
-                 brightness: int | None = None, timeout: int = 0
+                 brightness: int | None = None, timeout: int = 0,
+                 overlay: bool = False
                  ) -> subprocess.CompletedProcess:
         joined = ",".join(key_names)
         args = ["rgb", "keys", joined, hex_color, "--timeout", str(timeout)]
         if brightness is not None:
             args += ["--brightness", str(brightness)]
+        if overlay:
+            args.append("--overlay")
         return self._run(*args)
+
+    def clear_key_overlay(self) -> subprocess.CompletedProcess:
+        return self._run("rgb", "keys", "--clear-overlay")
 
     def rgb_perkey(self, frame: bytes, *, brightness: int | None = None,
                    timeout: int = 0) -> subprocess.CompletedProcess:
