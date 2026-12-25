@@ -853,6 +853,12 @@ class LightingPage(Gtk.ScrolledWindow):
             ("Modifiers", "Ctrl,LShift,LAlt,Windows,Tab,CapsLock"),
             ("Space/Enter", "Space,Return,Backspace,Esc"),
             ("Media", "PlayPause,Backward,Forward"),
+            ("ZQSD", "Z,Q,S,D"),
+            ("MOBA/FPS", "Q,W,E,R,Space,Ctrl,LShift,1,2,3,4"),
+            ("Numpad", "NumLk,Num/,*,-,Num7,Num8,Num9,+,Num4,Num5,Num6,Num1,Num2,Num3,Num0,Num.,NumEnter"),
+            ("Letters", "A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z"),
+            ("Nav/Edit", "Ins,Del,PrtSc,Fn,Options,RAlt,RCtrl,RShift"),
+            ("Top Row", "Esc,F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12,Del,Power"),
         ):
             pbtn = Gtk.Button(label=plabel)
             pbtn.add_css_class("ps-btn-chip")
