@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import datetime
 import json
+import subprocess
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable
@@ -50,6 +52,8 @@ class GameSyncPage(Gtk.ScrolledWindow):
         self._pre_game_profile: str | None = None
         self._pre_game_fan_mode: str | None = None
         self._pre_game_rgb_snapshot: str | None = None
+        self._daemon_check_ts: float = 0.0
+        self._daemon_active: bool = False
         self._choices_loaded: list[str] = []
         self._fan_info: dict[str, Any] = {"available": False, "mode": "readonly"}
         self._log_lines: deque[str] = deque(maxlen=25)
@@ -486,6 +490,22 @@ class GameSyncPage(Gtk.ScrolledWindow):
             POWER_LABELS.get(current_profile, current_profile) if current_profile else "—"
         )
 
+    def _gamesyncd_active(self) -> bool:
+        now = time.monotonic()
+        if (now - self._daemon_check_ts) >= 5.0:
+            self._daemon_check_ts = now
+            try:
+                rc = subprocess.run(
+                    ["systemctl", "--user", "is-active", "--quiet", "predatorsense-gamesync.service"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=1.5,
+                ).returncode
+                self._daemon_active = rc == 0
+            except (OSError, subprocess.SubprocessError):
+                self._daemon_active = False
+        return self._daemon_active
+
     def update_snapshot(self, snap: dict[str, Any]) -> None:
         choices = snap.get("choices") or []
         current_profile = snap.get("profile")
@@ -506,6 +526,18 @@ class GameSyncPage(Gtk.ScrolledWindow):
             return
 
         matched = find_matching_game_rule(self._cfg.get("rules") or [])
+        if self._gamesyncd_active():
+            # Background daemon owns rule execution & restore so GUI never double-fires.
+            if matched is not None:
+                label = matched.get("name") or matched.get("process")
+                set_pill(self.status_pill, f"DAEMON · {str(label).upper()}", "green")
+                self._active_rule = matched
+            else:
+                set_pill(self.status_pill, "DAEMON WATCHING", "cyan")
+                self._active_rule = None
+            self._refresh_summary(current_profile)
+            return
+
         if matched is not None:
             label = matched.get("name") or matched.get("process")
             set_pill(self.status_pill, f"ACTIVE: {str(label).upper()}", "green")

@@ -289,6 +289,8 @@ class SystemMonitorTests(unittest.TestCase):
             "predatorsense-perms.service": "active",
             "predatorsense-restore.service": "failed",
             "predatorsense-powerwatch.service": "unknown",
+            "predatorsense-button.service": "active",
+            "predatorsense-gamesync.service": "inactive",
         }
         report = collect_doctor(
             proc_root=self.proc, sys_root=self.sys,

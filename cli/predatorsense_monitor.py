@@ -520,6 +520,10 @@ def collect_doctor(*, proc_root: Path = Path("/proc"),
          "Enable with `systemctl --user enable --now predatorsense-restore.service` if login restoration is desired."),
         ("predatorsense-powerwatch.service", True, False,
          "Enable with `systemctl --user enable --now predatorsense-powerwatch.service` if AC/battery switching is desired."),
+        ("predatorsense-button.service", True, False,
+         "Enable with `systemctl --user enable --now predatorsense-button.service` for Predator button and Fn brightness sync."),
+        ("predatorsense-gamesync.service", True, False,
+         "Enable with `systemctl --user enable --now predatorsense-gamesync.service` to run Game Sync even when the app is closed."),
     )
     for unit, user_service, is_oneshot, action in services:
         if systemd_query is None and is_oneshot:
