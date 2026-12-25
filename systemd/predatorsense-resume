@@ -1,0 +1,57 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Restore PredatorSense state after suspend, hibernate, hybrid-sleep, or
+# suspend-then-hibernate. Installed to /usr/lib/systemd/system-sleep/.
+
+ACTION="$1"
+SLEEP_TYPE="$2"
+
+[ "$ACTION" = "post" ] || exit 0
+
+case "$SLEEP_TYPE" in
+    suspend|hibernate|hybrid-sleep|suspend-then-hibernate) ;;
+    *) exit 0 ;;
+esac
+
+(
+    # Give USB HID (04f2:0117) and WMBH ACPI a moment to settle after wake.
+    sleep 1
+
+    # Re-apply sysfs group permissions in case the driver re-bound on resume.
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl start --no-block predatorsense-perms.service >/dev/null 2>&1 || true
+    fi
+
+    # Restore each active user session's RGB profile / animation and re-open
+    # hidraw in predatorsense-buttond cleanly.
+    for runtime_dir in /run/user/*; do
+        [ -d "$runtime_dir" ] || continue
+        uid="${runtime_dir##*/}"
+        case "$uid" in
+            ''|*[!0-9]*) continue ;;
+        esac
+        [ "$uid" -ge 1000 ] || continue
+        [ -S "$runtime_dir/bus" ] || continue
+
+        user="$(id -nu "$uid" 2>/dev/null || true)"
+        [ -n "$user" ] || continue
+
+        runuser -u "$user" -- env \
+            XDG_RUNTIME_DIR="$runtime_dir" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus" \
+            systemctl --user start --no-block predatorsense-restore.service >/dev/null 2>&1 || true
+
+        runuser -u "$user" -- env \
+            XDG_RUNTIME_DIR="$runtime_dir" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus" \
+            systemctl --user restart --no-block predatorsense-button.service >/dev/null 2>&1 || true
+
+        runuser -u "$user" -- env \
+            XDG_RUNTIME_DIR="$runtime_dir" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus" \
+            systemctl --user try-restart --no-block predatorsense-powerwatch.service >/dev/null 2>&1 || true
+    done
+) >/dev/null 2>&1 &
+
+exit 0

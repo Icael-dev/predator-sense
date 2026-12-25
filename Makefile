@@ -26,6 +26,7 @@ SHAREDIR         := $(PREFIX)/share/predatorsense
 UDEVDIR          ?= /etc/udev/rules.d
 SYSTEMD_USER_DIR   ?= /etc/systemd/user
 SYSTEMD_SYSTEM_DIR ?= /etc/systemd/system
+SYSTEMD_SLEEP_DIR  ?= /usr/lib/systemd/system-sleep
 MODULES_LOAD_DIR ?= /etc/modules-load.d
 
 CLI_SRC          := cli/predatorsense
@@ -35,6 +36,7 @@ SYSTEMD_UNIT     := systemd/predatorsense-restore.service
 SYSTEMD_WATCH_UNIT := systemd/predatorsense-powerwatch.service
 SYSTEMD_BUTTON_UNIT := systemd/predatorsense-button.service
 SYSTEMD_PERMS_UNIT := systemd/predatorsense-perms.service
+SYSTEMD_SLEEP_HOOK := systemd/predatorsense-resume
 MODULES_LOAD_CONF := modules-load.d/predatorsense.conf
 
 # Shared Python client library used by the GTK 4 desktop app.
@@ -113,6 +115,8 @@ install:
 	    | install -Dm644 /dev/stdin $(DESTDIR)$(SYSTEMD_USER_DIR)/$(notdir $(SYSTEMD_BUTTON_UNIT))
 	@printf '$(G)==>$(N) Installing systemd perms unit to $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/$(notdir $(SYSTEMD_PERMS_UNIT))\n'
 	@install -Dm644 $(SYSTEMD_PERMS_UNIT) $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/$(notdir $(SYSTEMD_PERMS_UNIT))
+	@printf '$(G)==>$(N) Installing systemd-sleep resume hook to $(DESTDIR)$(SYSTEMD_SLEEP_DIR)/$(notdir $(SYSTEMD_SLEEP_HOOK))\n'
+	@install -Dm755 $(SYSTEMD_SLEEP_HOOK) $(DESTDIR)$(SYSTEMD_SLEEP_DIR)/$(notdir $(SYSTEMD_SLEEP_HOOK))
 	@# Enable the system-wide perms unit so platform_profile + battery
 	@# threshold writes don't need sudo for users in the predatorsense group.
 	@if [ -z "$(DESTDIR)" ] && command -v systemctl >/dev/null 2>&1; then \
@@ -259,6 +263,8 @@ uninstall:
 	fi
 	@printf '$(G)==>$(N) Removing $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/$(notdir $(SYSTEMD_PERMS_UNIT))\n'
 	@rm -f  $(DESTDIR)$(SYSTEMD_SYSTEM_DIR)/$(notdir $(SYSTEMD_PERMS_UNIT))
+	@printf '$(G)==>$(N) Removing $(DESTDIR)$(SYSTEMD_SLEEP_DIR)/$(notdir $(SYSTEMD_SLEEP_HOOK))\n'
+	@rm -f  $(DESTDIR)$(SYSTEMD_SLEEP_DIR)/$(notdir $(SYSTEMD_SLEEP_HOOK))
 	@printf '$(G)==>$(N) Removing $(DESTDIR)$(MODULES_LOAD_DIR)/$(notdir $(MODULES_LOAD_CONF))\n'
 	@rm -f  $(DESTDIR)$(MODULES_LOAD_DIR)/$(notdir $(MODULES_LOAD_CONF))
 	@printf '$(G)==>$(N) Removing TUI launcher + files\n'
