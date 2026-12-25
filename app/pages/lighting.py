@@ -996,12 +996,29 @@ class LightingPage(Gtk.ScrolledWindow):
             self.lb_speed.set_value(5)
         self.lb_speed.connect("value-changed", self._on_lb_speed_changed)
 
+        self.lba_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 10.0, 0.05)
+        self.lba_speed.set_draw_value(True)
+        self.lba_speed.set_digits(2)
+        self.lba_speed.set_format_value_func(lambda _s, v: f"{v:.2f}×")
+        self.lba_speed.set_value(1.0)
+        self.lba_speed.connect("value-changed", self._on_lba_speed_changed)
+
         lb_b_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        lb_s_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        lb_hw_s_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        lb_cu_s_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self._control_row(lb_b_col, "Brightness", self.lb_brightness)
-        self._control_row(lb_s_col, "Speed (1–10)", self.lb_speed)
+        self._control_row(lb_hw_s_col, "Speed (1–10)", self.lb_speed)
+        self._control_row(lb_cu_s_col, "Speed (custom)", self.lba_speed)
+
+        self.lb_speed_stack = Gtk.Stack()
+        self.lb_speed_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.lb_speed_stack.set_transition_duration(80)
+        self.lb_speed_stack.add_named(lb_hw_s_col, "effects")
+        self.lb_speed_stack.add_named(lb_cu_s_col, "anims")
+        self.lb_speed_stack.set_visible_child_name("effects")
+
         lb_sliders.attach(lb_b_col, 0, 0, 1, 1)
-        lb_sliders.attach(lb_s_col, 1, 0, 1, 1)
+        lb_sliders.attach(self.lb_speed_stack, 1, 0, 1, 1)
         ctrl_card.append(lb_sliders)
 
         ctrl_card.append(self.lb_cat_stack)
@@ -1115,8 +1132,18 @@ class LightingPage(Gtk.ScrolledWindow):
         self._update_lb_color_sensitivity()
         return box
 
+    def _on_lba_speed_changed(self, scale: Gtk.Scale) -> None:
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "lb_anim_speed"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"{float(scale.get_value()):.2f}", encoding="utf-8")
+        except OSError:
+            pass
+
     def _on_lb_subtab(self, _btn: Gtk.Button, key: str) -> None:
         self.lb_cat_stack.set_visible_child_name(key)
+        if hasattr(self, "lb_speed_stack"):
+            self.lb_speed_stack.set_visible_child_name(key)
         for k, b in self._lb_subtab_btns.items():
             (b.add_css_class if k == key else b.remove_css_class)("active")
 
@@ -1626,17 +1653,6 @@ class LightingPage(Gtk.ScrolledWindow):
         if self._destroyed or self.client is None or not self.client.lightbar_present():
             return False
         val = max(1, min(10, int(round(self.lb_speed.get_value()))))
-        # Map 1..10 -> 0.25x..5.00x (5 = 1.00x) for custom lightbar animations
-        if val <= 5:
-            mult = 0.25 + (val - 1) * (0.75 / 4.0)
-        else:
-            mult = 1.0 + (val - 5) * (4.0 / 5.0)
-        try:
-            p = Path.home() / ".cache" / "predatorsense" / "lb_anim_speed"
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(f"{mult:.2f}", encoding="utf-8")
-        except OSError:
-            pass
         lb_dir = self.client.LIGHTBAR_DIR
         try:
             (lb_dir / "speed").write_text(str(val))

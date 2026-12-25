@@ -3645,7 +3645,8 @@ def cmd_lightbar_anim(args: argparse.Namespace) -> None:
     def _read_lb_speed() -> float:
         try:
             if not lb_speed_file.is_symlink() and lb_speed_file.is_file():
-                return clamp_anim_speed(lb_speed_file.read_text(encoding="utf-8").strip())
+                val = float(lb_speed_file.read_text(encoding="utf-8").strip())
+                return max(0.25, min(10.0, round(val, 2)))
         except (OSError, ValueError):
             pass
         return 1.0
