@@ -1768,6 +1768,15 @@ def cmd_rgb_image(args: argparse.Namespace) -> None:
         r, g, b = img.getpixel((x, 0))
         buf.extend([r, g, b])
     stop_background()
+    overlay = read_key_overlay()
+    if overlay:
+        out_buf = bytearray(buf)
+        for c_idx, (or_, og_, ob_) in overlay.items():
+            if 0 <= c_idx < num_cells:
+                out_buf[c_idx * 3 + 0] = or_
+                out_buf[c_idx * 3 + 1] = og_
+                out_buf[c_idx * 3 + 2] = ob_
+        buf = bytes(out_buf)
     write_bin_attr(dev, "frame", bytes(buf))
     write_text_attr(dev, "mode", "perkey")
     if args.brightness is not None:
@@ -1912,6 +1921,15 @@ def cmd_rgb_design(args: argparse.Namespace) -> None:
         die(f"unsupported design type: {path.suffix}")
 
     stop_background()
+    overlay = read_key_overlay()
+    if overlay:
+        out_buf = bytearray(buf)
+        for c_idx, (or_, og_, ob_) in overlay.items():
+            if 0 <= c_idx < num_cells:
+                out_buf[c_idx * 3 + 0] = or_
+                out_buf[c_idx * 3 + 1] = og_
+                out_buf[c_idx * 3 + 2] = ob_
+        buf = bytes(out_buf)
     write_bin_attr(dev, "frame", bytes(buf))
     write_text_attr(dev, "mode", "perkey")
     if args.brightness is not None:
