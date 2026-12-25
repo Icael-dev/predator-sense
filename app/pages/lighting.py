@@ -954,13 +954,32 @@ class LightingPage(Gtk.ScrolledWindow):
         ctrl_hdr.append(make_pill("SELECT → APPLY", "cyan"))
         ctrl_card.append(ctrl_hdr)
 
-        # 1. Mode tiles at the top (consistent with Keyboard RGB)
+        # Sub-tab bar (consistent with Keyboard RGB)
+        lb_subbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._lb_subtab_btns: dict[str, Gtk.Button] = {}
+        self.lb_cat_stack = Gtk.Stack()
+        self.lb_cat_stack.set_vhomogeneous(False)
+        self.lb_cat_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.lb_cat_stack.set_transition_duration(100)
+        for key, label in (("effects", "Hardware Effects"), ("anims", "Custom Animations")):
+            sbtn = Gtk.Button(label=label)
+            sbtn.add_css_class("ps-btn-chip")
+            if key == "effects":
+                sbtn.add_css_class("active")
+            sbtn.connect("clicked", self._on_lb_subtab, key)
+            lb_subbar.append(sbtn)
+            self._lb_subtab_btns[key] = sbtn
+        ctrl_card.append(lb_subbar)
+        ctrl_card.append(self.lb_cat_stack)
+
+        # ---- Sub-view A: Hardware Effects
+        lb_eff_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.lb_modes = [m for m in PredatorSenseClient.LIGHTBAR_MODES if m != "off"]
         cur_lb = self.client.get_lightbar() if self.client and self.client.lightbar_present() else {}
         init_lb_mode = str(cur_lb.get("mode") or "static").lower()
         self._selected_lb_mode = init_lb_mode if init_lb_mode in self.lb_modes else "static"
 
-        ctrl_card.append(make_label("EFFECT MODE", "ps-kv-label"))
+        lb_eff_view.append(make_label("EFFECT MODE", "ps-kv-label"))
         lb_flow = Gtk.FlowBox()
         lb_flow.set_selection_mode(Gtk.SelectionMode.NONE)
         lb_flow.set_row_spacing(8)
@@ -981,25 +1000,25 @@ class LightingPage(Gtk.ScrolledWindow):
             btn.connect("clicked", self._on_lb_mode_clicked, mode)
             lb_flow.append(btn)
             self._lb_mode_btns[mode] = btn
-        ctrl_card.append(lb_flow)
+        lb_eff_view.append(lb_flow)
 
         div_lb = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         div_lb.add_css_class("ps-divider")
-        ctrl_card.append(div_lb)
+        lb_eff_view.append(div_lb)
 
         # 2. Color swatches + picker below (auto-disabled for multicolor/off modes)
-        ctrl_card.append(make_label("COLOR", "ps-kv-label"))
+        lb_eff_view.append(make_label("COLOR", "ps-kv-label"))
         self.lb_swatch_box = self._make_swatch_bar(self._on_lb_swatch)
-        ctrl_card.append(self.lb_swatch_box)
+        lb_eff_view.append(self.lb_swatch_box)
 
         raw_col = str(cur_lb.get("color", "")).lstrip("#")
         init_col = f"#{raw_col}" if len(raw_col) == 6 else "#00b0c8"
         self.lb_color_row, self.lb_color_entry, self.lb_color_wheel = _make_wheel_color_picker(
             init_col, on_change=lambda _c: self._sync_preview(), wheel_size=196,
         )
-        ctrl_card.append(self.lb_color_row)
+        lb_eff_view.append(self.lb_color_row)
         self.lb_color_hint = make_label("", "ps-muted", wrap=True)
-        ctrl_card.append(self.lb_color_hint)
+        lb_eff_view.append(self.lb_color_hint)
 
         # 3. Brightness (0–100%) & Speed (1–10) side by side
         self.lb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 0.5)
@@ -1030,63 +1049,74 @@ class LightingPage(Gtk.ScrolledWindow):
         self._control_row(right_col, "Speed (1–10)", self.lb_speed)
         sliders_grid.attach(left_col, 0, 0, 1, 1)
         sliders_grid.attach(right_col, 1, 0, 1, 1)
-        ctrl_card.append(sliders_grid)
+        lb_eff_view.append(sliders_grid)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.lb_off_btn = Gtk.Button(label="Off")
         self.lb_off_btn.add_css_class("ps-btn-danger")
         self.lb_off_btn.connect(
             "clicked",
-            lambda _b: self._run_action("lightbar off", self.client.lightbar_off) if self.client else None,
+            lambda _b: (self._stop_lb_anim(), self._run_action("lightbar off", self.client.lightbar_off)) if self.client else None,
         )
         self.lb_state_label = make_label("State: waiting…", "ps-muted", wrap=True, xalign=0.5)
         self.lb_state_label.set_hexpand(True)
         self.lb_apply_btn = Gtk.Button(label="Apply Lightbar")
         self.lb_apply_btn.add_css_class("ps-btn-primary")
-        self.lb_apply_btn.connect("clicked", self._on_apply_lightbar)
+        self.lb_apply_btn.connect("clicked", lambda _b: (self._stop_lb_anim(), self._on_apply_lightbar(_b)))
         actions.append(self.lb_off_btn)
         actions.append(self.lb_state_label)
         actions.append(self.lb_apply_btn)
-        ctrl_card.append(actions)
-        box.append(ctrl_card)
+        lb_eff_view.append(actions)
+        self.lb_cat_stack.add_named(lb_eff_view, "effects")
 
-        # ---- Custom Lightbar Animations (runs CLI foreground runner in background)
+        # ---- Sub-view B: Custom Lightbar Animations
+        lb_anim_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        lba_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lba_desc = make_label(
+            "Click a custom animation to run it on the rear lightbar.",
+            "ps-muted", wrap=True,
+        )
+        lba_desc.set_hexpand(True)
+        self.lb_anim_pill = make_pill("○ IDLE", "muted")
+        lba_stop_btn = Gtk.Button(label="Stop")
+        lba_stop_btn.add_css_class("ps-btn-danger")
+        lba_stop_btn.connect("clicked", lambda _b: self._stop_lb_anim())
+        lba_hdr.append(lba_desc)
+        lba_hdr.append(self.lb_anim_pill)
+        lba_hdr.append(lba_stop_btn)
+        lb_anim_view.append(lba_hdr)
+
         lb_anims = sorted(
             n for n in (self.client.list_lightbar_animations() if self.client else {})
             if n != "custom_template"
         )
-        if lb_anims:
-            lba_card = make_card("ps-card-flat", spacing=10)
-            lba_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            lba_title = make_label("CUSTOM LIGHTBAR ANIMATIONS", "ps-section-title")
-            lba_title.set_hexpand(True)
-            self.lb_anim_pill = make_pill("○ IDLE", "muted")
-            lba_stop_btn = Gtk.Button(label="Stop")
-            lba_stop_btn.add_css_class("ps-btn-danger")
-            lba_stop_btn.connect("clicked", lambda _b: self._stop_lb_anim())
-            lba_hdr.append(lba_title)
-            lba_hdr.append(self.lb_anim_pill)
-            lba_hdr.append(lba_stop_btn)
-            lba_card.append(lba_hdr)
-
+        self._lb_anim_btns: dict[str, Gtk.Button] = {}
+        if not lb_anims:
+            lb_anim_view.append(make_label("No custom lightbar animations found.", "ps-muted"))
+        else:
             lba_flow = Gtk.FlowBox()
             lba_flow.set_selection_mode(Gtk.SelectionMode.NONE)
             lba_flow.set_row_spacing(8)
             lba_flow.set_column_spacing(8)
             lba_flow.set_max_children_per_line(4)
             lba_flow.set_homogeneous(True)
-            self._lb_anim_btns: dict[str, Gtk.Button] = {}
             for name in lb_anims:
                 btn = Gtk.Button(label=name.replace("_", " ").title())
                 btn.add_css_class("ps-btn-chip")
                 btn.connect("clicked", lambda _b, n=name: self._launch_lb_anim(n))
                 lba_flow.append(btn)
                 self._lb_anim_btns[name] = btn
-            lba_card.append(lba_flow)
-            box.append(lba_card)
+            lb_anim_view.append(lba_flow)
+        self.lb_cat_stack.add_named(lb_anim_view, "anims")
 
+        box.append(ctrl_card)
         self._update_lb_color_sensitivity()
         return box
+
+    def _on_lb_subtab(self, _btn: Gtk.Button, key: str) -> None:
+        self.lb_cat_stack.set_visible_child_name(key)
+        for k, b in self._lb_subtab_btns.items():
+            (b.add_css_class if k == key else b.remove_css_class)("active")
 
     def _stop_lb_anim(self) -> None:
         proc = self._lb_anim_proc
