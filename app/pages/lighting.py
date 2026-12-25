@@ -970,12 +970,33 @@ class LightingPage(Gtk.ScrolledWindow):
             lb_subbar.append(sbtn)
             self._lb_subtab_btns[key] = sbtn
         ctrl_card.append(lb_subbar)
+
+        # Shared brightness slider affecting both Hardware Effects & Custom Animations
+        cur_lb = self.client.get_lightbar() if self.client and self.client.lightbar_present() else {}
+        lb_b_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        lb_b_lbl = make_label("Brightness", "ps-kv-label")
+        lb_b_lbl.set_size_request(78, -1)
+        self.lb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 0.5)
+        self.lb_brightness.set_increments(0.5, 2)
+        self.lb_brightness.set_draw_value(True)
+        self.lb_brightness.set_value_pos(Gtk.PositionType.RIGHT)
+        self.lb_brightness.set_digits(0)
+        self.lb_brightness.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
+        self.lb_brightness.set_hexpand(True)
+        try:
+            self.lb_brightness.set_value(_byte_to_pct(max(0, min(255, int(cur_lb.get("brightness", 180))))))
+        except (TypeError, ValueError):
+            self.lb_brightness.set_value(_byte_to_pct(180))
+        self.lb_brightness.connect("value-changed", self._on_lb_brightness_changed)
+        lb_b_row.append(lb_b_lbl)
+        lb_b_row.append(self.lb_brightness)
+        ctrl_card.append(lb_b_row)
+
         ctrl_card.append(self.lb_cat_stack)
 
         # ---- Sub-view A: Hardware Effects
         lb_eff_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.lb_modes = [m for m in PredatorSenseClient.LIGHTBAR_MODES if m != "off"]
-        cur_lb = self.client.get_lightbar() if self.client and self.client.lightbar_present() else {}
         init_lb_mode = str(cur_lb.get("mode") or "static").lower()
         self._selected_lb_mode = init_lb_mode if init_lb_mode in self.lb_modes else "static"
 
@@ -1020,18 +1041,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self.lb_color_hint = make_label("", "ps-muted", wrap=True)
         lb_eff_view.append(self.lb_color_hint)
 
-        # 3. Brightness (0–100%) & Speed (1–10) side by side
-        self.lb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 0.5)
-        self.lb_brightness.set_increments(0.5, 2)
-        self.lb_brightness.set_draw_value(True)
-        self.lb_brightness.set_digits(0)
-        self.lb_brightness.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
-        try:
-            self.lb_brightness.set_value(_byte_to_pct(max(0, min(255, int(cur_lb.get("brightness", 180))))))
-        except (TypeError, ValueError):
-            self.lb_brightness.set_value(_byte_to_pct(180))
-        self.lb_brightness.connect("value-changed", self._on_lb_brightness_changed)
-
+        # 3. Hardware Speed (1–10)
         self.lb_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 10, 1)
         self.lb_speed.set_draw_value(True)
         self.lb_speed.set_digits(0)
@@ -1040,16 +1050,9 @@ class LightingPage(Gtk.ScrolledWindow):
         except (TypeError, ValueError):
             self.lb_speed.set_value(5)
         self.lb_speed.connect("value-changed", self._on_lb_speed_changed)
-
-        sliders_grid = Gtk.Grid(column_spacing=20, row_spacing=10)
-        sliders_grid.set_column_homogeneous(True)
-        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self._control_row(left_col, "Brightness", self.lb_brightness)
-        self._control_row(right_col, "Speed (1–10)", self.lb_speed)
-        sliders_grid.attach(left_col, 0, 0, 1, 1)
-        sliders_grid.attach(right_col, 1, 0, 1, 1)
-        lb_eff_view.append(sliders_grid)
+        spd_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._control_row(spd_box, "Speed (1–10)", self.lb_speed)
+        lb_eff_view.append(spd_box)
 
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.lb_off_btn = Gtk.Button(label="Off")
@@ -1073,7 +1076,7 @@ class LightingPage(Gtk.ScrolledWindow):
         lb_anim_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         lba_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         lba_desc = make_label(
-            "Click a custom animation to run it on the rear lightbar.",
+            "Click a custom animation to run it on the rear lightbar (Brightness updates live).",
             "ps-muted", wrap=True,
         )
         lba_desc.set_hexpand(True)
@@ -1086,30 +1089,21 @@ class LightingPage(Gtk.ScrolledWindow):
         lba_hdr.append(lba_stop_btn)
         lb_anim_view.append(lba_hdr)
 
-        # Live brightness & speed controls for custom lightbar animations
-        lba_sliders = Gtk.Grid(column_spacing=20, row_spacing=10)
-        lba_sliders.set_column_homogeneous(True)
-        self.lba_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
-        self.lba_brightness.set_draw_value(True)
-        self.lba_brightness.set_digits(0)
-        self.lba_brightness.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
-        self.lba_brightness.set_value(self.lb_brightness.get_value())
-        self.lba_brightness.connect("value-changed", self._on_lba_brightness_changed)
-
+        # Live speed control for custom lightbar animations
+        lba_spd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        lba_spd_lbl = make_label("Speed", "ps-kv-label")
+        lba_spd_lbl.set_size_request(54, -1)
         self.lba_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 5.0, 0.05)
+        self.lba_speed.set_hexpand(True)
         self.lba_speed.set_draw_value(True)
+        self.lba_speed.set_value_pos(Gtk.PositionType.RIGHT)
         self.lba_speed.set_digits(2)
         self.lba_speed.set_format_value_func(lambda _s, v: f"{v:.2f}×")
         self.lba_speed.set_value(1.0)
         self.lba_speed.connect("value-changed", self._on_lba_speed_changed)
-
-        lba_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        lba_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self._control_row(lba_left, "Brightness", self.lba_brightness)
-        self._control_row(lba_right, "Speed", self.lba_speed)
-        lba_sliders.attach(lba_left, 0, 0, 1, 1)
-        lba_sliders.attach(lba_right, 1, 0, 1, 1)
-        lb_anim_view.append(lba_sliders)
+        lba_spd_row.append(lba_spd_lbl)
+        lba_spd_row.append(self.lba_speed)
+        lb_anim_view.append(lba_spd_row)
 
         lb_anims = sorted(
             n for n in (self.client.list_lightbar_animations() if self.client else {})
@@ -1137,15 +1131,6 @@ class LightingPage(Gtk.ScrolledWindow):
         box.append(ctrl_card)
         self._update_lb_color_sensitivity()
         return box
-
-    def _on_lba_brightness_changed(self, scale: Gtk.Scale) -> None:
-        try:
-            p = Path.home() / ".cache" / "predatorsense" / "lb_anim_bright"
-            p.parent.mkdir(parents=True, exist_ok=True)
-            val = _pct_to_byte(scale.get_value())
-            p.write_text(str(val), encoding="utf-8")
-        except OSError:
-            pass
 
     def _on_lba_speed_changed(self, scale: Gtk.Scale) -> None:
         try:
@@ -1637,10 +1622,17 @@ class LightingPage(Gtk.ScrolledWindow):
         if self._destroyed or self.client is None or not self.client.lightbar_present():
             return False
         val = _pct_to_byte(self.lb_brightness.get_value())
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "lb_anim_bright"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(str(val), encoding="utf-8")
+        except OSError:
+            pass
         lb_dir = self.client.LIGHTBAR_DIR
         try:
             (lb_dir / "brightness").write_text(str(val))
-            (lb_dir / "apply").write_text("1")
+            if self._lb_anim_proc is None or self._lb_anim_proc.poll() is not None:
+                (lb_dir / "apply").write_text("1")
         except OSError:
             pass
         return False
