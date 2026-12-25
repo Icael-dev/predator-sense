@@ -58,12 +58,14 @@ def accent_rgb_tuple(hex_color: str) -> tuple[float, float, float]:
 
 _BASE_CSS = """
 window.ps-window {
-    background-color: #191919;
+    background-color: #14161b;
+    background-image: none;
     color: #eaeff5;
 }
 
 headerbar.ps-headerbar {
-    background-color: #191919;
+    background-color: #14161b;
+    background-image: none;
     border-bottom: none;
     box-shadow: none;
     min-height: 44px;
@@ -89,8 +91,9 @@ headerbar.ps-headerbar {
 }
 
 .ps-sidebar {
-    background-color: #141414;
-    border-right: 1px solid #232323;
+    background-color: #101216;
+    background-image: none;
+    border-right: 1px solid #232732;
 }
 
 .ps-sidebar-header {
