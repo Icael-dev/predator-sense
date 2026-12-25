@@ -971,26 +971,38 @@ class LightingPage(Gtk.ScrolledWindow):
             self._lb_subtab_btns[key] = sbtn
         ctrl_card.append(lb_subbar)
 
-        # Shared brightness slider affecting both Hardware Effects & Custom Animations
+        # Shared Brightness & Speed sliders affecting both Hardware Effects & Custom Animations
         cur_lb = self.client.get_lightbar() if self.client and self.client.lightbar_present() else {}
-        lb_b_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        lb_b_lbl = make_label("Brightness", "ps-kv-label")
-        lb_b_lbl.set_size_request(78, -1)
+        lb_sliders = Gtk.Grid(column_spacing=20, row_spacing=8)
+        lb_sliders.set_column_homogeneous(True)
+
         self.lb_brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 0.5)
         self.lb_brightness.set_increments(0.5, 2)
         self.lb_brightness.set_draw_value(True)
-        self.lb_brightness.set_value_pos(Gtk.PositionType.RIGHT)
         self.lb_brightness.set_digits(0)
         self.lb_brightness.set_format_value_func(lambda _s, v: f"{int(round(v))}%")
-        self.lb_brightness.set_hexpand(True)
         try:
             self.lb_brightness.set_value(_byte_to_pct(max(0, min(255, int(cur_lb.get("brightness", 180))))))
         except (TypeError, ValueError):
             self.lb_brightness.set_value(_byte_to_pct(180))
         self.lb_brightness.connect("value-changed", self._on_lb_brightness_changed)
-        lb_b_row.append(lb_b_lbl)
-        lb_b_row.append(self.lb_brightness)
-        ctrl_card.append(lb_b_row)
+
+        self.lb_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 10, 1)
+        self.lb_speed.set_draw_value(True)
+        self.lb_speed.set_digits(0)
+        try:
+            self.lb_speed.set_value(max(1, min(10, int(cur_lb.get("speed", 5)))))
+        except (TypeError, ValueError):
+            self.lb_speed.set_value(5)
+        self.lb_speed.connect("value-changed", self._on_lb_speed_changed)
+
+        lb_b_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        lb_s_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._control_row(lb_b_col, "Brightness", self.lb_brightness)
+        self._control_row(lb_s_col, "Speed (1–10)", self.lb_speed)
+        lb_sliders.attach(lb_b_col, 0, 0, 1, 1)
+        lb_sliders.attach(lb_s_col, 1, 0, 1, 1)
+        ctrl_card.append(lb_sliders)
 
         ctrl_card.append(self.lb_cat_stack)
 
@@ -1041,19 +1053,6 @@ class LightingPage(Gtk.ScrolledWindow):
         self.lb_color_hint = make_label("", "ps-muted", wrap=True)
         lb_eff_view.append(self.lb_color_hint)
 
-        # 3. Hardware Speed (1–10)
-        self.lb_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 10, 1)
-        self.lb_speed.set_draw_value(True)
-        self.lb_speed.set_digits(0)
-        try:
-            self.lb_speed.set_value(max(1, min(10, int(cur_lb.get("speed", 5)))))
-        except (TypeError, ValueError):
-            self.lb_speed.set_value(5)
-        self.lb_speed.connect("value-changed", self._on_lb_speed_changed)
-        spd_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self._control_row(spd_box, "Speed (1–10)", self.lb_speed)
-        lb_eff_view.append(spd_box)
-
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.lb_off_btn = Gtk.Button(label="Off")
         self.lb_off_btn.add_css_class("ps-btn-danger")
@@ -1076,7 +1075,7 @@ class LightingPage(Gtk.ScrolledWindow):
         lb_anim_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         lba_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         lba_desc = make_label(
-            "Click a custom animation to run it on the rear lightbar (Brightness updates live).",
+            "Click a custom animation to run it on the rear lightbar (Brightness & Speed update live).",
             "ps-muted", wrap=True,
         )
         lba_desc.set_hexpand(True)
@@ -1088,22 +1087,6 @@ class LightingPage(Gtk.ScrolledWindow):
         lba_hdr.append(self.lb_anim_pill)
         lba_hdr.append(lba_stop_btn)
         lb_anim_view.append(lba_hdr)
-
-        # Live speed control for custom lightbar animations
-        lba_spd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        lba_spd_lbl = make_label("Speed", "ps-kv-label")
-        lba_spd_lbl.set_size_request(54, -1)
-        self.lba_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 5.0, 0.05)
-        self.lba_speed.set_hexpand(True)
-        self.lba_speed.set_draw_value(True)
-        self.lba_speed.set_value_pos(Gtk.PositionType.RIGHT)
-        self.lba_speed.set_digits(2)
-        self.lba_speed.set_format_value_func(lambda _s, v: f"{v:.2f}×")
-        self.lba_speed.set_value(1.0)
-        self.lba_speed.connect("value-changed", self._on_lba_speed_changed)
-        lba_spd_row.append(lba_spd_lbl)
-        lba_spd_row.append(self.lba_speed)
-        lb_anim_view.append(lba_spd_row)
 
         lb_anims = sorted(
             n for n in (self.client.list_lightbar_animations() if self.client else {})
@@ -1131,14 +1114,6 @@ class LightingPage(Gtk.ScrolledWindow):
         box.append(ctrl_card)
         self._update_lb_color_sensitivity()
         return box
-
-    def _on_lba_speed_changed(self, scale: Gtk.Scale) -> None:
-        try:
-            p = Path.home() / ".cache" / "predatorsense" / "lb_anim_speed"
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(f"{float(scale.get_value()):.2f}", encoding="utf-8")
-        except OSError:
-            pass
 
     def _on_lb_subtab(self, _btn: Gtk.Button, key: str) -> None:
         self.lb_cat_stack.set_visible_child_name(key)
@@ -1651,10 +1626,22 @@ class LightingPage(Gtk.ScrolledWindow):
         if self._destroyed or self.client is None or not self.client.lightbar_present():
             return False
         val = max(1, min(10, int(round(self.lb_speed.get_value()))))
+        # Map 1..10 -> 0.25x..5.00x (5 = 1.00x) for custom lightbar animations
+        if val <= 5:
+            mult = 0.25 + (val - 1) * (0.75 / 4.0)
+        else:
+            mult = 1.0 + (val - 5) * (4.0 / 5.0)
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "lb_anim_speed"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"{mult:.2f}", encoding="utf-8")
+        except OSError:
+            pass
         lb_dir = self.client.LIGHTBAR_DIR
         try:
             (lb_dir / "speed").write_text(str(val))
-            (lb_dir / "apply").write_text("1")
+            if self._lb_anim_proc is None or self._lb_anim_proc.poll() is not None:
+                (lb_dir / "apply").write_text("1")
         except OSError:
             pass
         return False
