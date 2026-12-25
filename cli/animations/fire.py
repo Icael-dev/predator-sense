@@ -11,6 +11,9 @@ DESCRIPTION = "Campfire flicker; red/orange/yellow palette"
 FPS = 30
 
 _state = []
+_last_t = None
+_accum = 0.0
+_STEP_DT = 1.0 / FPS
 
 
 def _fire_color(v):
@@ -29,12 +32,23 @@ def _fire_color(v):
 
 
 def render(t, num_cells, keymap):
-    global _state
+    global _state, _last_t, _accum
     if len(_state) != num_cells:
         _state = [random.random() * 0.5 for _ in range(num_cells)]
+    if _last_t is None or t < _last_t:
+        dt = _STEP_DT
+    else:
+        dt = min(0.5, max(0.0, t - _last_t))
+    _last_t = t
+    _accum += dt
+    steps = min(6, int(_accum / _STEP_DT))
+    if steps > 0:
+        _accum -= steps * _STEP_DT
+        for _ in range(steps):
+            for i in range(num_cells):
+                _state[i] = _state[i] * 0.78 + random.random() * 0.35
     buf = bytearray(num_cells * 3)
     for i in range(num_cells):
-        _state[i] = _state[i] * 0.78 + random.random() * 0.35
         r, g, b = _fire_color(_state[i])
         buf[i * 3 + 0] = r
         buf[i * 3 + 1] = g
