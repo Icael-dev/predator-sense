@@ -532,17 +532,23 @@ dropdown > button:hover {
 
 scrollbar {
     background-color: transparent;
+    border: none;
+    min-width: 0;
+    min-height: 0;
+    opacity: 0;
 }
 
 scrollbar slider {
-    background-color: #2f3542;
-    border-radius: 999px;
-    min-width: 6px;
-    min-height: 32px;
+    background-color: transparent;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
 }
 
 scrollbar slider:hover {
-    background-color: #ACCENT_HEX#;
+    background-color: transparent;
 }
 
 progressbar trough {
