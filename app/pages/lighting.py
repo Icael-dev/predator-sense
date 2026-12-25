@@ -5,6 +5,7 @@ and real hardware controls backed by PredatorSenseClient."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any, Callable
 
 import gi
@@ -89,7 +90,7 @@ def _pct_to_byte(pct: float) -> int:
 
     SMD RGB LEDs on both the keyboard and rear lightbar respond linearly to
     PWM duty cycle, so raw linear mapping crams almost all visible dimming into
-    the bottom 0..10%. Gamma 2.2 spreads perceived brightness evenly across
+    the bottom 0..10%. Gamma 1.7 spreads perceived brightness evenly across
     the full 0..100% slider range.
     """
     p = max(0.0, min(100.0, float(pct)))
@@ -1399,6 +1400,19 @@ class LightingPage(Gtk.ScrolledWindow):
                 mode = (self.client.get_mode() or "").strip().lower()
                 if mode and mode != "off":
                     (self.client.dev / "apply").write_text("1")
+            # Persist slider brightness to default.json so timeout wake-ups and
+            # restores keep the user's latest brightness.
+            try:
+                p = Path.home() / ".config" / "predatorsense" / "profiles" / "default.json"
+                if not p.is_symlink() and p.is_file():
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        data["brightness"] = str(int(val))
+                        tmp = p.with_suffix(".tmp")
+                        tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+                        tmp.replace(p)
+            except (OSError, ValueError):
+                pass
         except OSError:
             pass
         return False
@@ -1580,7 +1594,7 @@ class LightingPage(Gtk.ScrolledWindow):
             live_b = kb_live.get("brightness")
             if live_b is not None and not self._kb_bright_debounce_id and not self._syncing_kb_bright:
                 target_pct = _byte_to_pct(int(live_b))
-                if abs(self.kb_brightness.get_value() - target_pct) >= 1.0:
+                if abs(self.kb_brightness.get_value() - target_pct) >= 1.5:
                     self._syncing_kb_bright = True
                     try:
                         self.kb_brightness.set_value(target_pct)

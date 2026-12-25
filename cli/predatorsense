@@ -1327,6 +1327,7 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
                 cur_bright = _step_brightness_perceptual(cur_bright, bright_delta, BRIGHT_STEP_PCT)
                 try:
                     write_text_attr(dev, "brightness", str(cur_bright))
+                    _update_default_brightness(cur_bright)
                 except SystemExit as e:
                     _log_err_once(f"brightness update failed: {e}")
                 last_bright_sync = now
