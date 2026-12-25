@@ -988,11 +988,11 @@ class LightingPage(Gtk.ScrolledWindow):
             self.lb_brightness.set_value(_byte_to_pct(180))
         self.lb_brightness.connect("value-changed", self._on_lb_brightness_changed)
 
-        self.lb_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 255, 1)
+        self.lb_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 10, 1)
         self.lb_speed.set_draw_value(True)
         self.lb_speed.set_digits(0)
         try:
-            self.lb_speed.set_value(max(1, min(255, int(cur_lb.get("speed", 5)))))
+            self.lb_speed.set_value(max(1, min(10, int(cur_lb.get("speed", 5)))))
         except (TypeError, ValueError):
             self.lb_speed.set_value(5)
         self.lb_speed.connect("value-changed", self._on_lb_speed_changed)
@@ -1008,7 +1008,7 @@ class LightingPage(Gtk.ScrolledWindow):
         lb_hw_s_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         lb_cu_s_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self._control_row(lb_b_col, "Brightness", self.lb_brightness)
-        self._control_row(lb_hw_s_col, "Speed (1–255)", self.lb_speed)
+        self._control_row(lb_hw_s_col, "Speed (1–10)", self.lb_speed)
         self._control_row(lb_cu_s_col, "Speed (custom)", self.lba_speed)
 
         self.lb_speed_stack = Gtk.Stack()
@@ -1714,7 +1714,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self._lb_speed_debounce_id = 0
         if self._destroyed or self.client is None or not self.client.lightbar_present():
             return False
-        val = max(1, min(255, int(round(self.lb_speed.get_value()))))
+        val = max(1, min(10, int(round(self.lb_speed.get_value()))))
         lb_dir = self.client.LIGHTBAR_DIR
         try:
             (lb_dir / "speed").write_text(str(val))
@@ -1793,8 +1793,7 @@ class LightingPage(Gtk.ScrolledWindow):
             lb_s = max(1, min(10, int(round(1.0 + (raw_spd - 0.25) * (9.0 / 24.75)))))
         else:
             lb_col = parse_color(self.lb_color_entry.get_text()) or self._accent
-            raw_hw_s = max(1, min(255, int(round(self.lb_speed.get_value()))))
-            lb_s = max(1, min(10, int(round(1.0 + (raw_hw_s - 1.0) * (9.0 / 254.0)))))
+            lb_s = max(1, min(10, int(round(self.lb_speed.get_value()))))
             lb_mode = self._selected_lb_mode or "static"
 
         self.kb_preview.set_state(kb_mode=self._selected_kb_mode, kb_color=kb_col, kb_bright=kb_b)
