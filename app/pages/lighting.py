@@ -1578,6 +1578,14 @@ class LightingPage(Gtk.ScrolledWindow):
         if live_mode and self._preview_follow_live:
             live_col = parse_color(str(kb_live.get("color") or "")) or self._accent
             live_b = kb_live.get("brightness")
+            if live_b is not None and not self._kb_bright_debounce_id and not self._syncing_kb_bright:
+                target_pct = _byte_to_pct(int(live_b))
+                if abs(self.kb_brightness.get_value() - target_pct) >= 1.0:
+                    self._syncing_kb_bright = True
+                    try:
+                        self.kb_brightness.set_value(target_pct)
+                    finally:
+                        self._syncing_kb_bright = False
             kb_b = (
                 _pct_to_preview_byte(_byte_to_pct(int(live_b)))
                 if live_b is not None

@@ -1411,18 +1411,35 @@ def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
         _close_fds(kbd_fds)
 
 
+def _update_default_brightness(brightness: int) -> None:
+    """Update only the brightness field in default.json if it exists."""
+    snap_path = PROFILE_DIR / f"{DEFAULT_PROFILE_NAME}.json"
+    if snap_path.is_symlink() or not snap_path.is_file():
+        return
+    try:
+        loaded = json.loads(snap_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            loaded["brightness"] = str(int(brightness))
+            _atomic_write_text(snap_path, json.dumps(loaded, indent=2, sort_keys=True))
+    except (OSError, json.JSONDecodeError):
+        pass
+
+
 def _loop_keepalive(timeout: int = 0) -> None:
     """Keepalive worker for static modes and designs.
+
+    Always watches /dev/input/* for KEY_KBDILLUMUP/DOWN so Fn brightness
+    changes update sysfs `brightness` (and default.json) immediately instead
+    of being reverted on the next 20s keepalive apply.
 
     timeout == 0: never turn off — re-poke `apply` every KEEPALIVE_INTERVAL_S
                   so the EC's built-in idle dim never switches the LEDs off.
     timeout >  0: re-poke `apply` while active; after `timeout` seconds with
-                  no keypress on /dev/input/by-path/*-event-kbd, mode=off +
-                  apply. Restore the saved default profile on next keypress.
+                  no keypress, mode=off + apply. Restore saved default on wake.
                   Runs until killed.
     """
     dev = find_device()
-    kbd_fds = _open_keyboard_event_devices() if timeout > 0 else []
+    kbd_fds = _open_keyboard_event_devices()
 
     last_activity = time.monotonic()
     last_apply    = time.monotonic()
@@ -1431,9 +1448,26 @@ def _loop_keepalive(timeout: int = 0) -> None:
     try:
         while True:
             now = time.monotonic()
+            saw_press, bright_delta = _drain_kbd_events_ex(kbd_fds) if kbd_fds else (False, 0)
+
+            if bright_delta:
+                try:
+                    cur_b = int(read_text_attr(dev, "brightness") or "200")
+                except ValueError:
+                    cur_b = 200
+                new_b = _step_brightness_perceptual(cur_b, bright_delta, step_pct=5.0)
+                try:
+                    write_text_attr(dev, "brightness", str(new_b))
+                    write_text_attr(dev, "apply", "1")
+                    _update_default_brightness(new_b)
+                    leds_on = new_b > 0
+                    last_activity = now
+                    last_apply = now
+                except SystemExit:
+                    pass
 
             if timeout > 0:
-                if kbd_fds and _drain_kbd_events(kbd_fds):
+                if saw_press:
                     last_activity = now
                     if not leds_on:
                         _restore_static_default(dev)
@@ -1451,7 +1485,7 @@ def _loop_keepalive(timeout: int = 0) -> None:
                     pass
                 last_apply = now
 
-            time.sleep(1.0 if timeout <= 0 else 0.3)
+            time.sleep(0.25)
     finally:
         _close_fds(kbd_fds)
 
