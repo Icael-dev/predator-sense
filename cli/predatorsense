@@ -234,7 +234,7 @@ ANIM_SPEED_FILE = RUNTIME_DIR / "anim_speed"
 KEY_OVERLAY_FILE = RUNTIME_DIR / "key_overlay.json"
 ANIM_COLOR_FILE = RUNTIME_DIR / "anim_color"
 ANIM_SPEED_MIN = 0.25
-ANIM_SPEED_MAX = 5.0
+ANIM_SPEED_MAX = 10.0
 
 
 def _hex_to_rgb_tuple(raw: str | None) -> tuple[int, int, int] | None:
@@ -4117,7 +4117,7 @@ def build_parser() -> argparse.ArgumentParser:
     ra.add_argument("name", nargs="?", help="animation name (or path/to/file.py)")
     ra.add_argument("--list", action="store_true", help="list installed animations and exit")
     ra.add_argument("--brightness", type=parse_brightness)
-    ra.add_argument("--speed", type=parse_anim_speed, help="speed multiplier (0.25..5.0)")
+    ra.add_argument("--speed", type=parse_anim_speed, help="speed multiplier (0.25..10.0)")
     ra.add_argument("--color", help="custom #RRGGBB color (for single-color animations)")
     _add_timeout_arg(ra)
     ra.set_defaults(func=cmd_rgb_animate)

@@ -74,7 +74,7 @@ Nine focused pages in a responsive dark Predator-themed interface with chamfered
   - **Thermals** — Compact **3×3 grid** of 9 hwmon sensor gauges (`CPU`, `GPU`, `CHASSIS`, `NVME`, `CPU PKG`, `RAM`, `WI-FI`, `CPU PEAK`, `NVME 2`), hottest-sensor history chart, and raw hwmon table.
 - **Lighting Studio** — Unified live preview and control hub:
   - **Keyboard RGB** — Hardware EC effects, right-side control column (`Pause Preview`, `LEDs Off`, `Never off`, `Timeout`), `%` brightness, and global/zone color.
-  - **Per-Key Designs & Animations** — 21 static designs and 27 live Python animations (including `color_wheel`, `vortex_drift`, `dual_vortex`, `equalizer`, `cyberpunk`, `radar`, `lava`, `snake`, `explosion`, `breathing`, `rainbow_breathing`, `neon`, `ripple`, `scanner`, `starfield`, `heartbeat`, `ocean_wave`, `aurora_flow`, `matrix_rain`, `comet`, `fire`, `plasma`, etc.) with live speed multiplier (`0.25×–5.0×`), custom color support on monochrome animations, **Custom Keys** overlay (`Pin over anim` with 16 presets), and real-time 15 FPS preview synced with `keyboard0/frame`.
+  - **Per-Key Designs & Animations** — 21 static designs and 27 live Python animations (including `color_wheel`, `vortex_drift`, `dual_vortex`, `equalizer`, `cyberpunk`, `radar`, `lava`, `snake`, `explosion`, `breathing`, `rainbow_breathing`, `neon`, `ripple`, `scanner`, `starfield`, `heartbeat`, `ocean_wave`, `aurora_flow`, `matrix_rain`, `comet`, `fire`, `plasma`, etc.) with live speed multiplier (`0.25×–10.0×`), custom color support on monochrome animations, **Custom Keys** overlay (`Pin over anim` with 16 presets), and real-time 15 FPS preview synced with `keyboard0/frame`.
   - **Rear Lightbar** — Effect mode tiles with automatic color-picker gating for multicolor modes, custom color selection (including monochrome `wave`), `%` brightness, and speed (`1–10`).
   - **Unified Scenes** — 9 synchronized keyboard + lightbar scenes (`predator-cyan`, `stealth-ice`, `cyber-mauve`, `forest`, `ocean`, `rainbow`, `red-alert`, `sunset`, `off`).
 - **Fans** — Live AeroBlade 3D RPM tachometers (with `%` indicators), real **WMBH fan control** (`Auto`, `Max`, and `Manual` 0–100%), and **Custom Fan Curves** (4-point temperature → `%` interpolation for CPU & GPU with `100%` safety override at `≥ 90 °C`).
@@ -233,7 +233,7 @@ The kernel module is built separately via `kernel/Makefile` (or DKMS via `instal
 
 - `Fn + F11` / `Fn + F12` brightness sync via `predatorsense-buttond` matches the PH18-71 firmware's 4 discrete steps (`25%`) in Hardware EC effects, and uses 20 smooth perceptual steps (`5%`) in `perkey` mode (designs, animations, and Custom Keys). The GUI slider remains free at `1%` precision in all modes.
 - Rear lightbar `wave` mode is monochrome on tested hardware and uses the selected RGB color.
-- Built-in EC keyboard effects do not expose a hardware speed register; live speed control (`0.25×–5.0×`) applies to per-key Python animations.
+- Built-in EC keyboard effects do not expose a hardware speed register; live speed control (`0.25×–10.0×`) applies to per-key Python animations.
 
 ---
 

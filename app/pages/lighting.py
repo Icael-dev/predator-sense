@@ -746,7 +746,7 @@ class LightingPage(Gtk.ScrolledWindow):
         spd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         spd_lbl = make_label("Speed", "ps-kv-label")
         spd_lbl.set_size_request(54, -1)
-        self.kb_anim_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 5.0, 0.05)
+        self.kb_anim_speed = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 10.0, 0.05)
         self.kb_anim_speed.set_hexpand(True)
         self.kb_anim_speed.set_draw_value(True)
         self.kb_anim_speed.set_value_pos(Gtk.PositionType.RIGHT)
@@ -755,7 +755,7 @@ class LightingPage(Gtk.ScrolledWindow):
         self.kb_anim_speed.set_value(read_anim_speed())
         self.kb_anim_speed.connect("value-changed", self._on_anim_speed_changed)
         self.kb_anim_speed.set_tooltip_text(
-            "Adjusts per-key animation speed live (0.25× slow – 5.00× fast)."
+            "Adjusts per-key animation speed live (0.25× slow – 10.00× fast)."
         )
         spd_row.append(spd_lbl)
         spd_row.append(self.kb_anim_speed)
