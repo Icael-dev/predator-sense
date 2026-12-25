@@ -1,12 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Heartbeat: double-beat crimson brightness pulse on the rear lightbar."""
+"""Heartbeat: double-beat brightness pulse on the rear lightbar."""
 
 import math
 
 NAME = "heartbeat_bar"
-DESCRIPTION = "double-beat crimson pulse on the rear lightbar"
+DESCRIPTION = "double-beat pulse on the rear lightbar (speed & color adjustable)"
 FPS = 12
 PERIOD_S = 1.4
+SUPPORTS_COLOR = True
+COLOR = "ff1230"
+
+
+def set_color(rgb):
+    global COLOR
+    COLOR = f"{int(rgb[0]):02x}{int(rgb[1]):02x}{int(rgb[2]):02x}"
 
 
 def step(t: float) -> dict:
@@ -17,6 +24,6 @@ def step(t: float) -> dict:
     bright = int(28 + 227 * level)
     return {
         "mode": "static",
-        "color": "ff1230",
+        "color": COLOR,
         "brightness": bright,
     }

@@ -3641,6 +3641,18 @@ def cmd_lightbar_anim(args: argparse.Namespace) -> None:
     print(f"running lightbar animation '{path.stem}' at {fps} FPS — Ctrl-C to stop")
     lb_speed_file = RUNTIME_DIR / "lb_anim_speed"
     lb_bright_file = RUNTIME_DIR / "lb_anim_bright"
+    lb_color_file = RUNTIME_DIR / "lb_anim_color"
+    supports_color = bool(getattr(mod, "SUPPORTS_COLOR", False)) and callable(getattr(mod, "set_color", None))
+
+    def _read_lb_color():
+        try:
+            if not lb_color_file.is_symlink() and lb_color_file.is_file():
+                s = lb_color_file.read_text(encoding="utf-8").strip().lstrip("#")
+                if len(s) == 6:
+                    return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+        except (OSError, ValueError):
+            pass
+        return None
 
     def _read_lb_speed() -> float:
         try:
@@ -3665,6 +3677,12 @@ def cmd_lightbar_anim(args: argparse.Namespace) -> None:
     elapsed = 0.0
     cur_speed = _read_lb_speed()
     cur_bright = _read_lb_bright()
+    cur_color = _read_lb_color() if supports_color else None
+    if supports_color and cur_color is not None:
+        try:
+            mod.set_color(cur_color)
+        except Exception:
+            pass
     deadline = (start + args.timeout) if args.timeout > 0 else None
     while not stop["v"]:
         now = time.time()
@@ -3674,6 +3692,14 @@ def cmd_lightbar_anim(args: argparse.Namespace) -> None:
             last_sync = now
             cur_speed = _read_lb_speed()
             cur_bright = _read_lb_bright()
+            if supports_color:
+                new_col = _read_lb_color()
+                if new_col is not None and new_col != cur_color:
+                    cur_color = new_col
+                    try:
+                        mod.set_color(cur_color)
+                    except Exception:
+                        pass
         elapsed += max(0.0, now - last_tick) * cur_speed
         last_tick = now
         try:

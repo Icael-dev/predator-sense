@@ -1105,6 +1105,23 @@ class LightingPage(Gtk.ScrolledWindow):
         lba_hdr.append(lba_stop_btn)
         lb_anim_view.append(lba_hdr)
 
+        # Live color picker for monochrome custom lightbar animations
+        lba_col_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        lba_clbl = make_label("Color", "ps-kv-label")
+        lba_clbl.set_size_request(54, -1)
+        self.lba_swatch_box = self._make_swatch_bar(self._on_lba_swatch)
+        self.lba_color_row, self.lba_color_entry, _ = _make_wheel_color_picker(
+            init_col, on_change=self._on_lba_color_changed, wheel_size=196,
+        )
+        lba_col_row.append(lba_clbl)
+        lba_col_row.append(self.lba_swatch_box)
+        lba_col_row.append(self.lba_color_row)
+        lb_anim_view.append(lba_col_row)
+        lb_anim_view.append(make_label(
+            "Custom color supported by: breathing_bar, heartbeat_bar, strobe_bar, wave_bar.",
+            "ps-muted", wrap=True,
+        ))
+
         lb_anims = sorted(
             n for n in (self.client.list_lightbar_animations() if self.client else {})
             if n != "custom_template"
@@ -1131,6 +1148,20 @@ class LightingPage(Gtk.ScrolledWindow):
         box.append(ctrl_card)
         self._update_lb_color_sensitivity()
         return box
+
+    def _on_lba_swatch(self, hex_color: str) -> None:
+        self.lba_color_entry.set_text(hex_color)
+        self._on_lba_color_changed(hex_color)
+
+    def _on_lba_color_changed(self, hex_color: str) -> None:
+        norm = parse_color(hex_color)
+        if norm:
+            try:
+                p = Path.home() / ".cache" / "predatorsense" / "lb_anim_color"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(norm, encoding="utf-8")
+            except OSError:
+                pass
 
     def _on_lba_speed_changed(self, scale: Gtk.Scale) -> None:
         try:
