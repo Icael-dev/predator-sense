@@ -799,7 +799,13 @@ class LightingPage(Gtk.ScrolledWindow):
             aflow.append(btn)
             self._anim_btns[name] = btn
         if anims:
-            anim_view.append(aflow)
+            anim_scroll = Gtk.ScrolledWindow()
+            anim_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            anim_scroll.set_propagate_natural_height(True)
+            anim_scroll.set_min_content_height(120)
+            anim_scroll.set_max_content_height(168)
+            anim_scroll.set_child(aflow)
+            anim_view.append(anim_scroll)
         self.anim_err_label = make_label("", "ps-muted", wrap=True)
         self.anim_err_label.set_visible(False)
         anim_view.append(self.anim_err_label)
