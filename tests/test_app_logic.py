@@ -424,7 +424,7 @@ class AppDataTests(unittest.TestCase):
             self.assertEqual(app_data.read_anim_speed(p), 1.0)
             self.assertEqual(app_data.write_anim_speed(2.25, p), 2.25)
             self.assertEqual(app_data.read_anim_speed(p), 2.25)
-            self.assertEqual(app_data.write_anim_speed(9.9, p), 3.0)
+            self.assertEqual(app_data.write_anim_speed(9.9, p), 5.0)
             self.assertEqual(app_data.read_anim_speed(p), 3.0)
             self.assertEqual(app_data.write_anim_speed(0.01, p), 0.25)
             self.assertEqual(app_data.read_anim_speed(p), 0.25)

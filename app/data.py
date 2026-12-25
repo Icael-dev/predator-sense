@@ -1004,7 +1004,7 @@ def read_bg_status() -> dict[str, Any]:
 
 
 def read_anim_speed(path: Path = ANIM_SPEED_PATH) -> float:
-    """Read persisted per-key animation speed multiplier (0.25..3.0, default 1.0)."""
+    """Read persisted per-key animation speed multiplier (0.25..5.0, default 1.0)."""
     if path.is_symlink() or not path.is_file():
         return 1.0
     try:
@@ -1018,7 +1018,7 @@ def read_anim_speed(path: Path = ANIM_SPEED_PATH) -> float:
 
 def write_anim_speed(value: float, path: Path = ANIM_SPEED_PATH) -> float:
     """Atomically persist per-key animation speed multiplier (symlink-safe)."""
-    clamped = max(0.25, min(3.0, round(float(value), 2)))
+    clamped = max(0.25, min(5.0, round(float(value), 2)))
     if path.is_symlink():
         return clamped
     path.parent.mkdir(parents=True, exist_ok=True)
