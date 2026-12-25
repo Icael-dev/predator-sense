@@ -1118,15 +1118,17 @@ class LightingPage(Gtk.ScrolledWindow):
         lba_col_row.append(self.lba_swatch_box)
         lba_col_row.append(self.lba_color_row)
         lb_anim_view.append(lba_col_row)
-        lb_anim_view.append(make_label(
-            "Custom color supported by: breathing_bar, heartbeat_bar, strobe_bar, wave_bar.",
-            "ps-muted", wrap=True,
-        ))
+        self.lba_color_hint = make_label("", "ps-muted", wrap=True)
+        lb_anim_view.append(self.lba_color_hint)
 
-        lb_anims = sorted(
-            n for n in (self.client.list_lightbar_animations() if self.client else {})
+        lb_anim_map = {
+            n: p for n, p in (self.client.list_lightbar_animations() if self.client else {}).items()
             if n != "custom_template"
-        )
+        }
+        lb_anims = sorted(lb_anim_map)
+        self._colorable_lb_anims = {
+            n for n, p in lb_anim_map.items() if animation_supports_color(p)
+        }
         self._lb_anim_btns: dict[str, Gtk.Button] = {}
         if not lb_anims:
             lb_anim_view.append(make_label("No custom lightbar animations found.", "ps-muted"))
@@ -1140,6 +1142,8 @@ class LightingPage(Gtk.ScrolledWindow):
             for name in lb_anims:
                 btn = Gtk.Button(label=name.replace("_", " ").title())
                 btn.add_css_class("ps-btn-chip")
+                if name in self._colorable_lb_anims:
+                    btn.set_tooltip_text("Supports live custom color")
                 btn.connect("clicked", lambda _b, n=name: self._launch_lb_anim(n))
                 lba_flow.append(btn)
                 self._lb_anim_btns[name] = btn
@@ -1148,7 +1152,23 @@ class LightingPage(Gtk.ScrolledWindow):
 
         box.append(ctrl_card)
         self._update_lb_color_sensitivity()
+        self._update_lba_color_sensitivity()
         return box
+
+    def _update_lba_color_sensitivity(self) -> None:
+        if not hasattr(self, "lba_swatch_box"):
+            return
+        active = self._active_lb_anim
+        supports = bool(active and active in getattr(self, "_colorable_lb_anims", set()))
+        self.lba_swatch_box.set_sensitive(supports)
+        self.lba_color_row.set_sensitive(supports)
+        if active is None:
+            names = ", ".join(sorted(getattr(self, "_colorable_lb_anims", set()))) or "none"
+            self.lba_color_hint.set_text(f"Select a monochrome animation to edit color ({names}).")
+        elif supports:
+            self.lba_color_hint.set_text(f"Applied live to '{active}'.")
+        else:
+            self.lba_color_hint.set_text(f"'{active}' uses a built-in palette (custom color disabled).")
 
     def _on_lba_swatch(self, hex_color: str) -> None:
         self.lba_color_entry.set_text(hex_color)
@@ -1194,6 +1214,7 @@ class LightingPage(Gtk.ScrolledWindow):
             set_pill(self.lb_anim_pill, "○ IDLE", "muted")
         for b in getattr(self, "_lb_anim_btns", {}).values():
             b.remove_css_class("active")
+        self._update_lba_color_sensitivity()
         self._sync_preview()
 
     def _launch_lb_anim(self, name: str) -> None:
@@ -1212,6 +1233,7 @@ class LightingPage(Gtk.ScrolledWindow):
                 set_pill(self.lb_anim_pill, f"● {name.replace('_', ' ').upper()}", "green")
             for n, b in getattr(self, "_lb_anim_btns", {}).items():
                 (b.add_css_class if n == name else b.remove_css_class)("active")
+            self._update_lba_color_sensitivity()
             self._sync_preview()
         except OSError as exc:
             self._toast(f"Lightbar anim failed: {exc}")
