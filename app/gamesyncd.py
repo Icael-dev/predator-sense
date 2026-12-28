@@ -21,9 +21,9 @@ if str(_ROOT) not in sys.path:
 
 from app.data import (
     PredatorSenseClient,
+    detect_fan_control,
     find_matching_game_rule,
     load_game_sync,
-    read_fan_control_info,
     set_fan_control_mode,
 )
 
@@ -93,7 +93,7 @@ def main() -> int:
     while not stop["flag"]:
         try:
             cfg = load_game_sync()
-            fan_info = read_fan_control_info(client.dev) if hasattr(client, "dev") else {"available": False}
+            fan_info = detect_fan_control()
             if not cfg.get("enabled"):
                 if active_rule is not None:
                     if bool(active_rule.get("restore_on_exit", True)):
