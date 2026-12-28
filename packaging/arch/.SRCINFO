@@ -1,6 +1,6 @@
 pkgbase = predatorsense
 	pkgdesc = Native GTK 4 control center, CLI, and DKMS kernel module for Acer Predator laptops
-	pkgver = 0.39.2
+	pkgver = 0.39.3
 	pkgrel = 1
 	url = https://github.com/Icael-dev/predator-sense
 	install = predatorsense.install
@@ -18,7 +18,7 @@ pkgbase = predatorsense
 	optdepends = linux-cachyos-headers: build the kernel module for the CachyOS kernel
 	optdepends = linux-zen-headers: build the kernel module for the Zen kernel
 	optdepends = nvidia-utils: live NVIDIA dGPU telemetry via nvidia-smi
-	source = predatorsense-0.39.2.tar.gz::https://github.com/Icael-dev/predator-sense/archive/refs/tags/v0.39.2.tar.gz
-	sha256sums = d307ff30dcaa50040da345ae1dda9bf47dc53aeb5b0dc1f42e6069f83cc1cb38
+	source = predatorsense-0.39.3.tar.gz::https://github.com/Icael-dev/predator-sense/archive/refs/tags/v0.39.3.tar.gz
+	sha256sums = 9f11e8e0bec520acdf0102844aa84f7be8291c4008a93ca29cdae52c690db7da
 
 pkgname = predatorsense

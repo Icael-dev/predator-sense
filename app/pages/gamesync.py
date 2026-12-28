@@ -101,7 +101,10 @@ class GameSyncPage(Gtk.ScrolledWindow):
         hrow.append(self.master_switch)
         self.hero.content.append(hrow)
 
-        # Summary strip
+        # Summary strip with subtle separator
+        hero_div = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        hero_div.add_css_class("ps-divider")
+        self.hero.content.append(hero_div)
         stats_grid = Gtk.Grid(column_spacing=24, row_spacing=4)
         stats_grid.set_column_homogeneous(True)
         self.stat_rules = self._kv(stats_grid, "CONFIGURED RULES", 0)
@@ -121,7 +124,7 @@ class GameSyncPage(Gtk.ScrolledWindow):
         for tlabel, tprof, tfan in (
             ("Gaming", "performance", "max"),
             ("Work / Code", "balanced", "auto"),
-            ("Media / Quiet", "low-power", "auto"),
+            ("Media / Eco", "low-power", "auto"),
         ):
             tbtn = Gtk.Button(label=tlabel)
             tbtn.add_css_class("ps-btn-chip")
@@ -212,8 +215,10 @@ class GameSyncPage(Gtk.ScrolledWindow):
         # ---- Running processes quick-picker + Activity log side by side
         bot_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
         bot_grid.set_column_homogeneous(True)
+        bot_grid.set_vexpand(True)
 
         proc_card = make_card("ps-card-flat", spacing=10)
+        proc_card.set_vexpand(True)
         phdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         ptitle = make_label("RUNNING APPLICATIONS (QUICK PICK)", "ps-section-title")
         ptitle.set_hexpand(True)
@@ -226,14 +231,20 @@ class GameSyncPage(Gtk.ScrolledWindow):
         proc_card.append(phdr)
         self.proc_flow = Gtk.FlowBox()
         self.proc_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.proc_flow.set_row_spacing(6)
-        self.proc_flow.set_column_spacing(6)
+        self.proc_flow.set_row_spacing(8)
+        self.proc_flow.set_column_spacing(8)
         self.proc_flow.set_max_children_per_line(3)
         self.proc_flow.set_homogeneous(True)
-        proc_card.append(self.proc_flow)
+        self.proc_flow.set_valign(Gtk.Align.START)
+        proc_scroll = Gtk.ScrolledWindow()
+        proc_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        proc_scroll.set_vexpand(True)
+        proc_scroll.set_child(self.proc_flow)
+        proc_card.append(proc_scroll)
         bot_grid.attach(proc_card, 0, 0, 1, 1)
 
-        log_card = make_card("ps-card-flat", spacing=8)
+        log_card = make_card("ps-card-flat", spacing=10)
+        log_card.set_vexpand(True)
         lhdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         ltitle = make_label("ACTIVITY LOG", "ps-section-title")
         ltitle.set_hexpand(True)
@@ -246,7 +257,12 @@ class GameSyncPage(Gtk.ScrolledWindow):
         log_card.append(lhdr)
         self.log_lbl = make_label("No Game Sync events yet.", "ps-mono", wrap=True)
         self.log_lbl.set_selectable(True)
-        log_card.append(self.log_lbl)
+        self.log_lbl.set_valign(Gtk.Align.START)
+        log_scroll = Gtk.ScrolledWindow()
+        log_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        log_scroll.set_vexpand(True)
+        log_scroll.set_child(self.log_lbl)
+        log_card.append(log_scroll)
         bot_grid.attach(log_card, 1, 0, 1, 1)
         root.append(bot_grid)
 
