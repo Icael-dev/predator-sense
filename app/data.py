@@ -1640,7 +1640,11 @@ def list_running_apps(
         if not proc:
             return
         key = proc.lower()
-        if key in seen or key in ("predatorsense", "predatorsense-app", "io.github.predatorsense.app"):
+        if (
+            key in seen
+            or key in ("predatorsense", "predatorsense-app", "io.github.predatorsense.app")
+            or key.endswith(".tmp")
+        ):
             return
         seen.add(key)
         apps.append({"label": lbl, "process": proc})

@@ -82,15 +82,21 @@ class GameSyncPage(Gtk.ScrolledWindow):
         hleft.append(make_label("Automatic Per-Game & App Profiles", "ps-hero-title"))
         hleft.append(make_label(
             "Detects running processes under /proc and automatically switches power profile, "
-            "unified RGB scene, and fan mode — restoring your previous state on exit.",
+            "RGB scene / animation / design, and fan mode — restoring your previous state on exit.",
             "ps-muted", wrap=True,
         ))
         hrow.append(hleft)
+        self.daemon_btn = Gtk.Button(label="Enable Daemon")
+        self.daemon_btn.add_css_class("ps-btn-chip")
+        self.daemon_btn.set_valign(Gtk.Align.CENTER)
+        self.daemon_btn.set_tooltip_text("Run Game Sync in the background even when this window is closed.")
+        self.daemon_btn.connect("clicked", lambda _b: self._on_toggle_daemon())
         self.status_pill = make_pill("OFF", "muted")
         self.master_switch = Gtk.Switch()
         self.master_switch.set_valign(Gtk.Align.CENTER)
         self.master_switch.set_active(bool(self._cfg.get("enabled", False)))
         self.master_switch.connect("notify::active", self._on_master_toggled)
+        hrow.append(self.daemon_btn)
         hrow.append(self.status_pill)
         hrow.append(self.master_switch)
         self.hero.content.append(hrow)
@@ -107,7 +113,21 @@ class GameSyncPage(Gtk.ScrolledWindow):
 
         # ---- Add New Rule card
         add_card = make_card("ps-card-flat", spacing=10)
-        add_card.append(make_label("ADD NEW RULE", "ps-section-title"))
+        add_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        add_title = make_label("ADD NEW RULE", "ps-section-title")
+        add_title.set_hexpand(True)
+        add_hdr.append(add_title)
+        add_hdr.append(make_label("Templates:", "ps-muted"))
+        for tlabel, tprof, tfan in (
+            ("Gaming", "performance", "max"),
+            ("Work / Code", "balanced", "auto"),
+            ("Media / Quiet", "low-power", "auto"),
+        ):
+            tbtn = Gtk.Button(label=tlabel)
+            tbtn.add_css_class("ps-btn-chip")
+            tbtn.connect("clicked", lambda _b, p=tprof, f=tfan: self._apply_template(p, f))
+            add_hdr.append(tbtn)
+        add_card.append(add_hdr)
 
         row1 = Gtk.Grid(column_spacing=12, row_spacing=8)
         row1.set_column_homogeneous(True)
@@ -162,7 +182,7 @@ class GameSyncPage(Gtk.ScrolledWindow):
         add_card.append(row2)
 
         foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        self.chk_restore = Gtk.CheckButton(label="Restore previous profile & fan mode when app exits")
+        self.chk_restore = Gtk.CheckButton(label="Restore previous profile, RGB & fan mode when app exits")
         self.chk_restore.set_active(True)
         self.chk_restore.set_hexpand(True)
         add_btn = Gtk.Button(label="Add Rule")
@@ -171,6 +191,9 @@ class GameSyncPage(Gtk.ScrolledWindow):
         foot.append(self.chk_restore)
         foot.append(add_btn)
         add_card.append(foot)
+        self.add_err_label = make_label("", "ps-muted", wrap=True)
+        self.add_err_label.set_visible(False)
+        add_card.append(self.add_err_label)
         root.append(add_card)
 
         # ---- Configured Rules card
@@ -197,8 +220,6 @@ class GameSyncPage(Gtk.ScrolledWindow):
         ref_btn = Gtk.Button(label="Refresh")
         ref_btn.add_css_class("ps-btn-chip")
         ref_btn.set_valign(Gtk.Align.CENTER)
-        ref_btn.set_margin_top(4)
-        ref_btn.set_margin_end(6)
         ref_btn.connect("clicked", lambda _b: self._refresh_processes())
         phdr.append(ptitle)
         phdr.append(ref_btn)
@@ -207,12 +228,22 @@ class GameSyncPage(Gtk.ScrolledWindow):
         self.proc_flow.set_selection_mode(Gtk.SelectionMode.NONE)
         self.proc_flow.set_row_spacing(6)
         self.proc_flow.set_column_spacing(6)
-        self.proc_flow.set_max_children_per_line(4)
+        self.proc_flow.set_max_children_per_line(3)
+        self.proc_flow.set_homogeneous(True)
         proc_card.append(self.proc_flow)
         bot_grid.attach(proc_card, 0, 0, 1, 1)
 
         log_card = make_card("ps-card-flat", spacing=8)
-        log_card.append(make_label("ACTIVITY LOG", "ps-section-title"))
+        lhdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        ltitle = make_label("ACTIVITY LOG", "ps-section-title")
+        ltitle.set_hexpand(True)
+        clr_log_btn = Gtk.Button(label="Clear")
+        clr_log_btn.add_css_class("ps-btn-chip")
+        clr_log_btn.set_valign(Gtk.Align.CENTER)
+        clr_log_btn.connect("clicked", lambda _b: self._clear_log())
+        lhdr.append(ltitle)
+        lhdr.append(clr_log_btn)
+        log_card.append(lhdr)
         self.log_lbl = make_label("No Game Sync events yet.", "ps-mono", wrap=True)
         self.log_lbl.set_selectable(True)
         log_card.append(self.log_lbl)
@@ -221,6 +252,7 @@ class GameSyncPage(Gtk.ScrolledWindow):
 
         self._rebuild_rules()
         self._refresh_processes()
+        self._sync_daemon_btn()
         self._refresh_summary(None)
 
     @staticmethod
@@ -240,6 +272,33 @@ class GameSyncPage(Gtk.ScrolledWindow):
         ts = datetime.datetime.now().strftime("%H:%M:%S")
         self._log_lines.appendleft(f"{ts}  {msg}")
         self.log_lbl.set_text("\n".join(self._log_lines))
+
+    def _clear_log(self) -> None:
+        self._log_lines.clear()
+        self.log_lbl.set_text("No Game Sync events yet.")
+
+    def _apply_template(self, profile: str, fan_mode: str) -> None:
+        self.combo_profile.set_active_id(profile)
+        self.combo_fan.set_active_id(fan_mode)
+        self.add_err_label.set_visible(False)
+
+    def _sync_daemon_btn(self) -> None:
+        if not hasattr(self, "daemon_btn"):
+            return
+        active = self._gamesyncd_active()
+        self.daemon_btn.set_label("Stop Daemon" if active else "Enable Daemon")
+        (self.daemon_btn.add_css_class if active else self.daemon_btn.remove_css_class)("active")
+
+    def _on_toggle_daemon(self) -> None:
+        active = self._gamesyncd_active()
+        cmd = ["systemctl", "--user", "disable" if active else "enable", "--now", "predatorsense-gamesync.service"]
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3.0)
+            self._daemon_check_ts = 0.0
+            self._sync_daemon_btn()
+            self._log("Background daemon stopped." if active else "Background daemon enabled & started.")
+        except (OSError, subprocess.SubprocessError) as exc:
+            self._log(f"Daemon toggle failed: {exc}")
 
     def _refresh_processes(self) -> None:
         while (child := self.proc_flow.get_first_child()) is not None:
@@ -336,8 +395,15 @@ class GameSyncPage(Gtk.ScrolledWindow):
         prof = self.combo_profile.get_active_id() or ""
         scene = self.combo_scene.get_active_id() or ""
         fan_mode = self.combo_fan.get_active_id() or ""
-        if not proc or (not prof and not scene and not fan_mode):
+        if not proc:
+            self.add_err_label.set_text("Enter a process matcher (or click a running app below).")
+            self.add_err_label.set_visible(True)
             return
+        if not prof and not scene and not fan_mode:
+            self.add_err_label.set_text("Choose at least one action: Power Profile, RGB, or Fan Mode.")
+            self.add_err_label.set_visible(True)
+            return
+        self.add_err_label.set_visible(False)
         self._cfg["rules"].append({
             "name": name,
             "process": proc,
@@ -526,7 +592,9 @@ class GameSyncPage(Gtk.ScrolledWindow):
             return
 
         matched = find_matching_game_rule(self._cfg.get("rules") or [])
-        if self._gamesyncd_active():
+        daemon_on = self._gamesyncd_active()
+        self._sync_daemon_btn()
+        if daemon_on:
             # Background daemon owns rule execution & restore so GUI never double-fires.
             if matched is not None:
                 label = matched.get("name") or matched.get("process")
