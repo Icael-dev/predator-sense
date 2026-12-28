@@ -54,6 +54,9 @@ class GameSyncPage(Gtk.ScrolledWindow):
         self._pre_game_rgb_snapshot: str | None = None
         self._daemon_check_ts: float = 0.0
         self._daemon_active: bool = False
+        self._last_proc_refresh: float = 0.0
+        self._last_proc_keys: list[str] = []
+        self._last_log_text: str = ""
         self._choices_loaded: list[str] = []
         self._fan_info: dict[str, Any] = {"available": False, "mode": "readonly"}
         self._log_lines: deque[str] = deque(maxlen=25)
@@ -291,7 +294,26 @@ class GameSyncPage(Gtk.ScrolledWindow):
 
     def _clear_log(self) -> None:
         self._log_lines.clear()
+        self._last_log_text = ""
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "gamesync.log"
+            if not p.is_symlink() and p.is_file():
+                p.unlink()
+        except OSError:
+            pass
         self.log_lbl.set_text("No Game Sync events yet.")
+
+    def _sync_daemon_log(self) -> None:
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "gamesync.log"
+            if p.is_symlink() or not p.is_file():
+                return
+            txt = p.read_text(encoding="utf-8", errors="replace").strip()
+            if txt and txt != self._last_log_text:
+                self._last_log_text = txt
+                self.log_lbl.set_text(txt)
+        except OSError:
+            pass
 
     def _apply_template(self, profile: str, fan_mode: str) -> None:
         self.combo_profile.set_active_id(profile)
@@ -316,10 +338,14 @@ class GameSyncPage(Gtk.ScrolledWindow):
         except (OSError, subprocess.SubprocessError) as exc:
             self._log(f"Daemon toggle failed: {exc}")
 
-    def _refresh_processes(self) -> None:
+    def _refresh_processes(self, *, only_if_changed: bool = False) -> None:
+        apps = list_running_apps(limit=20)
+        keys = [f"{a['label']}|{a['process']}" for a in apps]
+        if only_if_changed and keys == self._last_proc_keys:
+            return
+        self._last_proc_keys = keys
         while (child := self.proc_flow.get_first_child()) is not None:
             self.proc_flow.remove(child)
-        apps = list_running_apps(limit=20)
         if not apps:
             self.proc_flow.append(make_label("No open applications detected.", "ps-muted"))
             return
@@ -608,9 +634,14 @@ class GameSyncPage(Gtk.ScrolledWindow):
             return
 
         matched = find_matching_game_rule(self._cfg.get("rules") or [])
+        now_ts = time.monotonic()
+        if (now_ts - self._last_proc_refresh) >= 4.0:
+            self._last_proc_refresh = now_ts
+            self._refresh_processes(only_if_changed=True)
         daemon_on = self._gamesyncd_active()
         self._sync_daemon_btn()
         if daemon_on:
+            self._sync_daemon_log()
             # Background daemon owns rule execution & restore so GUI never double-fires.
             if matched is not None:
                 label = matched.get("name") or matched.get("process")

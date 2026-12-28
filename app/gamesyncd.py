@@ -29,6 +29,22 @@ from app.data import (
 
 _POLL_SECONDS = 2.5
 _DEFAULT_PROFILE = Path.home() / ".config" / "predatorsense" / "profiles" / "default.json"
+_LOG_PATH = Path.home() / ".cache" / "predatorsense" / "gamesync.log"
+
+
+def _log_event(msg: str) -> None:
+    try:
+        if _LOG_PATH.is_symlink():
+            return
+        _LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        ts = time.strftime("%H:%M:%S")
+        lines: list[str] = []
+        if _LOG_PATH.is_file():
+            lines = _LOG_PATH.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines.insert(0, f"{ts}  {msg}")
+        _LOG_PATH.write_text("\n".join(lines[:30]) + "\n", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _snapshot_rgb() -> str | None:
@@ -73,6 +89,9 @@ def _apply_rule(client: PredatorSenseClient, rule: dict[str, Any], fan_info: dic
             client.unified_apply(sname)
     if fan_mode in ("auto", "max") and fan_info.get("available"):
         set_fan_control_mode(fan_mode, fan_info)
+    name = rule.get("name") or rule.get("process")
+    parts = [p for p in (prof, scene, f"fan:{fan_mode}" if fan_mode else "") if p]
+    _log_event(f"Matched '{name}' → {' · '.join(parts) or 'no action'}")
 
 
 def main() -> int:
@@ -127,6 +146,10 @@ def main() -> int:
                         set_fan_control_mode(pre_fan_mode, fan_info)
                     if pre_rgb and active_rule.get("scene"):
                         _restore_rgb(client, pre_rgb)
+                    _log_event(
+                        f"Exited '{active_rule.get('name') or active_rule.get('process')}' "
+                        f"→ restored {pre_profile or 'state'}."
+                    )
                 active_rule = None
                 pre_profile = None
                 pre_fan_mode = None
