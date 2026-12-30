@@ -707,7 +707,7 @@ class AeroBladeFan(Gtk.DrawingArea):
 
     def _on_map(self, _w) -> None:
         if self._timer_id == 0:
-            self._timer_id = GLib.timeout_add(66, self._tick)
+            self._timer_id = GLib.timeout_add(33, self._tick)
 
     def _on_unmap(self, _w) -> None:
         if self._timer_id != 0:
@@ -716,7 +716,11 @@ class AeroBladeFan(Gtk.DrawingArea):
 
     def _tick(self) -> bool:
         if self._rpm > 0:
-            speed = min(0.55, self._rpm / 6500.0 * 0.42 + 0.05)
+            # Keep per-frame step strictly below half a blade pitch (pi / BLADES)
+            # to prevent wagon-wheel aliasing / apparent slowdown at 6000+ RPM.
+            ratio = min(1.0, self._rpm / 6500.0)
+            max_step = (math.pi / self.BLADES) * 0.80
+            speed = 0.015 + ratio * (max_step - 0.015)
             self._phase = (self._phase + speed) % (2.0 * math.pi)
             self.queue_draw()
         return True
