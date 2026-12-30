@@ -1538,16 +1538,20 @@ class LightingPage(Gtk.ScrolledWindow):
     def _sync_design_buttons(self) -> None:
         if not hasattr(self, "design_card_pill"):
             return
-        if self._active_design and self._active_design in self._design_btns:
+        def _norm(s: str | None) -> str:
+            return (s or "").strip().lower().replace(" ", "_").replace("-", "_")
+        want = _norm(self._active_design)
+        matched_key = next((n for n in self._design_btns if want and _norm(n) == want), None)
+        if matched_key:
             set_pill(
                 self.design_card_pill,
-                f"● {self._active_design.replace('_', ' ').upper()}",
+                f"● {matched_key.replace('_', ' ').upper()}",
                 "green",
             )
         else:
             set_pill(self.design_card_pill, "○ NONE", "muted")
         for n, b in self._design_btns.items():
-            (b.add_css_class if n == self._active_design else b.remove_css_class)("active")
+            (b.add_css_class if n == matched_key else b.remove_css_class)("active")
 
     def _set_active_scene(self, name: str | None) -> None:
         self._active_scene = name
