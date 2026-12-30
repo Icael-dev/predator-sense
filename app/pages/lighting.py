@@ -357,7 +357,9 @@ class LightingPage(Gtk.ScrolledWindow):
         self.kb_modes = [m for m in raw_modes if m.lower() not in _HIDDEN_EFFECTS]
         if not self.kb_modes:
             self.kb_modes = ["static", "breathing", "rainbow"]
-        cur_mode = (self.client.get_mode() if self.client else "") or self.kb_modes[0]
+        cur_mode = ((self.client.get_mode() if self.client else "") or self.kb_modes[0]).strip().lower()
+        self._synced_initial_tab = False
+        self._init_kb_hw_mode = cur_mode
         self._selected_kb_mode = cur_mode if cur_mode in self.kb_modes else self.kb_modes[0]
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
@@ -635,7 +637,7 @@ class LightingPage(Gtk.ScrolledWindow):
         for mode in self.kb_modes:
             btn = Gtk.Button()
             btn.add_css_class("ps-effect-tile")
-            if mode == self._selected_kb_mode:
+            if mode == self._selected_kb_mode and self._init_kb_hw_mode != "perkey":
                 btn.add_css_class("active")
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             inner.set_halign(Gtk.Align.CENTER)
@@ -923,7 +925,14 @@ class LightingPage(Gtk.ScrolledWindow):
         self.kb_cat_stack.add_named(cust_view, "custom")
 
         box.append(mode_card)
-        self._select_kb_cat("effects")
+        if self._init_kb_hw_mode == "perkey":
+            if self._active_design:
+                self._select_kb_cat("designs")
+                self._sync_design_buttons()
+            else:
+                self._select_kb_cat("custom")
+        else:
+            self._select_kb_cat("effects")
         self._update_color_sensitivity()
         return box
 
@@ -1647,14 +1656,10 @@ class LightingPage(Gtk.ScrolledWindow):
             return
         if self._kb_bright_debounce_id:
             GLib.source_remove(self._kb_bright_debounce_id)
-            self._lb_anim_proc: Any = None
-        self._active_lb_anim: str | None = None
-        self._kb_bright_debounce_id = 0
+            self._kb_bright_debounce_id = 0
         self._kb_bright_debounce_id = GLib.timeout_add(120, self._apply_kb_brightness_now)
 
     def _apply_kb_brightness_now(self) -> bool:
-        self._lb_anim_proc: Any = None
-        self._active_lb_anim: str | None = None
         self._kb_bright_debounce_id = 0
         if self._destroyed or self.client is None:
             return False
@@ -1899,6 +1904,10 @@ class LightingPage(Gtk.ScrolledWindow):
         running = bool(bg.get("running"))
         active_anim = bg.get("anim_name") if running else None
         self._anim_running = bool(running and active_anim)
+        if not self._synced_initial_tab:
+            self._synced_initial_tab = True
+            if self._anim_running:
+                self._select_kb_cat("anims")
         if active_anim and active_anim != self._selected_anim:
             self._selected_anim = active_anim
             self._update_anim_color_sensitivity()
