@@ -750,7 +750,17 @@ class GameSyncPage(Gtk.ScrolledWindow):
         except OSError:
             return ""
         self._rebuild_scene_combo()
-        self._log(f"Captured {len(cells)} active key(s) into design '{slug}'.")
+        # Clear pinned overlay after capturing it into the rule's design so those
+        # game-specific keys don't linger or get resurrected after the game exits.
+        try:
+            cache_dir = Path.home() / ".cache" / "predatorsense"
+            for fname in ("key_overlay.json", "key_overlay_base.json"):
+                fp = cache_dir / fname
+                if not fp.is_symlink() and fp.exists():
+                    fp.unlink()
+        except OSError:
+            pass
+        self._log(f"Captured {len(cells)} active key(s) into design '{slug}' (cleared live pins).")
         return f"design:{slug}"
 
     @staticmethod

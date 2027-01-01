@@ -103,11 +103,18 @@ def _hide_overlay() -> None:
         pass
 
 
-def _restore_overlay(snapshot: str | None) -> None:
+def _restore_overlay(snapshot: str | None, pre_rgb: str | None = None) -> None:
+    """Restore pre-game key_overlay.json, clearing it if keyboard was off."""
     try:
         if _KEY_OVERLAY_PATH.is_symlink():
             return
-        if snapshot is None:
+        pre_mode = ""
+        if pre_rgb:
+            try:
+                pre_mode = str(json.loads(pre_rgb).get("mode") or "").strip().lower()
+            except ValueError:
+                pre_mode = ""
+        if snapshot is None or pre_mode == "off":
             if _KEY_OVERLAY_PATH.exists():
                 _KEY_OVERLAY_PATH.unlink()
             return
@@ -276,7 +283,7 @@ def main() -> int:
                 if active_rule is not None:
                     if bool(active_rule.get("restore_on_exit", True)):
                         if overlay_hidden:
-                            _restore_overlay(pre_overlay)
+                            _restore_overlay(pre_overlay, pre_rgb)
                         _restore_state(
                             client, active_rule, pre_profile, pre_fan_mode, pre_rgb, fan_info,
                             reason="Disabled during",
@@ -315,7 +322,7 @@ def main() -> int:
                 miss_ticks = 0
                 if bool(active_rule.get("restore_on_exit", True)):
                     if overlay_hidden:
-                        _restore_overlay(pre_overlay)
+                        _restore_overlay(pre_overlay, pre_rgb)
                     _restore_state(
                         client, active_rule, pre_profile, pre_fan_mode, pre_rgb, fan_info,
                         reason="Exited",
