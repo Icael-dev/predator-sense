@@ -462,23 +462,45 @@ class GameSyncPage(Gtk.ScrolledWindow):
             pass
         return None
 
-    def _restore_rgb(self, snapshot: str | None) -> None:
-        if not snapshot or self.client is None:
+    def _restore_state_seq(
+        self,
+        prev_rule: dict[str, Any],
+        restore_prof: str | None,
+        restore_fan: str | None,
+        restore_rgb: str | None,
+        *,
+        label: str,
+    ) -> None:
+        """Restore RGB, power profile, and fan mode sequentially on one thread.
+
+        Running RGB first guarantees profile_load("default")'s power-policy
+        re-apply never races with or overwrites restore_prof.
+        """
+        if self.client is None:
             return
-        try:
-            p = self._rgb_profile_path()
-            if p.is_symlink():
-                return
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(snapshot, encoding="utf-8")
-            tmp.replace(p)
-        except OSError:
-            return
-        self._run_action(
-            "game-sync restore → RGB",
-            lambda: self.client.profile_load("default"),
-        )
+        fan_info = dict(self._fan_info)
+        want_rgb = bool(restore_rgb and prev_rule.get("scene"))
+        rgb_path = self._rgb_profile_path()
+
+        def _do_restore():
+            last_res = None
+            if want_rgb and restore_rgb:
+                try:
+                    if not rgb_path.is_symlink():
+                        rgb_path.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = rgb_path.with_suffix(".tmp")
+                        tmp.write_text(restore_rgb, encoding="utf-8")
+                        tmp.replace(rgb_path)
+                        last_res = self.client.profile_load("default")
+                except OSError:
+                    pass
+            if restore_prof:
+                last_res = self.client.set_power_profile(restore_prof)
+            if restore_fan in ("auto", "max") and fan_info.get("available"):
+                last_res = set_fan_control_mode(restore_fan, fan_info)
+            return last_res
+
+        self._run_action(label, _do_restore)
 
     def _on_master_toggled(self, sw: Gtk.Switch, _p) -> None:
         enabled = bool(sw.get_active())
@@ -495,23 +517,13 @@ class GameSyncPage(Gtk.ScrolledWindow):
             self._pre_game_fan_mode = None
             self._pre_game_rgb_snapshot = None
             if prev_rule is not None and bool(prev_rule.get("restore_on_exit", True)) and self.client is not None:
-                # Restore RGB before power profile so profile_load("default")'s
-                # power-policy re-apply does not overwrite restore_prof.
-                if restore_rgb and prev_rule.get("scene"):
-                    self._restore_rgb(restore_rgb)
-                if restore_prof:
-                    self._run_action(
-                        f"game-sync restore → {restore_prof}",
-                        lambda p=restore_prof: self.client.set_power_profile(p),
-                    )
-                if restore_fan in ("auto", "max") and self._fan_info.get("available"):
-                    info = dict(self._fan_info)
-                    self._run_action(
-                        f"game-sync restore fan → {restore_fan}",
-                        lambda m=restore_fan, i=info: set_fan_control_mode(m, i),
-                    )
+                name = prev_rule.get("name") or prev_rule.get("process")
+                self._restore_state_seq(
+                    prev_rule, restore_prof, restore_fan, restore_rgb,
+                    label=f"game-sync restore ({name})",
+                )
                 self._log(
-                    f"Disabled during '{prev_rule.get('name') or prev_rule.get('process')}' "
+                    f"Disabled during '{name}' "
                     f"→ restored {POWER_LABELS.get(restore_prof, restore_prof) if restore_prof else 'state'}."
                 )
             if prev_rule is not None:
@@ -829,7 +841,14 @@ class GameSyncPage(Gtk.ScrolledWindow):
         sc = str(rule.get("scene") or "")
         if sc and ":" not in sc:
             sc = f"scene:{sc}"
-        self.combo_scene.set_active_id(sc)
+        if sc and not self.combo_scene.set_active_id(sc):
+            if sc.startswith("ec:"):
+                ec_parts = sc.split(":", 2)
+                lbl = f"EC · {ec_parts[1]}" + (f" {ec_parts[2]}" if len(ec_parts) > 2 and ec_parts[2] else "")
+            else:
+                lbl = sc
+            self.combo_scene.append(sc, lbl)
+            self.combo_scene.set_active_id(sc)
         self.combo_fan.set_active_id(str(rule.get("fan_mode") or ""))
         self.chk_restore.set_active(bool(rule.get("restore_on_exit", True)))
         self.add_err_label.set_visible(False)
@@ -1102,23 +1121,13 @@ class GameSyncPage(Gtk.ScrolledWindow):
                 self._pre_game_fan_mode = None
                 self._pre_game_rgb_snapshot = None
                 if should_restore and self.client is not None:
-                    # Restore RGB before power profile so profile_load("default")'s
-                    # power-policy re-apply does not overwrite restore_prof.
-                    if restore_rgb and prev_rule.get("scene"):
-                        self._restore_rgb(restore_rgb)
-                    if restore_prof:
-                        self._run_action(
-                            f"game-sync restore → {restore_prof}",
-                            lambda p=restore_prof: self.client.set_power_profile(p),
-                        )
-                    if restore_fan in ("auto", "max") and self._fan_info.get("available"):
-                        info = dict(self._fan_info)
-                        self._run_action(
-                            f"game-sync restore fan → {restore_fan}",
-                            lambda m=restore_fan, i=info: set_fan_control_mode(m, i),
-                        )
+                    name = prev_rule.get("name") or prev_rule.get("process")
+                    self._restore_state_seq(
+                        prev_rule, restore_prof, restore_fan, restore_rgb,
+                        label=f"game-sync restore ({name})",
+                    )
                     self._log(
-                        f"Exited '{prev_rule.get('name') or prev_rule.get('process')}' "
+                        f"Exited '{name}' "
                         f"→ restored {POWER_LABELS.get(restore_prof, restore_prof) if restore_prof else 'state'}."
                     )
                 self._rebuild_rules()
