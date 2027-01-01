@@ -457,7 +457,7 @@ class GameSyncPage(Gtk.ScrolledWindow):
             self.add_err_label.set_visible(True)
             return
         self.add_err_label.set_visible(False)
-        self._cfg["rules"].append({
+        new_rule = {
             "name": name,
             "process": proc,
             "profile": prof,
@@ -465,11 +465,25 @@ class GameSyncPage(Gtk.ScrolledWindow):
             "fan_mode": fan_mode,
             "enabled": True,
             "restore_on_exit": bool(self.chk_restore.get_active()),
-        })
+        }
+        # Update existing rule for the same process (case-insensitive) instead of duplicating.
+        existing_idx = next(
+            (i for i, r in enumerate(self._cfg["rules"]) if str(r.get("process", "")).strip().lower() == proc.lower()),
+            None,
+        )
+        if existing_idx is not None:
+            self._cfg["rules"][existing_idx] = new_rule
+            action_msg = f"Updated rule '{name}' ({proc})."
+        else:
+            self._cfg["rules"].append(new_rule)
+            action_msg = f"Added rule '{name}' ({proc})."
         save_game_sync(self._cfg)
-        self._log(f"Added rule '{name}' ({proc}).")
+        self._log(action_msg)
         self.entry_name.set_text("")
         self.entry_proc.set_text("")
+        self.combo_profile.set_active_id("")
+        self.combo_scene.set_active_id("")
+        self.combo_fan.set_active_id("")
         self._rebuild_rules()
         self._refresh_summary(None)
 
