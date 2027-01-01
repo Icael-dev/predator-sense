@@ -115,6 +115,14 @@ def _restore_state(
     restored: list[str] = []
     errors: list[str] = []
 
+    if pre_rgb and rule.get("scene"):
+        if _restore_rgb(client, pre_rgb):
+            restored.append("rgb")
+        else:
+            errors.append("rgb restore failed")
+
+    # Restore power profile AFTER profile_load("default") because profile_load
+    # re-applies power-policy.json and would otherwise overwrite pre_profile.
     if pre_profile:
         res = client.set_power_profile(pre_profile)
         if res is None or getattr(res, "returncode", 0) == 0:
@@ -125,17 +133,12 @@ def _restore_state(
     if fan_info.get("available"):
         target_fan = pre_fan_mode if pre_fan_mode in ("auto", "max") else ("auto" if rule.get("fan_mode") else "")
         if target_fan:
-            ok, msg = set_fan_control_mode(target_fan, fan_info)
-            if ok:
+            res = set_fan_control_mode(target_fan, fan_info)
+            if getattr(res, "returncode", 0) == 0:
                 restored.append(f"fan:{target_fan}")
             else:
+                msg = (getattr(res, "stderr", "") or getattr(res, "stdout", "") or "").strip() or f"exit {res.returncode}"
                 errors.append(f"fan({target_fan}): {msg}")
-
-    if pre_rgb and rule.get("scene"):
-        if _restore_rgb(client, pre_rgb):
-            restored.append("rgb")
-        else:
-            errors.append("rgb restore failed")
 
     summary = " · ".join(restored) if restored else "state"
     if errors:
@@ -173,6 +176,18 @@ def _apply_rule(client: PredatorSenseClient, rule: dict[str, Any], fan_info: dic
                 applied.append(f"design:{dname}")
             else:
                 errors.append(f"design({dname}) failed")
+        elif scene.startswith("ec:"):
+            parts_ec = scene.split(":", 2)
+            emode = parts_ec[1] if len(parts_ec) > 1 else ""
+            ecol = parts_ec[2] if len(parts_ec) > 2 and parts_ec[2] else None
+            if emode == "static" and ecol:
+                res = client.rgb_static(ecol)
+            else:
+                res = client.rgb_effect(emode, hex_color=ecol)
+            if res is None or getattr(res, "returncode", 0) == 0:
+                applied.append(f"ec:{emode}" + (f":{ecol}" if ecol else ""))
+            else:
+                errors.append(f"ec({emode}) failed")
         else:
             sname = scene.split(":", 1)[1] if scene.startswith("scene:") else scene
             res = client.unified_apply(sname)
@@ -183,10 +198,11 @@ def _apply_rule(client: PredatorSenseClient, rule: dict[str, Any], fan_info: dic
 
     if fan_mode in ("auto", "max"):
         if fan_info.get("available"):
-            ok, msg = set_fan_control_mode(fan_mode, fan_info)
-            if ok:
+            res = set_fan_control_mode(fan_mode, fan_info)
+            if getattr(res, "returncode", 0) == 0:
                 applied.append(f"fan:{fan_mode}")
             else:
+                msg = (getattr(res, "stderr", "") or getattr(res, "stdout", "") or "").strip() or f"exit {res.returncode}"
                 errors.append(f"fan({fan_mode}): {msg}")
         else:
             errors.append("fan control unavailable")

@@ -25,6 +25,7 @@ from app.data import (
     load_game_sync,
     parse_color,
     read_active_design,
+    read_bg_status,
     save_game_sync,
     set_fan_control_mode,
 )
@@ -494,6 +495,10 @@ class GameSyncPage(Gtk.ScrolledWindow):
             self._pre_game_fan_mode = None
             self._pre_game_rgb_snapshot = None
             if prev_rule is not None and bool(prev_rule.get("restore_on_exit", True)) and self.client is not None:
+                # Restore RGB before power profile so profile_load("default")'s
+                # power-policy re-apply does not overwrite restore_prof.
+                if restore_rgb and prev_rule.get("scene"):
+                    self._restore_rgb(restore_rgb)
                 if restore_prof:
                     self._run_action(
                         f"game-sync restore → {restore_prof}",
@@ -505,8 +510,6 @@ class GameSyncPage(Gtk.ScrolledWindow):
                         f"game-sync restore fan → {restore_fan}",
                         lambda m=restore_fan, i=info: set_fan_control_mode(m, i),
                     )
-                if restore_rgb and prev_rule.get("scene"):
-                    self._restore_rgb(restore_rgb)
                 self._log(
                     f"Disabled during '{prev_rule.get('name') or prev_rule.get('process')}' "
                     f"→ restored {POWER_LABELS.get(restore_prof, restore_prof) if restore_prof else 'state'}."
@@ -714,7 +717,10 @@ class GameSyncPage(Gtk.ScrolledWindow):
         dlg.present()
 
     def _capture_current_rgb(self) -> str:
-        """Capture currently active per-key design or animation from default.json."""
+        """Capture currently active animation, per-key design, or EC effect."""
+        bg = read_bg_status()
+        if bg.get("running") and bg.get("anim_name"):
+            return f"anim:{bg['anim_name']}"
         try:
             p = self._rgb_profile_path()
             if not p.is_symlink() and p.is_file():
@@ -723,6 +729,19 @@ class GameSyncPage(Gtk.ScrolledWindow):
                     anim = data.get("animation_name")
                     if isinstance(anim, str) and anim:
                         return f"anim:{anim}"
+                    mode = str(data.get("mode") or "").strip().lower()
+                    if mode == "perkey":
+                        dname = data.get("design_name")
+                        if isinstance(dname, str) and dname:
+                            slug = re.sub(r"[^a-z0-9]+", "_", dname.lower()).strip("_")
+                            matched = next(
+                                (d for d in self._design_names if re.sub(r"[^a-z0-9]+", "_", d.lower()).strip("_") == slug),
+                                dname,
+                            )
+                            return f"design:{matched}"
+                    elif mode and mode != "off":
+                        col = parse_color(str(data.get("color") or ""))
+                        return f"ec:{mode}:{col}" if col else f"ec:{mode}"
         except (OSError, ValueError):
             pass
         design = read_active_design()
@@ -882,6 +901,21 @@ class GameSyncPage(Gtk.ScrolledWindow):
                     f"game-sync design → {dname}",
                     lambda d=dname: self.client.rgb_design(d),
                 )
+            elif scene.startswith("ec:"):
+                parts_ec = scene.split(":", 2)
+                emode = parts_ec[1] if len(parts_ec) > 1 else ""
+                ecol = parts_ec[2] if len(parts_ec) > 2 and parts_ec[2] else None
+                parts.append(f"ec:{emode}" + (f":{ecol}" if ecol else ""))
+                if emode == "static" and ecol:
+                    self._run_action(
+                        f"game-sync ec → static {ecol}",
+                        lambda c=ecol: self.client.rgb_static(c),
+                    )
+                else:
+                    self._run_action(
+                        f"game-sync ec → {emode}",
+                        lambda m=emode, c=ecol: self.client.rgb_effect(m, hex_color=c),
+                    )
             else:
                 sname = scene.split(":", 1)[1] if scene.startswith("scene:") else scene
                 parts.append(f"scene:{sname}")
@@ -934,7 +968,11 @@ class GameSyncPage(Gtk.ScrolledWindow):
                 pills.append(make_pill(f"Profile: {POWER_LABELS.get(rule['profile'], rule['profile'])}", "cyan"))
             if rule.get("scene"):
                 sc = str(rule["scene"])
-                lbl = sc.replace(":", ": ", 1).capitalize() if ":" in sc else f"Scene: {sc}"
+                if sc.startswith("ec:"):
+                    ec_parts = sc.split(":", 2)
+                    lbl = f"EC: {ec_parts[1]}" + (f" {ec_parts[2]}" if len(ec_parts) > 2 and ec_parts[2] else "")
+                else:
+                    lbl = sc.replace(":", ": ", 1).capitalize() if ":" in sc else f"Scene: {sc}"
                 pills.append(make_pill(lbl, "amber"))
             if rule.get("fan_mode"):
                 pills.append(make_pill(f"Fan: {rule['fan_mode'].upper()}", "green"))
@@ -1064,6 +1102,10 @@ class GameSyncPage(Gtk.ScrolledWindow):
                 self._pre_game_fan_mode = None
                 self._pre_game_rgb_snapshot = None
                 if should_restore and self.client is not None:
+                    # Restore RGB before power profile so profile_load("default")'s
+                    # power-policy re-apply does not overwrite restore_prof.
+                    if restore_rgb and prev_rule.get("scene"):
+                        self._restore_rgb(restore_rgb)
                     if restore_prof:
                         self._run_action(
                             f"game-sync restore → {restore_prof}",
@@ -1075,8 +1117,6 @@ class GameSyncPage(Gtk.ScrolledWindow):
                             f"game-sync restore fan → {restore_fan}",
                             lambda m=restore_fan, i=info: set_fan_control_mode(m, i),
                         )
-                    if restore_rgb and prev_rule.get("scene"):
-                        self._restore_rgb(restore_rgb)
                     self._log(
                         f"Exited '{prev_rule.get('name') or prev_rule.get('process')}' "
                         f"→ restored {POWER_LABELS.get(restore_prof, restore_prof) if restore_prof else 'state'}."
