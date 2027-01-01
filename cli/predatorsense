@@ -1292,7 +1292,7 @@ def _save_overlay_base(dev: Path, path: Path = KEY_OVERLAY_BASE_FILE) -> None:
             "design_name": _read_default_design_name(),
         }
         if mode == "perkey":
-            payload["frame_hex"] = read_bin_attr(dev, "frame").hex()
+            payload["frame_hex"] = (dev / "frame").read_bytes().hex()
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
