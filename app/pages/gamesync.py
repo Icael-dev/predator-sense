@@ -728,11 +728,55 @@ class GameSyncPage(Gtk.ScrolledWindow):
         outer.append(btns)
         dlg.present()
 
-    def _capture_current_rgb(self) -> str:
-        """Capture currently active animation, per-key design, or EC effect."""
+    def _save_captured_cells_design(self, rule_name: str, cells: dict[str, str]) -> str:
+        """Persist captured per-key cell colors as a Game Sync custom design JSON."""
+        raw_name = (rule_name or "custom_game").strip() or "custom_game"
+        slug = re.sub(r"[^a-z0-9]+", "_", raw_name.lower()).strip("_") or "custom_game"
+        out_dir = Path.home() / ".config" / "predatorsense" / "designs"
+        out_path = out_dir / f"{slug}.json"
+        if out_path.is_symlink():
+            return ""
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "name": raw_name,
+                "description": f"Custom Game Sync layout for {raw_name}",
+                "base_color": "#000000",
+                "cells": dict(sorted(cells.items(), key=lambda kv: int(kv[0]))),
+            }
+            tmp = out_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            tmp.replace(out_path)
+        except OSError:
+            return ""
+        self._rebuild_scene_combo()
+        self._log(f"Captured {len(cells)} active key(s) into design '{slug}'.")
+        return f"design:{slug}"
+
+    @staticmethod
+    def _read_overlay_cells() -> dict[str, str]:
+        out: dict[str, str] = {}
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "key_overlay.json"
+            if p.is_symlink() or not p.is_file():
+                return out
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if isinstance(v, (list, tuple)) and len(v) == 3:
+                        r, g, b = (max(0, min(255, int(c))) for c in v)
+                        if r or g or b:
+                            out[str(int(k))] = f"#{r:02x}{g:02x}{b:02x}"
+        except (OSError, ValueError):
+            pass
+        return out
+
+    def _capture_current_rgb(self, rule_name: str = "") -> str:
+        """Capture currently active animation, per-key design, custom keys, or EC effect."""
         bg = read_bg_status()
         if bg.get("running") and bg.get("anim_name"):
             return f"anim:{bg['anim_name']}"
+        overlay_cells = self._read_overlay_cells()
         try:
             p = self._rgb_profile_path()
             if not p.is_symlink() and p.is_file():
@@ -744,18 +788,35 @@ class GameSyncPage(Gtk.ScrolledWindow):
                     mode = str(data.get("mode") or "").strip().lower()
                     if mode == "perkey":
                         dname = data.get("design_name")
-                        if isinstance(dname, str) and dname:
+                        if isinstance(dname, str) and dname and not overlay_cells:
                             slug = re.sub(r"[^a-z0-9]+", "_", dname.lower()).strip("_")
                             matched = next(
                                 (d for d in self._design_names if re.sub(r"[^a-z0-9]+", "_", d.lower()).strip("_") == slug),
                                 dname,
                             )
                             return f"design:{matched}"
+                        # Raw Custom Keys (or design + pinned overlay): capture exact lit cells.
+                        cells: dict[str, str] = {}
+                        fhex = data.get("frame_hex")
+                        if isinstance(fhex, str) and len(fhex) >= 6:
+                            try:
+                                buf = bytes.fromhex(fhex)
+                                for idx in range(len(buf) // 3):
+                                    r, g, b = buf[idx * 3], buf[idx * 3 + 1], buf[idx * 3 + 2]
+                                    if r or g or b:
+                                        cells[str(idx)] = f"#{r:02x}{g:02x}{b:02x}"
+                            except ValueError:
+                                pass
+                        cells.update(overlay_cells)
+                        if cells:
+                            return self._save_captured_cells_design(rule_name, cells)
                     elif mode and mode != "off":
                         col = parse_color(str(data.get("color") or ""))
                         return f"ec:{mode}:{col}" if col else f"ec:{mode}"
         except (OSError, ValueError):
             pass
+        if overlay_cells:
+            return self._save_captured_cells_design(rule_name, overlay_cells)
         design = read_active_design()
         if design:
             slug = re.sub(r"[^a-z0-9]+", "_", design.lower()).strip("_")
@@ -781,7 +842,7 @@ class GameSyncPage(Gtk.ScrolledWindow):
         if not prof and self.client is not None:
             prof = self.client.get_power_profile() or ""
         if not scene:
-            scene = self._capture_current_rgb()
+            scene = self._capture_current_rgb(rule_name=name)
         if not fan_mode and self._fan_info.get("available"):
             cur_fan = str(self._fan_info.get("mode") or "").lower()
             if cur_fan in ("auto", "max"):
