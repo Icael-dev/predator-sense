@@ -33,6 +33,7 @@ _DEFAULT_PROFILE = Path.home() / ".config" / "predatorsense" / "profiles" / "def
 _CACHE_DIR = Path.home() / ".cache" / "predatorsense"
 _LOG_PATH = _CACHE_DIR / "gamesync.log"
 _STATE_PATH = _CACHE_DIR / "gamesync_state.json"
+_KEY_OVERLAY_PATH = _CACHE_DIR / "key_overlay.json"
 
 
 def _log_event(msg: str) -> None:
@@ -83,6 +84,39 @@ def _snapshot_rgb() -> str | None:
     except (OSError, ValueError):
         pass
     return None
+
+
+def _snapshot_overlay() -> str | None:
+    try:
+        if not _KEY_OVERLAY_PATH.is_symlink() and _KEY_OVERLAY_PATH.is_file():
+            return _KEY_OVERLAY_PATH.read_text(encoding="utf-8")
+    except OSError:
+        pass
+    return None
+
+
+def _hide_overlay() -> None:
+    try:
+        if not _KEY_OVERLAY_PATH.is_symlink() and _KEY_OVERLAY_PATH.exists():
+            _KEY_OVERLAY_PATH.unlink()
+    except OSError:
+        pass
+
+
+def _restore_overlay(snapshot: str | None) -> None:
+    try:
+        if _KEY_OVERLAY_PATH.is_symlink():
+            return
+        if snapshot is None:
+            if _KEY_OVERLAY_PATH.exists():
+                _KEY_OVERLAY_PATH.unlink()
+            return
+        _KEY_OVERLAY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _KEY_OVERLAY_PATH.with_suffix(".tmp")
+        tmp.write_text(snapshot, encoding="utf-8")
+        tmp.replace(_KEY_OVERLAY_PATH)
+    except OSError:
+        pass
 
 
 def _restore_rgb(client: PredatorSenseClient, snapshot: str | None) -> bool:
@@ -229,6 +263,8 @@ def main() -> int:
     pre_profile: str | None = None
     pre_fan_mode: str | None = None
     pre_rgb: str | None = None
+    pre_overlay: str | None = None
+    overlay_hidden = False
     miss_ticks = 0
     _write_state(None, None, None)
 
@@ -239,6 +275,8 @@ def main() -> int:
             if not cfg.get("enabled"):
                 if active_rule is not None:
                     if bool(active_rule.get("restore_on_exit", True)):
+                        if overlay_hidden:
+                            _restore_overlay(pre_overlay)
                         _restore_state(
                             client, active_rule, pre_profile, pre_fan_mode, pre_rgb, fan_info,
                             reason="Disabled during",
@@ -247,6 +285,8 @@ def main() -> int:
                     pre_profile = None
                     pre_fan_mode = None
                     pre_rgb = None
+                    pre_overlay = None
+                    overlay_hidden = False
                     miss_ticks = 0
                     _write_state(None, None, None)
                 time.sleep(_POLL_SECONDS)
@@ -260,6 +300,10 @@ def main() -> int:
                         pre_profile = client.get_power_profile()
                         pre_fan_mode = fan_info.get("mode") if fan_info.get("available") else None
                         pre_rgb = _snapshot_rgb()
+                        pre_overlay = _snapshot_overlay()
+                    if matched.get("scene"):
+                        _hide_overlay()
+                        overlay_hidden = True
                     active_rule = matched
                     _write_state(active_rule, pre_profile, pre_fan_mode)
                     _apply_rule(client, matched, fan_info)
@@ -270,6 +314,8 @@ def main() -> int:
                     continue
                 miss_ticks = 0
                 if bool(active_rule.get("restore_on_exit", True)):
+                    if overlay_hidden:
+                        _restore_overlay(pre_overlay)
                     _restore_state(
                         client, active_rule, pre_profile, pre_fan_mode, pre_rgb, fan_info,
                         reason="Exited",
@@ -278,6 +324,8 @@ def main() -> int:
                 pre_profile = None
                 pre_fan_mode = None
                 pre_rgb = None
+                pre_overlay = None
+                overlay_hidden = False
                 _write_state(None, None, None)
         except Exception as exc:
             sys.stderr.write(f"predatorsense-gamesyncd: {exc}\n")

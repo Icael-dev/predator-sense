@@ -232,6 +232,7 @@ BG_LOCK_FILE = RUNTIME_DIR / "background.lock"
 BG_LOG_FILE = RUNTIME_DIR / "background.log"
 ANIM_SPEED_FILE = RUNTIME_DIR / "anim_speed"
 KEY_OVERLAY_FILE = RUNTIME_DIR / "key_overlay.json"
+KEY_OVERLAY_BASE_FILE = RUNTIME_DIR / "key_overlay_base.json"
 ANIM_COLOR_FILE = RUNTIME_DIR / "anim_color"
 ANIM_SPEED_MIN = 0.25
 ANIM_SPEED_MAX = 10.0
@@ -1275,6 +1276,75 @@ def clear_key_overlay(path: Path = KEY_OVERLAY_FILE) -> None:
         pass
 
 
+def _save_overlay_base(dev: Path, path: Path = KEY_OVERLAY_BASE_FILE) -> None:
+    """Save pre-overlay keyboard mode/color/frame so Clear Pins can restore it."""
+    if path.is_symlink():
+        return
+    try:
+        mode = read_text_attr(dev, "mode")
+        if mode in ("", "off"):
+            return
+        payload: dict[str, object] = {
+            "mode": mode,
+            "color": read_text_attr(dev, "color"),
+            "brightness": read_text_attr(dev, "brightness"),
+            "effect_id": read_text_attr(dev, "effect_id"),
+            "design_name": _read_default_design_name(),
+        }
+        if mode == "perkey":
+            payload["frame_hex"] = read_bin_attr(dev, "frame").hex()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+    except (OSError, PermissionError):
+        pass
+
+
+def _clear_overlay_base(path: Path = KEY_OVERLAY_BASE_FILE) -> None:
+    try:
+        if not path.is_symlink() and path.exists():
+            path.unlink()
+    except OSError:
+        pass
+
+
+def _restore_overlay_base(dev: Path, timeout: int = 0,
+                          path: Path = KEY_OVERLAY_BASE_FILE) -> bool:
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        base = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(base, dict):
+        return False
+    mode = str(base.get("mode") or "").strip()
+    if not mode or mode == "off":
+        return False
+    if mode == "perkey" and isinstance(base.get("frame_hex"), str):
+        try:
+            frame = bytes.fromhex(base["frame_hex"])
+            num_cells = device_num_cells(dev)
+            if num_cells is not None and len(frame) == num_cells * 3:
+                write_bin_attr(dev, "frame", frame)
+        except ValueError:
+            pass
+    for k in ("mode", "color", "brightness", "effect_id"):
+        v = base.get(k)
+        if v is not None and str(v) != "":
+            try:
+                write_text_attr(dev, k, str(v))
+            except (PermissionError, OSError, SystemExit):
+                pass
+    commit(dev)
+    dname = base.get("design_name")
+    save_default(dev, design_name=dname if isinstance(dname, str) and dname else None,
+                 timeout=timeout)
+    start_keepalive(timeout)
+    return True
+
+
 def _loop_animation(name: str, brightness: int | None, timeout: int = 0,
                     speed: float | None = None, color: str | None = None) -> None:
     """Render the animation in a background loop.
@@ -1977,16 +2047,19 @@ def cmd_rgb_keys(args: argparse.Namespace) -> None:
         st = _read_bg_status()
         cmdline = str(st.get("cmdline") or "")
         if st.get("running") and "--anim" in cmdline:
+            _clear_overlay_base()
             print("custom key overlay cleared (animation will refresh next frame)")
             return
+        timeout = getattr(args, "timeout", 0)
         if old_overlay:
             design_name = _read_default_design_name()
             if design_name:
+                _clear_overlay_base()
                 try:
                     cmd_rgb_design(argparse.Namespace(
                         name=design_name,
                         brightness=None,
-                        timeout=getattr(args, "timeout", 0),
+                        timeout=timeout,
                     ))
                     print(f"custom key overlay cleared and restored design '{design_name}'")
                     return
@@ -1994,10 +2067,15 @@ def cmd_rgb_keys(args: argparse.Namespace) -> None:
                     pass
             try:
                 dev = find_device()
+                if _restore_overlay_base(dev, timeout=timeout):
+                    _clear_overlay_base()
+                    print("custom key overlay cleared and restored previous keyboard state")
+                    return
                 apply_cell_edits(dev, [(c, 0, 0, 0) for c in old_overlay])
-                save_default(dev, timeout=getattr(args, "timeout", 0))
+                save_default(dev, timeout=timeout)
             except SystemExit:
                 pass
+        _clear_overlay_base()
         print("custom key overlay cleared")
         return
     if not args.names or not args.color:
@@ -2011,15 +2089,19 @@ def cmd_rgb_keys(args: argparse.Namespace) -> None:
     cells = resolve_key_names(names, km)
     if getattr(args, "overlay", False):
         overlay = read_key_overlay()
+        was_empty = not overlay
         for c in cells:
             overlay[int(c)] = (r, g, b)
+        st = _read_bg_status()
+        cmdline = str(st.get("cmdline") or "")
+        anim_running = bool(st.get("running") and "--anim" in cmdline)
+        if was_empty and not anim_running:
+            _save_overlay_base(dev)
         write_key_overlay(overlay)
         if args.brightness is not None:
             write_text_attr(dev, "brightness", str(args.brightness))
             _update_default_brightness(args.brightness)
-        st = _read_bg_status()
-        cmdline = str(st.get("cmdline") or "")
-        if st.get("running") and "--anim" in cmdline:
+        if anim_running:
             print(f"pinned {len(cells)} key(s) over running animation ({len(overlay)} total)")
             return
         # No live animation running: also apply immediately to hardware,
@@ -2029,6 +2111,7 @@ def cmd_rgb_keys(args: argparse.Namespace) -> None:
         save_default(dev, design_name=design_name, timeout=args.timeout)
         start_keepalive(args.timeout)
         return
+    _clear_overlay_base()
     stop_background()
     if args.brightness is not None:
         write_text_attr(dev, "brightness", str(args.brightness))
