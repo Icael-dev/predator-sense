@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import subprocess
 import time
 from collections import deque
@@ -12,8 +13,9 @@ from typing import Any, Callable
 
 import gi
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk
+from gi.repository import Gdk, Gtk
 
 from app.data import (
     POWER_LABELS,
@@ -21,6 +23,7 @@ from app.data import (
     find_matching_game_rule,
     list_running_apps,
     load_game_sync,
+    parse_color,
     save_game_sync,
     set_fan_control_mode,
 )
@@ -31,6 +34,70 @@ from app.widgets import (
     make_pill,
     set_pill,
 )
+
+
+_GDK_TO_KEYMAP = {
+    "Escape": "Esc",
+    "BackSpace": "Backspace",
+    "Return": "Return",
+    "KP_Enter": "NumEnter",
+    "space": "Space",
+    "Tab": "Tab",
+    "ISO_Left_Tab": "Tab",
+    "Caps_Lock": "CapsLock",
+    "Shift_L": "LShift",
+    "Shift_R": "RShift",
+    "Control_L": "Ctrl",
+    "Control_R": "RCtrl",
+    "Alt_L": "LAlt",
+    "Alt_R": "RAlt",
+    "ISO_Level3_Shift": "RAlt",
+    "Super_L": "Windows",
+    "Super_R": "Windows",
+    "Menu": "Options",
+    "Delete": "Del",
+    "Insert": "Ins",
+    "Print": "PrtSc",
+    "Num_Lock": "NumLk",
+    "KP_Decimal": "Num.",
+    "KP_Divide": "Num/",
+    "KP_Multiply": "*",
+    "KP_Subtract": "-",
+    "KP_Add": "+",
+    "Up": "Up",
+    "Down": "Down",
+    "Left": "Left",
+    "Right": "Right",
+    "comma": ",",
+    "period": ".",
+    "slash": "/",
+    "semicolon": ";",
+    "apostrophe": "'",
+    "bracketleft": "[",
+    "bracketright": "]",
+    "backslash": "\\",
+    "minus": "-",
+    "equal": "=",
+    "grave": "`",
+    "XF86AudioPlay": "PlayPause",
+    "XF86AudioPrev": "Backward",
+    "XF86AudioNext": "Forward",
+}
+
+
+def _gdk_keyval_to_name(keyval: int) -> str | None:
+    raw = Gdk.keyval_name(keyval) or ""
+    if not raw:
+        return None
+    if raw in _GDK_TO_KEYMAP:
+        return _GDK_TO_KEYMAP[raw]
+    if raw.startswith("KP_") and len(raw) == 4 and raw[3].isdigit():
+        return f"Num{raw[3]}"
+    if len(raw) == 1:
+        return raw.upper() if raw.isalpha() else raw
+    if raw.startswith("F") and raw[1:].isdigit():
+        return raw
+    return None
 
 
 class GameSyncPage(Gtk.ScrolledWindow):
@@ -191,10 +258,15 @@ class GameSyncPage(Gtk.ScrolledWindow):
         self.chk_restore = Gtk.CheckButton(label="Restore previous profile, RGB & fan mode when app exits")
         self.chk_restore.set_active(True)
         self.chk_restore.set_hexpand(True)
+        cap_btn = Gtk.Button(label="Capture Keys…")
+        cap_btn.add_css_class("ps-btn-chip")
+        cap_btn.set_tooltip_text("Press physical keys on your keyboard to save a custom RGB layout for this game.")
+        cap_btn.connect("clicked", lambda _b: self._open_key_capture_dialog())
         add_btn = Gtk.Button(label="Add Rule")
         add_btn.add_css_class("ps-btn-primary")
         add_btn.connect("clicked", lambda _b: self._on_add_rule())
         foot.append(self.chk_restore)
+        foot.append(cap_btn)
         foot.append(add_btn)
         add_card.append(foot)
         self.add_err_label = make_label("", "ps-muted", wrap=True)
@@ -441,6 +513,204 @@ class GameSyncPage(Gtk.ScrolledWindow):
             if prev_rule is not None:
                 self._rebuild_rules()
         self._refresh_summary(None)
+
+    def _rebuild_scene_combo(self, select_id: str | None = None) -> None:
+        prev = select_id if select_id is not None else (self.combo_scene.get_active_id() or "")
+        if self.client is not None:
+            self._design_names = sorted(self.client.list_designs().keys())
+        self.combo_scene.remove_all()
+        self.combo_scene.append("", "(keep current)")
+        for sname in self._scene_names:
+            self.combo_scene.append(f"scene:{sname}", f"Scene · {sname}")
+        for aname in self._anim_names:
+            self.combo_scene.append(f"anim:{aname}", f"Anim · {aname}")
+        for dname in self._design_names:
+            self.combo_scene.append(f"design:{dname}", f"Design · {dname}")
+        if not self.combo_scene.set_active_id(prev):
+            self.combo_scene.set_active(0)
+
+    def _open_key_capture_dialog(self) -> None:
+        """Open a modal that records pressed physical keys into a custom per-game JSON design."""
+        dlg = Gtk.Window(title="Capture Custom Game Keys")
+        dlg.set_modal(True)
+        dlg.set_default_size(560, 440)
+        dlg.set_resizable(False)
+        root_win = self.get_root()
+        if isinstance(root_win, Gtk.Window):
+            dlg.set_transient_for(root_win)
+
+        css = Gtk.CssProvider()
+        css.load_from_data(b"window.ps-cap-dlg { background-color: #14161b; background-image: none; color: #eaeff5; }")
+        dlg.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        dlg.add_css_class("ps-cap-dlg")
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        outer.set_margin_top(18)
+        outer.set_margin_bottom(18)
+        outer.set_margin_start(20)
+        outer.set_margin_end(20)
+        dlg.set_child(outer)
+
+        outer.append(make_label("CREATE CUSTOM KEYBOARD LAYOUT", "ps-section-title"))
+        outer.append(make_label(
+            "Press the keys you want to highlight on your keyboard. Toggle capture off while typing a name or color.",
+            "ps-muted", wrap=True,
+        ))
+
+        top_grid = Gtk.Grid(column_spacing=12, row_spacing=8)
+        top_grid.set_column_homogeneous(True)
+        name_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        name_box.append(make_label("DESIGN NAME", "ps-kv-label"))
+        default_name = (self.entry_name.get_text().strip() or self.entry_proc.get_text().strip() or "custom_game")
+        default_name = re.sub(r"\.exe$", "", default_name, flags=re.IGNORECASE)
+        name_entry = Gtk.Entry()
+        name_entry.set_text(default_name)
+        name_box.append(name_entry)
+
+        key_col_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        key_col_box.append(make_label("KEY COLOR (#RRGGBB)", "ps-kv-label"))
+        key_col_entry = Gtk.Entry()
+        key_col_entry.set_text("#00ff88")
+        key_col_box.append(key_col_entry)
+
+        base_col_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        base_col_box.append(make_label("BASE COLOR (#RRGGBB)", "ps-kv-label"))
+        base_col_entry = Gtk.Entry()
+        base_col_entry.set_text("#080814")
+        base_col_box.append(base_col_entry)
+
+        top_grid.attach(name_box, 0, 0, 1, 1)
+        top_grid.attach(key_col_box, 1, 0, 1, 1)
+        top_grid.attach(base_col_box, 2, 0, 1, 1)
+        outer.append(top_grid)
+
+        # Quick color swatches
+        sw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for hx in ("#00e5ff", "#00ff88", "#ffcc00", "#ff6600", "#ff2244", "#b44cff", "#ffffff"):
+            sw = Gtk.Button()
+            sw.add_css_class("ps-swatch")
+            sw.set_size_request(28, 22)
+            p = Gtk.CssProvider()
+            p.load_from_data(f"button.ps-swatch {{ background-color: {hx}; background-image: none; border-radius: 4px; }}".encode())
+            sw.get_style_context().add_provider(p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            sw.connect("clicked", lambda _b, c=hx: key_col_entry.set_text(c))
+            sw_row.append(sw)
+        outer.append(sw_row)
+
+        cap_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        cap_toggle = Gtk.ToggleButton(label="● Listening for key presses")
+        cap_toggle.add_css_class("ps-btn-chip")
+        cap_toggle.set_active(True)
+        cap_count = make_pill("0 KEYS", "muted")
+        cap_bar.append(cap_toggle)
+        cap_bar.append(cap_count)
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        cap_bar.append(spacer)
+        clr_btn = Gtk.Button(label="Clear")
+        clr_btn.add_css_class("ps-btn-chip")
+        cap_bar.append(clr_btn)
+        outer.append(cap_bar)
+
+        captured: dict[str, str] = {}
+        chips_flow = Gtk.FlowBox()
+        chips_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        chips_flow.set_row_spacing(6)
+        chips_flow.set_column_spacing(6)
+        chips_flow.set_valign(Gtk.Align.START)
+        chips_scroll = Gtk.ScrolledWindow()
+        chips_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        chips_scroll.set_vexpand(True)
+        chips_scroll.set_child(chips_flow)
+        outer.append(chips_scroll)
+
+        def _render_chips() -> None:
+            while (ch := chips_flow.get_first_child()) is not None:
+                chips_flow.remove(ch)
+            set_pill(cap_count, f"{len(captured)} KEY{'S' if len(captured) != 1 else ''}", "green" if captured else "muted")
+            for kname, kcol in sorted(captured.items()):
+                kb = Gtk.Button(label=f"{kname} · {kcol} ×")
+                kb.add_css_class("ps-btn-chip")
+                kb.connect("clicked", lambda _b, kn=kname: (captured.pop(kn, None), _render_chips()))
+                chips_flow.append(kb)
+
+        def _on_toggle(tb: Gtk.ToggleButton) -> None:
+            tb.set_label("● Listening for key presses" if tb.get_active() else "○ Paused (typing mode)")
+
+        cap_toggle.connect("toggled", _on_toggle)
+        clr_btn.connect("clicked", lambda _b: (captured.clear(), _render_chips()))
+
+        # Pause capture automatically while typing in text entries
+        for ent in (name_entry, key_col_entry, base_col_entry):
+            fc = Gtk.EventControllerFocus()
+            fc.connect("enter", lambda _c: cap_toggle.set_active(False))
+            ent.add_controller(fc)
+
+        key_ctrl = Gtk.EventControllerKey()
+        def _on_key_pressed(_c, keyval, _keycode, _state) -> bool:
+            if not cap_toggle.get_active():
+                return False
+            mapped = _gdk_keyval_to_name(keyval)
+            if not mapped:
+                return False
+            col = parse_color(key_col_entry.get_text()) or "#00ff88"
+            captured[mapped] = col
+            _render_chips()
+            return True
+        key_ctrl.connect("key-pressed", _on_key_pressed)
+        dlg.add_controller(key_ctrl)
+
+        err_lbl = make_label("", "ps-muted", wrap=True)
+        err_lbl.set_visible(False)
+        outer.append(err_lbl)
+
+        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        b_sp = Gtk.Box()
+        b_sp.set_hexpand(True)
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.add_css_class("ps-btn-chip")
+        cancel_btn.connect("clicked", lambda _b: dlg.close())
+        save_btn = Gtk.Button(label="Save & Select Design")
+        save_btn.add_css_class("ps-btn-primary")
+        def _on_save(_b) -> None:
+            if not captured:
+                err_lbl.set_text("Press at least one key first.")
+                err_lbl.set_visible(True)
+                return
+            raw_name = name_entry.get_text().strip() or "custom_game"
+            slug = re.sub(r"[^a-z0-9]+", "_", raw_name.lower()).strip("_") or "custom_game"
+            base_col = parse_color(base_col_entry.get_text()) or "#080814"
+            out_dir = Path.home() / ".config" / "predatorsense" / "designs"
+            out_path = out_dir / f"{slug}.json"
+            if out_path.is_symlink():
+                err_lbl.set_text(f"Refusing to write symlink: {out_path}")
+                err_lbl.set_visible(True)
+                return
+            try:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                payload = {
+                    "name": raw_name,
+                    "description": f"Custom Game Sync layout for {raw_name}",
+                    "base_color": base_col,
+                    "keys": dict(sorted(captured.items())),
+                }
+                tmp = out_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+                tmp.replace(out_path)
+            except OSError as exc:
+                err_lbl.set_text(f"Failed to save design: {exc}")
+                err_lbl.set_visible(True)
+                return
+            self._rebuild_scene_combo(select_id=f"design:{slug}")
+            self.add_err_label.set_visible(False)
+            self._log(f"Saved custom design '{slug}' ({len(captured)} keys).")
+            dlg.close()
+        save_btn.connect("clicked", _on_save)
+        btns.append(b_sp)
+        btns.append(cancel_btn)
+        btns.append(save_btn)
+        outer.append(btns)
+        dlg.present()
 
     def _on_add_rule(self) -> None:
         proc = self.entry_proc.get_text().strip()
