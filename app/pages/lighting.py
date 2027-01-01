@@ -834,11 +834,46 @@ class LightingPage(Gtk.ScrolledWindow):
         cgrid.set_column_homogeneous(True)
 
         keys_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        keys_col.append(make_label("KEY SELECTION", "ps-kv-label"))
+        ks_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        ks_lbl = make_label("KEY SELECTION", "ps-kv-label")
+        ks_lbl.set_hexpand(True)
+        self.custom_capture_btn = Gtk.ToggleButton(label="Capture Keys")
+        self.custom_capture_btn.add_css_class("ps-btn-chip")
+        self.custom_capture_btn.set_tooltip_text(
+            "Toggle on, then press physical keys on your keyboard to add them automatically."
+        )
+        self.custom_capture_btn.connect(
+            "toggled",
+            lambda tb: tb.set_label("● Listening…" if tb.get_active() else "Capture Keys"),
+        )
+        ks_hdr.append(ks_lbl)
+        ks_hdr.append(self.custom_capture_btn)
+        keys_col.append(ks_hdr)
         self.custom_keys_entry = Gtk.Entry()
         self.custom_keys_entry.set_placeholder_text("e.g. Predator,Power or W,A,S,D")
         self.custom_keys_entry.set_text("Predator,Power")
         keys_col.append(self.custom_keys_entry)
+
+        # Pause capture automatically while typing in the entry.
+        _fc = Gtk.EventControllerFocus()
+        _fc.connect("enter", lambda _c: self.custom_capture_btn.set_active(False))
+        self.custom_keys_entry.add_controller(_fc)
+
+        _kc = Gtk.EventControllerKey()
+        def _on_custom_key_pressed(_c, keyval, _keycode, _state) -> bool:
+            if not self.custom_capture_btn.get_active():
+                return False
+            from app.pages.gamesync import _gdk_keyval_to_name
+            mapped = _gdk_keyval_to_name(keyval)
+            if not mapped:
+                return False
+            cur = [k.strip() for k in self.custom_keys_entry.get_text().split(",") if k.strip()]
+            if mapped not in cur:
+                cur.append(mapped)
+                self.custom_keys_entry.set_text(",".join(cur))
+            return True
+        _kc.connect("key-pressed", _on_custom_key_pressed)
+        self.add_controller(_kc)
 
         presets = Gtk.FlowBox()
         presets.set_selection_mode(Gtk.SelectionMode.NONE)
