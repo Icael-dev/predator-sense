@@ -28,6 +28,7 @@ from app.data import (
 )
 
 _POLL_SECONDS = 2.5
+_EXIT_GRACE_TICKS = 2
 _DEFAULT_PROFILE = Path.home() / ".config" / "predatorsense" / "profiles" / "default.json"
 _LOG_PATH = Path.home() / ".cache" / "predatorsense" / "gamesync.log"
 
@@ -108,6 +109,7 @@ def main() -> int:
     pre_profile: str | None = None
     pre_fan_mode: str | None = None
     pre_rgb: str | None = None
+    miss_ticks = 0
 
     while not stop["flag"]:
         try:
@@ -131,6 +133,7 @@ def main() -> int:
 
             matched = find_matching_game_rule(cfg.get("rules") or [])
             if matched is not None:
+                miss_ticks = 0
                 if active_rule != matched:
                     if active_rule is None:
                         pre_profile = client.get_power_profile()
@@ -139,6 +142,11 @@ def main() -> int:
                     active_rule = matched
                     _apply_rule(client, matched, fan_info)
             elif active_rule is not None:
+                miss_ticks += 1
+                if miss_ticks < _EXIT_GRACE_TICKS:
+                    time.sleep(_POLL_SECONDS)
+                    continue
+                miss_ticks = 0
                 if bool(active_rule.get("restore_on_exit", True)):
                     if pre_profile:
                         client.set_power_profile(pre_profile)

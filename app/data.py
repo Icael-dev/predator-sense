@@ -1807,9 +1807,19 @@ def find_matching_game_rule(
         try:
             raw_cmd = (entry / "cmdline").read_bytes()
             if raw_cmd:
-                argv0 = raw_cmd.split(b"\x00", 1)[0].decode("utf-8", errors="ignore").lower()
-                if argv0:
-                    haystack_parts.append(Path(argv0).name)
+                # Skip our own tools so rules never self-match.
+                decoded = raw_cmd.decode("utf-8", errors="ignore").lower()
+                if "gamesyncd.py" in decoded:
+                    continue
+                # Check all argv elements and normalize Windows backslashes so
+                # Wine / Proton / Lutris .exe games match reliably.
+                args = [a for a in decoded.split("\x00") if a]
+                for arg in args[:6]:
+                    norm = arg.replace("\\", "/")
+                    base = norm.rsplit("/", 1)[-1]
+                    if base:
+                        haystack_parts.append(base)
+                    haystack_parts.append(norm)
         except OSError:
             pass
         if not haystack_parts:
