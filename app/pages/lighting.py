@@ -1527,8 +1527,18 @@ class LightingPage(Gtk.ScrolledWindow):
     def _on_clear_pins(self) -> None:
         if self.client is None:
             return
-        self._run_action("clear pinned keys", lambda: self.client.clear_key_overlay())
-        GLib.timeout_add(300, lambda: (self._refresh_overlay_pill(), False)[1])
+        design = self._active_design
+        bright = _pct_to_byte(self.kb_brightness.get_value())
+        timeout = self._effective_timeout()
+
+        def _do_clear():
+            res = self.client.clear_key_overlay()
+            if getattr(res, "returncode", 0) == 0 and design:
+                res = self.client.rgb_design(design, brightness=bright, timeout=timeout)
+            GLib.idle_add(self._refresh_overlay_pill)
+            return res
+
+        self._run_action("clear pinned keys", _do_clear)
 
     def _on_apply_custom_keys(self) -> None:
         if self.client is None:
@@ -1546,16 +1556,19 @@ class LightingPage(Gtk.ScrolledWindow):
         bright = _pct_to_byte(self.kb_brightness.get_value())
         timeout = self._effective_timeout()
         overlay = bool(getattr(self, "custom_overlay_switch", None) and self.custom_overlay_switch.get_active())
-        self._set_active_design(None)
+        if not overlay:
+            self._set_active_design(None)
         label = f"pin {len(keys)} key(s) {color}" if overlay else f"paint {len(keys)} key(s) {color}"
-        self._run_action(
-            label,
-            lambda c=hw_color: self.client.rgb_keys(
+
+        def _do_apply(c=hw_color):
+            res = self.client.rgb_keys(
                 keys, c, brightness=bright, timeout=timeout, overlay=overlay,
-            ),
-        )
-        if overlay:
-            GLib.timeout_add(350, lambda: (self._refresh_overlay_pill(), False)[1])
+            )
+            if overlay:
+                GLib.idle_add(self._refresh_overlay_pill)
+            return res
+
+        self._run_action(label, _do_apply)
 
     def _update_color_sensitivity(self) -> None:
         uses_color = self._selected_kb_mode.lower() not in _MULTICOLOR_EFFECTS
