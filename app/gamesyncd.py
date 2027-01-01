@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Lightweight background daemon for PredatorSense Game Sync.
 
-Watches /proc against ~/.config/predatorsense/game_sync.json so Game Sync
+Watches /proc against ~/.config/predatorsense/game-sync.json so Game Sync
 works even when the GTK 4 desktop window is closed.
 """
 from __future__ import annotations
@@ -30,7 +30,9 @@ from app.data import (
 _POLL_SECONDS = 2.5
 _EXIT_GRACE_TICKS = 2
 _DEFAULT_PROFILE = Path.home() / ".config" / "predatorsense" / "profiles" / "default.json"
-_LOG_PATH = Path.home() / ".cache" / "predatorsense" / "gamesync.log"
+_CACHE_DIR = Path.home() / ".cache" / "predatorsense"
+_LOG_PATH = _CACHE_DIR / "gamesync.log"
+_STATE_PATH = _CACHE_DIR / "gamesync_state.json"
 
 
 def _log_event(msg: str) -> None:
@@ -48,6 +50,30 @@ def _log_event(msg: str) -> None:
         pass
 
 
+def _write_state(
+    active_rule: dict[str, Any] | None,
+    pre_profile: str | None,
+    pre_fan_mode: str | None,
+) -> None:
+    """Persist live daemon state so the GTK page can display exact restore targets."""
+    try:
+        if _STATE_PATH.is_symlink():
+            return
+        _STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "active_name": (active_rule.get("name") or active_rule.get("process")) if active_rule else None,
+            "active_process": active_rule.get("process") if active_rule else None,
+            "pre_profile": pre_profile,
+            "pre_fan_mode": pre_fan_mode,
+            "updated_at": int(time.time()),
+        }
+        tmp = _STATE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(_STATE_PATH)
+    except OSError:
+        pass
+
+
 def _snapshot_rgb() -> str | None:
     try:
         if not _DEFAULT_PROFILE.is_symlink() and _DEFAULT_PROFILE.is_file():
@@ -59,40 +85,118 @@ def _snapshot_rgb() -> str | None:
     return None
 
 
-def _restore_rgb(client: PredatorSenseClient, snapshot: str | None) -> None:
+def _restore_rgb(client: PredatorSenseClient, snapshot: str | None) -> bool:
     if not snapshot:
-        return
+        return False
     try:
         if _DEFAULT_PROFILE.is_symlink():
-            return
+            return False
         _DEFAULT_PROFILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = _DEFAULT_PROFILE.with_suffix(".tmp")
         tmp.write_text(snapshot, encoding="utf-8")
         tmp.replace(_DEFAULT_PROFILE)
-        client.profile_load("default")
+        res = client.profile_load("default")
+        return res is None or getattr(res, "returncode", 0) == 0
     except OSError:
-        pass
+        return False
+
+
+def _restore_state(
+    client: PredatorSenseClient,
+    rule: dict[str, Any],
+    pre_profile: str | None,
+    pre_fan_mode: str | None,
+    pre_rgb: str | None,
+    fan_info: dict[str, Any],
+    *,
+    reason: str,
+) -> None:
+    name = rule.get("name") or rule.get("process")
+    restored: list[str] = []
+    errors: list[str] = []
+
+    if pre_profile:
+        res = client.set_power_profile(pre_profile)
+        if res is None or getattr(res, "returncode", 0) == 0:
+            restored.append(pre_profile)
+        else:
+            errors.append(f"profile({pre_profile}) failed")
+
+    if fan_info.get("available"):
+        target_fan = pre_fan_mode if pre_fan_mode in ("auto", "max") else ("auto" if rule.get("fan_mode") else "")
+        if target_fan:
+            ok, msg = set_fan_control_mode(target_fan, fan_info)
+            if ok:
+                restored.append(f"fan:{target_fan}")
+            else:
+                errors.append(f"fan({target_fan}): {msg}")
+
+    if pre_rgb and rule.get("scene"):
+        if _restore_rgb(client, pre_rgb):
+            restored.append("rgb")
+        else:
+            errors.append("rgb restore failed")
+
+    summary = " · ".join(restored) if restored else "state"
+    if errors:
+        _log_event(f"{reason} '{name}' → restored {summary} (warn: {'; '.join(errors)})")
+    else:
+        _log_event(f"{reason} '{name}' → restored {summary}.")
 
 
 def _apply_rule(client: PredatorSenseClient, rule: dict[str, Any], fan_info: dict[str, Any]) -> None:
     prof = rule.get("profile") or ""
     scene = rule.get("scene") or ""
     fan_mode = rule.get("fan_mode") or ""
+    applied: list[str] = []
+    errors: list[str] = []
+
     if prof:
-        client.set_power_profile(prof)
+        res = client.set_power_profile(prof)
+        if res is None or getattr(res, "returncode", 0) == 0:
+            applied.append(prof)
+        else:
+            errors.append(f"profile({prof}) failed")
+
     if scene:
         if scene.startswith("anim:"):
-            client.rgb_animate(scene.split(":", 1)[1])
+            aname = scene.split(":", 1)[1]
+            res = client.rgb_animate(aname)
+            if res is None or getattr(res, "returncode", 0) == 0:
+                applied.append(f"anim:{aname}")
+            else:
+                errors.append(f"anim({aname}) failed")
         elif scene.startswith("design:"):
-            client.rgb_design(scene.split(":", 1)[1])
+            dname = scene.split(":", 1)[1]
+            res = client.rgb_design(dname)
+            if res is None or getattr(res, "returncode", 0) == 0:
+                applied.append(f"design:{dname}")
+            else:
+                errors.append(f"design({dname}) failed")
         else:
             sname = scene.split(":", 1)[1] if scene.startswith("scene:") else scene
-            client.unified_apply(sname)
-    if fan_mode in ("auto", "max") and fan_info.get("available"):
-        set_fan_control_mode(fan_mode, fan_info)
+            res = client.unified_apply(sname)
+            if res is None or getattr(res, "returncode", 0) == 0:
+                applied.append(f"scene:{sname}")
+            else:
+                errors.append(f"scene({sname}) failed")
+
+    if fan_mode in ("auto", "max"):
+        if fan_info.get("available"):
+            ok, msg = set_fan_control_mode(fan_mode, fan_info)
+            if ok:
+                applied.append(f"fan:{fan_mode}")
+            else:
+                errors.append(f"fan({fan_mode}): {msg}")
+        else:
+            errors.append("fan control unavailable")
+
     name = rule.get("name") or rule.get("process")
-    parts = [p for p in (prof, scene, f"fan:{fan_mode}" if fan_mode else "") if p]
-    _log_event(f"Matched '{name}' → {' · '.join(parts) or 'no action'}")
+    summary = " · ".join(applied) if applied else "no action"
+    if errors:
+        _log_event(f"Matched '{name}' → {summary} (warn: {'; '.join(errors)})")
+    else:
+        _log_event(f"Matched '{name}' → {summary}")
 
 
 def main() -> int:
@@ -110,6 +214,7 @@ def main() -> int:
     pre_fan_mode: str | None = None
     pre_rgb: str | None = None
     miss_ticks = 0
+    _write_state(None, None, None)
 
     while not stop["flag"]:
         try:
@@ -118,16 +223,16 @@ def main() -> int:
             if not cfg.get("enabled"):
                 if active_rule is not None:
                     if bool(active_rule.get("restore_on_exit", True)):
-                        if pre_profile:
-                            client.set_power_profile(pre_profile)
-                        if pre_fan_mode in ("auto", "max") and fan_info.get("available"):
-                            set_fan_control_mode(pre_fan_mode, fan_info)
-                        if pre_rgb and active_rule.get("scene"):
-                            _restore_rgb(client, pre_rgb)
+                        _restore_state(
+                            client, active_rule, pre_profile, pre_fan_mode, pre_rgb, fan_info,
+                            reason="Disabled during",
+                        )
                     active_rule = None
                     pre_profile = None
                     pre_fan_mode = None
                     pre_rgb = None
+                    miss_ticks = 0
+                    _write_state(None, None, None)
                 time.sleep(_POLL_SECONDS)
                 continue
 
@@ -140,6 +245,7 @@ def main() -> int:
                         pre_fan_mode = fan_info.get("mode") if fan_info.get("available") else None
                         pre_rgb = _snapshot_rgb()
                     active_rule = matched
+                    _write_state(active_rule, pre_profile, pre_fan_mode)
                     _apply_rule(client, matched, fan_info)
             elif active_rule is not None:
                 miss_ticks += 1
@@ -148,24 +254,21 @@ def main() -> int:
                     continue
                 miss_ticks = 0
                 if bool(active_rule.get("restore_on_exit", True)):
-                    if pre_profile:
-                        client.set_power_profile(pre_profile)
-                    if pre_fan_mode in ("auto", "max") and fan_info.get("available"):
-                        set_fan_control_mode(pre_fan_mode, fan_info)
-                    if pre_rgb and active_rule.get("scene"):
-                        _restore_rgb(client, pre_rgb)
-                    _log_event(
-                        f"Exited '{active_rule.get('name') or active_rule.get('process')}' "
-                        f"→ restored {pre_profile or 'state'}."
+                    _restore_state(
+                        client, active_rule, pre_profile, pre_fan_mode, pre_rgb, fan_info,
+                        reason="Exited",
                     )
                 active_rule = None
                 pre_profile = None
                 pre_fan_mode = None
                 pre_rgb = None
+                _write_state(None, None, None)
         except Exception as exc:
             sys.stderr.write(f"predatorsense-gamesyncd: {exc}\n")
 
         time.sleep(_POLL_SECONDS)
+
+    _write_state(None, None, None)
     return 0
 
 

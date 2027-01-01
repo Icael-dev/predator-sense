@@ -315,6 +315,17 @@ class GameSyncPage(Gtk.ScrolledWindow):
         except OSError:
             pass
 
+    def _read_daemon_state(self) -> dict[str, Any]:
+        try:
+            p = Path.home() / ".cache" / "predatorsense" / "gamesync_state.json"
+            if not p.is_symlink() and p.is_file():
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+        except (OSError, ValueError):
+            pass
+        return {}
+
     def _apply_template(self, profile: str, fan_mode: str) -> None:
         self.combo_profile.set_active_id(profile)
         self.combo_fan.set_active_id(fan_mode)
@@ -642,7 +653,10 @@ class GameSyncPage(Gtk.ScrolledWindow):
         self._sync_daemon_btn()
         if daemon_on:
             self._sync_daemon_log()
+            dstate = self._read_daemon_state()
+            self._pre_game_profile = dstate.get("pre_profile")
             # Background daemon owns rule execution & restore so GUI never double-fires.
+            prev_proc = self._active_rule.get("process") if self._active_rule else None
             if matched is not None:
                 label = matched.get("name") or matched.get("process")
                 set_pill(self.status_pill, f"DAEMON · {str(label).upper()}", "green")
@@ -650,6 +664,9 @@ class GameSyncPage(Gtk.ScrolledWindow):
             else:
                 set_pill(self.status_pill, "DAEMON WATCHING", "cyan")
                 self._active_rule = None
+            new_proc = self._active_rule.get("process") if self._active_rule else None
+            if new_proc != prev_proc:
+                self._rebuild_rules()
             self._refresh_summary(current_profile)
             return
 
