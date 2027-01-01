@@ -1650,6 +1650,10 @@ def list_running_apps(
         apps.append({"label": lbl, "process": proc})
 
     def _proc_comm(pid: int | None, fallback: str) -> str:
+        # Wine/Proton games report internal thread names in /proc/<pid>/comm
+        # (e.g. "Game Master", "GameThread"), while the window class is the real .exe.
+        if fallback.lower().endswith(".exe"):
+            return fallback
         if isinstance(pid, int) and pid > 0:
             try:
                 comm = (proc_root / str(pid) / "comm").read_text(
