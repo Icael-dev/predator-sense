@@ -821,7 +821,35 @@ class GameSyncPage(Gtk.ScrolledWindow):
         if 0 <= idx < len(rules):
             removed = rules.pop(idx)
             save_game_sync(self._cfg)
-            self._log(f"Removed rule '{removed.get('name') or removed.get('process')}'.")
+            label = removed.get("name") or removed.get("process")
+            deleted_design: str | None = None
+            scene = str(removed.get("scene") or "")
+            if scene.startswith("design:"):
+                slug = scene.split(":", 1)[1]
+                still_used = any(str(r.get("scene") or "") == scene for r in rules)
+                if (
+                    slug
+                    and not still_used
+                    and "/" not in slug
+                    and ".." not in slug
+                    and Path(slug).name == slug
+                ):
+                    designs_dir = Path.home() / ".config" / "predatorsense" / "designs"
+                    out_path = designs_dir / f"{slug}.json"
+                    if out_path.exists() and not out_path.is_symlink() and out_path.is_file():
+                        try:
+                            data = json.loads(out_path.read_text(encoding="utf-8"))
+                            desc = str(data.get("description") or "") if isinstance(data, dict) else ""
+                            if desc.startswith("Custom Game Sync layout for "):
+                                out_path.unlink()
+                                deleted_design = slug
+                                self._rebuild_scene_combo()
+                        except (OSError, ValueError):
+                            pass
+            if deleted_design:
+                self._log(f"Removed rule '{label}' and deleted custom design '{deleted_design}'.")
+            else:
+                self._log(f"Removed rule '{label}'.")
             self._rebuild_rules()
             self._refresh_summary(None)
 
