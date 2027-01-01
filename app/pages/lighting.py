@@ -1527,14 +1527,9 @@ class LightingPage(Gtk.ScrolledWindow):
     def _on_clear_pins(self) -> None:
         if self.client is None:
             return
-        design = self._active_design
-        bright = _pct_to_byte(self.kb_brightness.get_value())
-        timeout = self._effective_timeout()
 
         def _do_clear():
             res = self.client.clear_key_overlay()
-            if getattr(res, "returncode", 0) == 0 and design:
-                res = self.client.rgb_design(design, brightness=bright, timeout=timeout)
             GLib.idle_add(self._refresh_overlay_pill)
             return res
 

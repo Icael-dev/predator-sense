@@ -1953,9 +1953,51 @@ def cmd_rgb_key(args: argparse.Namespace) -> None:
     start_keepalive(args.timeout)
 
 
+def _read_default_design_name() -> str | None:
+    """Return active per-key design_name from default.json, if any."""
+    snap_path = PROFILE_DIR / f"{DEFAULT_PROFILE_NAME}.json"
+    if snap_path.is_symlink() or not snap_path.is_file():
+        return None
+    try:
+        loaded = json.loads(snap_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(loaded, dict):
+        return None
+    if loaded.get("mode") != "perkey" or loaded.get("animation_name"):
+        return None
+    dname = loaded.get("design_name")
+    return dname if isinstance(dname, str) and dname else None
+
+
 def cmd_rgb_keys(args: argparse.Namespace) -> None:
     if getattr(args, "clear_overlay", False):
+        old_overlay = read_key_overlay()
         clear_key_overlay()
+        st = _read_bg_status()
+        cmdline = str(st.get("cmdline") or "")
+        if st.get("running") and "--anim" in cmdline:
+            print("custom key overlay cleared (animation will refresh next frame)")
+            return
+        if old_overlay:
+            design_name = _read_default_design_name()
+            if design_name:
+                try:
+                    cmd_rgb_design(argparse.Namespace(
+                        name=design_name,
+                        brightness=None,
+                        timeout=getattr(args, "timeout", 0),
+                    ))
+                    print(f"custom key overlay cleared and restored design '{design_name}'")
+                    return
+                except SystemExit:
+                    pass
+            try:
+                dev = find_device()
+                apply_cell_edits(dev, [(c, 0, 0, 0) for c in old_overlay])
+                save_default(dev, timeout=getattr(args, "timeout", 0))
+            except SystemExit:
+                pass
         print("custom key overlay cleared")
         return
     if not args.names or not args.color:
@@ -1980,9 +2022,11 @@ def cmd_rgb_keys(args: argparse.Namespace) -> None:
         if st.get("running") and "--anim" in cmdline:
             print(f"pinned {len(cells)} key(s) over running animation ({len(overlay)} total)")
             return
-        # No live animation running: also apply immediately to hardware.
+        # No live animation running: also apply immediately to hardware,
+        # preserving active design_name so Clear Pins can restore it cleanly.
+        design_name = _read_default_design_name()
         apply_cell_edits(dev, [(c, r, g, b) for c in cells])
-        save_default(dev, timeout=args.timeout)
+        save_default(dev, design_name=design_name, timeout=args.timeout)
         start_keepalive(args.timeout)
         return
     stop_background()
