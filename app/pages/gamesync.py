@@ -492,7 +492,26 @@ class GameSyncPage(Gtk.ScrolledWindow):
         if 0 <= idx < len(rules):
             rules[idx]["enabled"] = bool(sw.get_active())
             save_game_sync(self._cfg)
+            label = rules[idx].get("name") or rules[idx].get("process")
+            self._log(f"{'Enabled' if rules[idx]['enabled'] else 'Disabled'} rule '{label}'.")
             self._refresh_summary(None)
+
+    def _on_edit_rule(self, idx: int) -> None:
+        rules = self._cfg.get("rules") or []
+        if not (0 <= idx < len(rules)):
+            return
+        rule = rules[idx]
+        self.entry_name.set_text(str(rule.get("name") or ""))
+        self.entry_proc.set_text(str(rule.get("process") or ""))
+        self.combo_profile.set_active_id(str(rule.get("profile") or ""))
+        sc = str(rule.get("scene") or "")
+        if sc and ":" not in sc:
+            sc = f"scene:{sc}"
+        self.combo_scene.set_active_id(sc)
+        self.combo_fan.set_active_id(str(rule.get("fan_mode") or ""))
+        self.chk_restore.set_active(bool(rule.get("restore_on_exit", True)))
+        self.add_err_label.set_visible(False)
+        self.entry_proc.grab_focus()
 
     def _on_remove_rule(self, idx: int) -> None:
         rules = self._cfg.get("rules") or []
@@ -575,7 +594,7 @@ class GameSyncPage(Gtk.ScrolledWindow):
             title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             title_row.append(make_label(rule.get("name") or rule["process"], "ps-kv-value"))
             title_row.append(make_pill(rule["process"], "muted"))
-            if self._active_rule and self._active_rule.get("process") == rule.get("process"):
+            if self._active_rule and str(self._active_rule.get("process") or "").lower() == str(rule.get("process") or "").lower():
                 title_row.append(make_pill("ACTIVE", "green"))
             info.append(title_row)
 
@@ -592,6 +611,12 @@ class GameSyncPage(Gtk.ScrolledWindow):
                 pills.append(make_pill("Restore on exit", "muted"))
             info.append(pills)
             rcard.append(info)
+
+            edit_btn = Gtk.Button(label="Edit")
+            edit_btn.add_css_class("ps-btn-chip")
+            edit_btn.set_valign(Gtk.Align.CENTER)
+            edit_btn.connect("clicked", lambda _b, i=idx: self._on_edit_rule(i))
+            rcard.append(edit_btn)
 
             test_btn = Gtk.Button(label="Test")
             test_btn.add_css_class("ps-btn-chip")
