@@ -24,6 +24,7 @@ from app.data import (
     list_running_apps,
     load_game_sync,
     parse_color,
+    read_active_design,
     save_game_sync,
     set_fan_control_mode,
 )
@@ -712,6 +713,29 @@ class GameSyncPage(Gtk.ScrolledWindow):
         outer.append(btns)
         dlg.present()
 
+    def _capture_current_rgb(self) -> str:
+        """Capture currently active per-key design or animation from default.json."""
+        try:
+            p = self._rgb_profile_path()
+            if not p.is_symlink() and p.is_file():
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    anim = data.get("animation_name")
+                    if isinstance(anim, str) and anim:
+                        return f"anim:{anim}"
+        except (OSError, ValueError):
+            pass
+        design = read_active_design()
+        if design:
+            slug = re.sub(r"[^a-z0-9]+", "_", design.lower()).strip("_")
+            matched = next(
+                (d for d in self._design_names if re.sub(r"[^a-z0-9]+", "_", d.lower()).strip("_") == slug),
+                None,
+            )
+            if matched:
+                return f"design:{matched}"
+        return ""
+
     def _on_add_rule(self) -> None:
         proc = self.entry_proc.get_text().strip()
         name = self.entry_name.get_text().strip() or proc
@@ -722,6 +746,15 @@ class GameSyncPage(Gtk.ScrolledWindow):
             self.add_err_label.set_text("Enter a process matcher (or click a running app below).")
             self.add_err_label.set_visible(True)
             return
+        # When left on "(keep current)", capture whatever is currently active.
+        if not prof and self.client is not None:
+            prof = self.client.get_power_profile() or ""
+        if not scene:
+            scene = self._capture_current_rgb()
+        if not fan_mode and self._fan_info.get("available"):
+            cur_fan = str(self._fan_info.get("mode") or "").lower()
+            if cur_fan in ("auto", "max"):
+                fan_mode = cur_fan
         if not prof and not scene and not fan_mode:
             self.add_err_label.set_text("Choose at least one action: Power Profile, RGB, or Fan Mode.")
             self.add_err_label.set_visible(True)
